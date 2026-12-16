@@ -1,0 +1,618 @@
+package com.example.ui.components
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CollectionsBookmark
+import androidx.compose.material.icons.rounded.DesktopWindows
+import androidx.compose.material.icons.rounded.GppBad
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.browser.BlockReason
+import com.example.browser.BlockedEvent
+import com.example.browser.UrlUtils
+
+@Composable
+fun BrowserTopBar(
+    currentUrl: String,
+    pageTitle: String,
+    isLoading: Boolean,
+    progress: Int,
+    isBookmarked: Boolean,
+    isAdBlockActive: Boolean,
+    isDesktopMode: Boolean,
+    hasSslError: Boolean,
+    isEditingAddress: Boolean,
+    onAddressFocusChange: (Boolean) -> Unit,
+    onSubmitAddress: (String) -> Unit,
+    onShieldClick: () -> Unit,
+    onBookmarkToggle: () -> Unit,
+    onReloadOrStop: () -> Unit,
+) {
+    val isHome = UrlUtils.isHomeUrl(currentUrl)
+    val isHttps = UrlUtils.isHttps(currentUrl)
+    val focusManager = LocalFocusManager.current
+    val focusRequester = remember { FocusRequester() }
+
+    var textFieldValue by remember(currentUrl, isEditingAddress) {
+        val initialText = if (isEditingAddress) {
+            if (isHome) "" else currentUrl
+        } else {
+            if (isHome) "" else UrlUtils.displayHostOrUrl(currentUrl)
+        }
+        mutableStateOf(
+            TextFieldValue(
+                text = initialText,
+                selection = if (isEditingAddress) TextRange(0, initialText.length) else TextRange.Zero,
+            ),
+        )
+    }
+
+    LaunchedEffect(isEditingAddress) {
+        if (isEditingAddress) {
+            val fullUrl = if (isHome) "" else currentUrl
+            textFieldValue = TextFieldValue(
+                text = fullUrl,
+                selection = TextRange(0, fullUrl.length),
+            )
+            focusRequester.requestFocus()
+        }
+    }
+
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 2.dp,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding(),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(54.dp)
+                    .padding(horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(
+                    onClick = onShieldClick,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("shield_button"),
+                ) {
+                    val shieldTint = when {
+                        hasSslError -> MaterialTheme.colorScheme.error
+                        isHome -> MaterialTheme.colorScheme.primary
+                        isHttps && isAdBlockActive -> MaterialTheme.colorScheme.secondary
+                        isHttps -> MaterialTheme.colorScheme.primary
+                        else -> MaterialTheme.colorScheme.tertiary
+                    }
+                    val shieldIcon = when {
+                        hasSslError -> Icons.Rounded.GppBad
+                        isAdBlockActive && isHttps -> Icons.Rounded.Security
+                        isAdBlockActive -> Icons.Rounded.Shield
+                        isHttps -> Icons.Rounded.Lock
+                        else -> Icons.Outlined.Shield
+                    }
+                    Icon(
+                        imageVector = shieldIcon,
+                        contentDescription = stringResource(R.string.cd_security_shield),
+                        tint = shieldTint,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    border = if (isEditingAddress) {
+                        BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
+                    } else {
+                        BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(38.dp)
+                        .clickable(enabled = !isEditingAddress) {
+                            onAddressFocusChange(true)
+                        },
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (isEditingAddress) {
+                            BasicTextField(
+                                value = textFieldValue,
+                                onValueChange = { textFieldValue = it },
+                                singleLine = true,
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                ),
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Uri,
+                                    imeAction = ImeAction.Go,
+                                ),
+                                keyboardActions = KeyboardActions(
+                                    onGo = {
+                                        val submitted = textFieldValue.text
+                                        focusManager.clearFocus()
+                                        onAddressFocusChange(false)
+                                        onSubmitAddress(submitted)
+                                    },
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .focusRequester(focusRequester)
+                                    .onFocusChanged { state ->
+                                        if (!state.isFocused && isEditingAddress) {
+                                            onAddressFocusChange(false)
+                                        }
+                                    }
+                                    .testTag("address_input"),
+                                decorationBox = { innerTextField ->
+                                    Box(contentAlignment = Alignment.CenterStart) {
+                                        if (textFieldValue.text.isEmpty()) {
+                                            Text(
+                                                text = stringResource(R.string.address_hint),
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        innerTextField()
+                                    }
+                                },
+                            )
+                            if (textFieldValue.text.isNotEmpty()) {
+                                IconButton(
+                                    onClick = { textFieldValue = TextFieldValue("") },
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .testTag("clear_address_button"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = stringResource(R.string.cd_clear_address),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            }
+                        } else {
+                            if (isDesktopMode && !isHome) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DesktopWindows,
+                                    contentDescription = stringResource(R.string.tabs_desktop_badge),
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier
+                                        .padding(end = 6.dp)
+                                        .size(14.dp),
+                                )
+                            }
+                            val displayLabel = when {
+                                isHome -> stringResource(R.string.address_hint)
+                                pageTitle.isNotBlank() && !pageTitle.startsWith("http") ->
+                                    UrlUtils.displayHostOrUrl(currentUrl)
+                                else -> UrlUtils.displayHostOrUrl(currentUrl)
+                            }
+                            Text(
+                                text = displayLabel,
+                                style = if (isHome) {
+                                    MaterialTheme.typography.bodyMedium
+                                } else {
+                                    MaterialTheme.typography.labelMedium
+                                },
+                                color = if (isHome) {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("address_display"),
+                            )
+                        }
+                    }
+                }
+
+                if (!isHome && !isEditingAddress) {
+                    IconButton(
+                        onClick = onBookmarkToggle,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("bookmark_button"),
+                    ) {
+                        Icon(
+                            imageVector = if (isBookmarked) {
+                                Icons.Rounded.Bookmark
+                            } else {
+                                Icons.Outlined.BookmarkBorder
+                            },
+                            contentDescription = stringResource(R.string.cd_bookmark_toggle),
+                            tint = if (isBookmarked) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+
+                if (!isHome) {
+                    IconButton(
+                        onClick = onReloadOrStop,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("reload_stop_button"),
+                    ) {
+                        Icon(
+                            imageVector = if (isLoading) Icons.Rounded.Close else Icons.Rounded.Refresh,
+                            contentDescription = stringResource(
+                                if (isLoading) R.string.cd_stop else R.string.cd_reload,
+                            ),
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                } else {
+                    Spacer(modifier = Modifier.width(6.dp))
+                }
+            }
+
+            if (isLoading) {
+                val fraction = (progress.coerceIn(5, 100)) / 100f
+                LinearProgressIndicator(
+                    progress = { fraction },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.dp),
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                )
+            } else {
+                HorizontalDivider(
+                    thickness = 0.5.dp,
+                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun PopupBlockedBanner(
+    blockedEvent: BlockedEvent?,
+    onAllowOnce: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AnimatedVisibility(
+        visible = blockedEvent != null,
+        enter = fadeIn() + expandVertically(),
+        exit = fadeOut() + shrinkVertically(),
+    ) {
+        if (blockedEvent != null) {
+            val message = when (blockedEvent.reason) {
+                BlockReason.NEW_WINDOW -> {
+                    if (blockedEvent.host.isNotBlank()) {
+                        stringResource(R.string.popup_blocked_window_host, blockedEvent.host)
+                    } else {
+                        stringResource(R.string.popup_blocked_window)
+                    }
+                }
+
+                BlockReason.CROSS_DOMAIN_REDIRECT,
+                BlockReason.EXTERNAL_SCHEME_REDIRECT -> {
+                    stringResource(R.string.popup_blocked_redirect_host, blockedEvent.host)
+                }
+            }
+
+            Surface(
+                color = MaterialTheme.colorScheme.tertiaryContainer,
+                contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("popup_blocked_bar"),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.WarningAmber,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (!blockedEvent.url.isNullOrBlank()) {
+                        TextButton(
+                            onClick = onAllowOnce,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("allow_once_button"),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.popup_allow_once),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("dismiss_popup_bar_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = stringResource(R.string.cd_close),
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun BrowserBottomBar(
+    canGoBack: Boolean,
+    canGoForward: Boolean,
+    canSaveManga: Boolean,
+    mangaJobActive: Boolean,
+    mangaJobProgressText: String?,
+    tabCount: Int,
+    onBack: () -> Unit,
+    onForward: () -> Unit,
+    onHome: () -> Unit,
+    onSaveMangaClick: () -> Unit,
+    onTabsClick: () -> Unit,
+    onMenuClick: () -> Unit,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 2.dp,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding(),
+        ) {
+            HorizontalDivider(
+                thickness = 0.5.dp,
+                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .padding(horizontal = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(
+                    onClick = onBack,
+                    enabled = canGoBack,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("back_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = stringResource(R.string.cd_back),
+                        tint = if (canGoBack) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                        },
+                    )
+                }
+
+                IconButton(
+                    onClick = onForward,
+                    enabled = canGoForward,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("forward_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                        contentDescription = stringResource(R.string.cd_forward),
+                        tint = if (canGoForward) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                        },
+                    )
+                }
+
+                IconButton(
+                    onClick = onHome,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("home_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Home,
+                        contentDescription = stringResource(R.string.cd_home),
+                        tint = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = when {
+                        mangaJobActive -> MaterialTheme.colorScheme.secondaryContainer
+                        canSaveManga -> MaterialTheme.colorScheme.primaryContainer
+                        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                    },
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clickable(enabled = canSaveManga || mangaJobActive) {
+                            onSaveMangaClick()
+                        }
+                        .testTag("save_manga_button"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (mangaJobActive) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.secondary,
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.CollectionsBookmark,
+                                contentDescription = null,
+                                tint = if (canSaveManga) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                                },
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = mangaJobProgressText ?: stringResource(R.string.manga_save_button),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = when {
+                                mangaJobActive -> MaterialTheme.colorScheme.onSecondaryContainer
+                                canSaveManga -> MaterialTheme.colorScheme.onPrimaryContainer
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                            },
+                            maxLines = 1,
+                        )
+                    }
+                }
+
+                IconButton(
+                    onClick = onTabsClick,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("tabs_button"),
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        border = BorderStroke(
+                            1.5.dp,
+                            MaterialTheme.colorScheme.onSurface,
+                        ),
+                        modifier = Modifier.size(22.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = if (tabCount > 99) "99+" else tabCount.toString(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    }
+                }
+
+                IconButton(
+                    onClick = onMenuClick,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("menu_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.MoreVert,
+                        contentDescription = stringResource(R.string.cd_menu),
+                        tint = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
+        }
+    }
+}

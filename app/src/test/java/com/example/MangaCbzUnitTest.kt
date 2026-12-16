@@ -1,0 +1,270 @@
+package com.example
+
+import com.example.manga.CbzBuilder
+import com.example.manga.CbzPageInput
+import com.example.manga.ComicInfoMetadata
+import com.example.manga.ComicInfoXmlBuilder
+import com.example.manga.DetectedImageType
+import com.example.manga.ImageInspector
+import com.example.manga.MangaMetadataUtils
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.nio.charset.StandardCharsets
+import com.example.manga.NaturalSortComparator
+import com.example.manga.UnsafeZipPathException
+import com.example.manga.ZipSafety
+import java.io.ByteArrayOutputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
+
+class MangaCbzUnitTest {
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
+    @Test
+    fun `detectType identifies JPG, PNG, GIF, WEBP, AVIF, and non-image bytes`() {
+        val jpg = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 0x00, 0x10)
+        val png = byteArrayOf(
+            0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+            0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+            0x00, 0x00, 0x03, 0x20, // width = 800
+            0x00, 0x00, 0x04, 0xB0.toByte(), // height = 1200
+        )
+        val gif = "GIF89a\u0020\u0003\u0000\u0004".toByteArray(StandardCharsets.ISO_8859_1)
+        val webpVp8x = "RIFF\u0024\u0000\u0000\u0000WEBPVP8X\u000A\u0000\u0000\u0000\u0000\u0000\u0000\u0000".toByteArray(
+            StandardCharsets.ISO_8859_1,
+        ) + byteArrayOf(
+            0x83.toByte(), 0x02, 0x00, // width - 1 = 643 -> 644
+            0xE7.toByte(), 0x03, 0x00, // height - 1 = 999 -> 1000
+        )
+        val avifDirect = byteArrayOf(0x00, 0x00, 0x00, 0x18) +
+            "ftypavif\u0000\u0000\u0000\u0000avifmif1".toByteArray(StandardCharsets.US_ASCII)
+        val avifMif1 = byteArrayOf(0x00, 0x00, 0x00, 0x1C) +
+            "ftypmif1\u0000\u0000\u0000\u0000miafavif".toByteArray(StandardCharsets.US_ASCII)
+        val htmlPage = "<!DOCTYPE html><html><body>Login required</body></html>".toByteArray(
+            StandardCharsets.UTF_8,
+        )
+
+        assertEquals(DetectedImageType.JPG, ImageInspector.detectType(jpg))
+        assertEquals(DetectedImageType.PNG, ImageInspector.detectType(png))
+        assertEquals(800 to 1200, ImageInspector.parseDimensions(png, DetectedImageType.PNG))
+        assertEquals(DetectedImageType.GIF, ImageInspector.detectType(gif))
+        assertEquals(DetectedImageType.WEBP, ImageInspector.detectType(webpVp8x))
+        assertEquals(644 to 1000, ImageInspector.parseDimensions(webpVp8x, DetectedImageType.WEBP))
+        assertEquals(DetectedImageType.AVIF, ImageInspector.detectType(avifDirect))
+        assertEquals(DetectedImageType.AVIF, ImageInspector.detectType(avifMif1))
+        assertEquals(DetectedImageType.OTHER, ImageInspector.detectType(htmlPage))
+        assertFalse(ImageInspector.detectType(htmlPage).isValidImage)
+    }
+
+    @Test
+    fun `hasNoFileExtension detects extensionless endpoints accurately`() {
+        assertTrue(ImageInspector.hasNoFileExtension("https://cdn.example.com/chapter/12/page/4"))
+        assertTrue(ImageInspector.hasNoFileExtension("https://cdn.example.com/v2.1/image?id=99"))
+        assertFalse(ImageInspector.hasNoFileExtension("https://cdn.example.com/pages/001.jpg?token=abc"))
+        assertFalse(ImageInspector.hasNoFileExtension("https://cdn.example.com/pages/001.webp"))
+    }
+
+    @Test
+    fun `chapter number guessing, padding, and filename sanitization work properly`() {
+        assertEquals("25", MangaMetadataUtils.guessChapterNumber("อ่านการ์ตูน ตอนที่ 25 ภาษาไทย"))
+        assertEquals("12.5", MangaMetadataUtils.guessChapterNumber("My Series Ch. 12.5 - Bonus"))
+        assertEquals("025", MangaMetadataUtils.padChapterNumber("25"))
+        assertEquals("025.5", MangaMetadataUtils.padChapterNumber("25.5"))
+        assertEquals("007", MangaMetadataUtils.padChapterNumber("7"))
+        assertEquals("1024", MangaMetadataUtils.padChapterNumber("1024"))
+        assertEquals(
+            "Solo Leveling Re - 025.5.cbz",
+            MangaMetadataUtils.buildChapterFileName("Solo: Leveling / Re?", "25.5"),
+        )
+    }
+
+    @Test
+    fun `ComicInfoXmlBuilder escapes special XML characters, omits empty fields, and round-trips via parseXml`() {
+        val meta = ComicInfoMetadata(
+            series = "Sword & Magic <Reborn>",
+            number = "025",
+            title = "Chapter 25: A > B & C",
+            tags = "action, fantasy,  action ,isekai",
+            genre = "Action, Adventure",
+            seriesGroup = "Favorites, Main Collection",
+            rightToLeft = true,
+            languageIso = "th",
+            web = "https://example.com/read?s=1&c=25",
+            volume = "",
+            writer = "   ",
+            summary = "",
+            pageCount = 14,
+        )
+
+        val xml = ComicInfoXmlBuilder.buildXml(meta)
+
+        assertTrue(xml.contains("&amp;"))
+        assertTrue(xml.contains("&lt;Reborn&gt;"))
+        assertTrue(xml.contains("YesAndRightToLeft"))
+        assertTrue(xml.contains("<PageCount>14</PageCount>"))
+        assertTrue(xml.contains("<Tags>action, fantasy, isekai</Tags>"))
+        assertFalse(xml.contains("<Volume>"))
+        assertFalse(xml.contains("<Writer>"))
+        assertFalse(xml.contains("<Summary>"))
+
+        val parsed = ComicInfoXmlBuilder.parseXml(xml.toByteArray(StandardCharsets.UTF_8))
+        assertNotNull(parsed)
+        assertEquals("Sword & Magic <Reborn>", parsed!!.series)
+        assertEquals("025", parsed.number)
+        assertEquals("Chapter 25: A > B & C", parsed.title)
+        assertEquals("action, fantasy, isekai", parsed.tags)
+        assertEquals("Action, Adventure", parsed.genre)
+        assertEquals("Favorites, Main Collection", parsed.seriesGroup)
+        assertTrue(parsed.rightToLeft)
+        assertEquals("th", parsed.languageIso)
+        assertEquals("https://example.com/read?s=1&c=25", parsed.web)
+        assertEquals(14, parsed.pageCount)
+
+        // When rightToLeft is false, Manga should be Yes and parseXml should read rightToLeft = false
+        val ltrXml = ComicInfoXmlBuilder.buildXml(meta.copy(rightToLeft = false))
+        assertTrue(ltrXml.contains("<Manga>Yes</Manga>"))
+        val parsedLtr = ComicInfoXmlBuilder.parseXml(ltrXml.toByteArray(StandardCharsets.UTF_8))
+        assertFalse(parsedLtr!!.rightToLeft)
+    }
+
+    @Test
+    fun `CbzBuilder writes ComicInfo and zero-padded original page bytes and verifies archive`() {
+        val p1Bytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 1, 2, 3, 4)
+        val p2Bytes = byteArrayOf(
+            0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+            9, 10, 11, 12,
+        )
+        val p3Bytes = "RIFF\u0010\u0000\u0000\u0000WEBPVP8 ".toByteArray(StandardCharsets.ISO_8859_1)
+
+        val f1 = tempFolder.newFile("p1.raw").apply { writeBytes(p1Bytes) }
+        val f2 = tempFolder.newFile("p2.raw").apply { writeBytes(p2Bytes) }
+        val f3 = tempFolder.newFile("p3.raw").apply { writeBytes(p3Bytes) }
+        val outCbz = tempFolder.newFile("out.cbz")
+
+        val pages = listOf(
+            CbzPageInput(f1, "jpg", ImageInspector.sha256Hex(p1Bytes)),
+            CbzPageInput(f2, "png", ImageInspector.sha256Hex(p2Bytes)),
+            CbzPageInput(f3, "webp", ImageInspector.sha256Hex(p3Bytes)),
+        )
+
+        val result = CbzBuilder.buildAndVerify(
+            pages = pages,
+            metadata = ComicInfoMetadata(
+                series = "Test & Manga",
+                number = "005",
+                title = "Ch 5",
+                tags = "sci-fi, mecha",
+                genre = "Action",
+                seriesGroup = "Collection A",
+                rightToLeft = true,
+                languageIso = "th",
+                web = "https://manga.example/5",
+            ),
+            tempFile = outCbz,
+        )
+
+        assertEquals(3, result.pageCount)
+        assertEquals(listOf("ComicInfo.xml", "001.jpg", "002.png", "003.webp"), result.entryNames)
+
+        ZipFile(outCbz).use { zip ->
+            val comicInfoEntry = zip.getEntry("ComicInfo.xml")
+            assertNotNull(comicInfoEntry)
+            val xmlText = zip.getInputStream(comicInfoEntry).readBytes().toString(StandardCharsets.UTF_8)
+            assertTrue(xmlText.contains("<PageCount>3</PageCount>"))
+            assertTrue(xmlText.contains("Test &amp; Manga"))
+
+            assertArrayEquals(p1Bytes, zip.getInputStream(zip.getEntry("001.jpg")).readBytes())
+            assertArrayEquals(p2Bytes, zip.getInputStream(zip.getEntry("002.png")).readBytes())
+            assertArrayEquals(p3Bytes, zip.getInputStream(zip.getEntry("003.webp")).readBytes())
+            assertNull(zip.getEntry("004.jpg"))
+        }
+    }
+
+    @Test
+    fun `NaturalSortComparator orders 2 before 10 and handles nested chapter paths`() {
+        val unsorted = listOf("10.jpg", "2.jpg", "1.jpg", "20.jpg", "3.jpg")
+        val sorted = unsorted.sortedWith(NaturalSortComparator)
+        assertEquals(listOf("1.jpg", "2.jpg", "3.jpg", "10.jpg", "20.jpg"), sorted)
+
+        val nested = listOf("ch10/page1.png", "ch2/page10.png", "ch2/page2.png", "ch2/page1.png")
+        assertEquals(
+            listOf("ch2/page1.png", "ch2/page2.png", "ch2/page10.png", "ch10/page1.png"),
+            nested.sortedWith(NaturalSortComparator),
+        )
+    }
+
+    @Test
+    fun `ZipSafety validates safe paths and rejects traversal and absolute paths`() {
+        assertTrue(ZipSafety.isSafeEntryPath("001.jpg"))
+        assertTrue(ZipSafety.isSafeEntryPath("chapter_1/page 2.png"))
+
+        assertFalse(ZipSafety.isSafeEntryPath("../evil.jpg"))
+        assertFalse(ZipSafety.isSafeEntryPath("folder/../../evil.jpg"))
+        assertFalse(ZipSafety.isSafeEntryPath("folder\\..\\evil.jpg"))
+        assertFalse(ZipSafety.isSafeEntryPath("/etc/passwd"))
+        assertFalse(ZipSafety.isSafeEntryPath("\\Windows\\System32\\evil.png"))
+        assertFalse(ZipSafety.isSafeEntryPath("C:evil.jpg"))
+        assertFalse(ZipSafety.isSafeEntryPath("bad\u0000name.jpg"))
+    }
+
+    @Test
+    fun `ZipSafety extractValidatedImagesFromZip orders naturally and aborts on unsafe ZIP path`() {
+        val jpg = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 1, 2)
+        val png = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 3, 4)
+
+        val goodZipBytes = ByteArrayOutputStream().apply {
+            ZipOutputStream(this).use { zout ->
+                zout.putNextEntry(ZipEntry("10.jpg"))
+                zout.write(jpg)
+                zout.closeEntry()
+                zout.putNextEntry(ZipEntry("2.png"))
+                zout.write(png)
+                zout.closeEntry()
+                zout.putNextEntry(ZipEntry("readme.txt"))
+                zout.write("ignore non-image".toByteArray(StandardCharsets.UTF_8))
+                zout.closeEntry()
+            }
+        }.toByteArray()
+
+        val extractGoodDir = tempFolder.newFolder("zip_good")
+        val extracted = ZipSafety.extractValidatedImagesFromZip(
+            goodZipBytes.inputStream(),
+            extractGoodDir,
+        )
+        assertEquals(listOf("2.png", "10.jpg"), extracted.map { it.entryName })
+        assertEquals(DetectedImageType.PNG, extracted[0].type)
+        assertEquals(DetectedImageType.JPG, extracted[1].type)
+
+        val evilZipBytes = ByteArrayOutputStream().apply {
+            ZipOutputStream(this).use { zout ->
+                zout.putNextEntry(ZipEntry("1.jpg"))
+                zout.write(jpg)
+                zout.closeEntry()
+                zout.putNextEntry(ZipEntry("../../escape.jpg"))
+                zout.write(jpg)
+                zout.closeEntry()
+            }
+        }.toByteArray()
+
+        val extractEvilDir = tempFolder.newFolder("zip_evil")
+        var caughtUnsafe: UnsafeZipPathException? = null
+        try {
+            ZipSafety.extractValidatedImagesFromZip(evilZipBytes.inputStream(), extractEvilDir)
+        } catch (e: UnsafeZipPathException) {
+            caughtUnsafe = e
+        }
+        assertNotNull(caughtUnsafe)
+        assertEquals("../../escape.jpg", caughtUnsafe!!.entryPath)
+        assertFalse(extractEvilDir.exists())
+    }
+}

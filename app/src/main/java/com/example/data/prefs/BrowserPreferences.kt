@@ -1,0 +1,82 @@
+package com.example.data.prefs
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.example.browser.SearchEngine
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+private val Context.browserDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "trueseekr_preferences",
+)
+
+data class BrowserSettingsState(
+    val homepageUrl: String = "",
+    val searchEngine: SearchEngine = SearchEngine.GOOGLE,
+    val globalAdBlockEnabled: Boolean = true,
+    val popupBlockerEnabled: Boolean = true,
+    val darkThemeEnabled: Boolean = true,
+    val mangaLibraryUri: String = "",
+)
+
+class BrowserPreferences(private val context: Context) {
+
+    private object Keys {
+        val ACTIVE_TAB_ID = longPreferencesKey("active_tab_id")
+        val HOMEPAGE_URL = stringPreferencesKey("homepage_url")
+        val SEARCH_ENGINE = stringPreferencesKey("search_engine")
+        val GLOBAL_ADBLOCK = booleanPreferencesKey("global_adblock_enabled")
+        val POPUP_BLOCKER = booleanPreferencesKey("popup_blocker_enabled")
+        val DARK_THEME = booleanPreferencesKey("dark_theme_enabled")
+        val MANGA_LIBRARY_URI = stringPreferencesKey("manga_library_uri")
+    }
+
+    val activeTabId: Flow<Long> = context.browserDataStore.data.map { prefs ->
+        prefs[Keys.ACTIVE_TAB_ID] ?: -1L
+    }
+
+    val settings: Flow<BrowserSettingsState> = context.browserDataStore.data.map { prefs ->
+        BrowserSettingsState(
+            homepageUrl = prefs[Keys.HOMEPAGE_URL].orEmpty(),
+            searchEngine = SearchEngine.fromId(prefs[Keys.SEARCH_ENGINE]),
+            globalAdBlockEnabled = prefs[Keys.GLOBAL_ADBLOCK] ?: true,
+            popupBlockerEnabled = prefs[Keys.POPUP_BLOCKER] ?: true,
+            darkThemeEnabled = prefs[Keys.DARK_THEME] ?: true,
+            mangaLibraryUri = prefs[Keys.MANGA_LIBRARY_URI].orEmpty(),
+        )
+    }
+
+    suspend fun setActiveTabId(tabId: Long) {
+        context.browserDataStore.edit { it[Keys.ACTIVE_TAB_ID] = tabId }
+    }
+
+    suspend fun setHomepageUrl(url: String) {
+        context.browserDataStore.edit { it[Keys.HOMEPAGE_URL] = url.trim() }
+    }
+
+    suspend fun setSearchEngine(engine: SearchEngine) {
+        context.browserDataStore.edit { it[Keys.SEARCH_ENGINE] = engine.id }
+    }
+
+    suspend fun setGlobalAdBlockEnabled(enabled: Boolean) {
+        context.browserDataStore.edit { it[Keys.GLOBAL_ADBLOCK] = enabled }
+    }
+
+    suspend fun setPopupBlockerEnabled(enabled: Boolean) {
+        context.browserDataStore.edit { it[Keys.POPUP_BLOCKER] = enabled }
+    }
+
+    suspend fun setDarkThemeEnabled(enabled: Boolean) {
+        context.browserDataStore.edit { it[Keys.DARK_THEME] = enabled }
+    }
+
+    suspend fun setMangaLibraryUri(uri: String) {
+        context.browserDataStore.edit { it[Keys.MANGA_LIBRARY_URI] = uri }
+    }
+}

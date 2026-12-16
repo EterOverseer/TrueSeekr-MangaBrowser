@@ -1,0 +1,265 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">TrueSeekr Browser</string>
+
+    <!-- Address bar & Navigation -->
+    <string name="address_hint">ค้นหาหรือป้อนที่อยู่เว็บ…</string>
+    <string name="cd_back">ย้อนกลับ</string>
+    <string name="cd_forward">ไปข้างหน้า</string>
+    <string name="cd_reload">โหลดซ้ำ</string>
+    <string name="cd_stop">หยุดโหลด</string>
+    <string name="cd_home">หน้าแรก</string>
+    <string name="cd_tabs">แท็บที่เปิดอยู่</string>
+    <string name="cd_menu">เมนูเพิ่มเติม</string>
+    <string name="cd_security_shield">สถานะความปลอดภัยและการบล็อกโฆษณา</string>
+    <string name="cd_clear_address">ล้างข้อความ</string>
+    <string name="cd_bookmark_toggle">บุ๊กมาร์กหน้านี้</string>
+    <string name="cd_close">ปิด</string>
+
+    <!-- Start / Home page -->
+    <string name="home_tagline">ท่องเว็บอย่างเป็นส่วนตัว ปราศจากสิ่งรบกวน</string>
+    <string name="home_search_button">ไป</string>
+    <string name="home_bookmarks_section">บุ๊กมาร์กที่บันทึกไว้</string>
+    <string name="home_no_bookmarks">ยังไม่มีบุ๊กมาร์ก กดไอคอนดาวบนหน้าเว็บเพื่อบันทึก</string>
+    <string name="home_protection_badge">เปิดระบบป้องกันป๊อปอัปและโฆษณาแล้ว</string>
+
+    <!-- Tabs -->
+    <string name="tabs_title">แท็บ (%1$d)</string>
+    <string name="tabs_new">แท็บใหม่</string>
+    <string name="tabs_untitled">หน้าเว็บไม่มีชื่อ</string>
+    <string name="tabs_home_title">หน้าเริ่มต้น</string>
+    <string name="tabs_desktop_badge">เดสก์ท็อป</string>
+    <string name="cd_close_tab">ปิดแท็บ %1$s</string>
+
+    <!-- Menu & Actions -->
+    <string name="menu_title">เมนู</string>
+    <string name="menu_bookmark_add">เพิ่มบุ๊กมาร์ก</string>
+    <string name="menu_bookmark_remove">ลบบุ๊กมาร์ก</string>
+    <string name="menu_bookmarks">บุ๊กมาร์ก</string>
+    <string name="menu_history">ประวัติการเข้าชม</string>
+    <string name="menu_downloads">ดาวน์โหลด</string>
+    <string name="menu_desktop_mode">โหมดเว็บไซต์เดสก์ท็อป</string>
+    <string name="menu_adblock_site">บล็อกโฆษณาสำหรับเว็บนี้</string>
+    <string name="menu_settings">ตั้งค่า</string>
+
+    <!-- Security & Site Shield Sheet -->
+    <string name="shield_title">ความปลอดภัยและการป้องกัน</string>
+    <string name="shield_https_secure">การเชื่อมต่อปลอดภัย (HTTPS)</string>
+    <string name="shield_http_insecure">การเชื่อมต่อไม่ได้เข้ารหัส (HTTP)</string>
+    <string name="shield_local_page">หน้าภายในเบราว์เซอร์</string>
+    <string name="shield_adblock_site_label">บล็อกโฆษณาบน %1$s</string>
+    <string name="shield_adblock_global_off">การบล็อกโฆษณาหลักถูกปิดอยู่ในการตั้งค่า</string>
+    <string name="shield_ads_blocked_count">บล็อกคำขอโฆษณาในแท็บนี้แล้ว %1$d รายการ</string>
+    <string name="shield_popups_blocked_count">บล็อกป๊อปอัป/เปลี่ยนเส้นทางในแท็บนี้แล้ว %1$d รายการ</string>
+
+    <!-- Popup & Redirect Blocker Bar -->
+    <string name="popup_blocked_window">บล็อกหน้าต่างป๊อปอัป</string>
+    <string name="popup_blocked_window_host">บล็อกป๊อปอัปไปยัง %1$s</string>
+    <string name="popup_blocked_redirect_host">บล็อกการเปลี่ยนเส้นทางอัตโนมัติไปยัง %1$s</string>
+    <string name="popup_allow_once">อนุญาตครั้งเดียว</string>
+
+    <!-- SSL & Page Errors -->
+    <string name="ssl_error_title">การเชื่อมต่อไม่ปลอดภัย</string>
+    <string name="ssl_error_message">ใบรับรอง SSL ของ %1$s ไม่ถูกต้องหรือไม่น่าเชื่อถือ เบราว์เซอร์ได้ยกเลิกการโหลดเพื่อความปลอดภัยของคุณ</string>
+    <string name="ssl_error_reason_expired">ใบรับรองหมดอายุแล้ว</string>
+    <string name="ssl_error_reason_untrusted">ผู้ออกใบรับรองไม่น่าเชื่อถือ</string>
+    <string name="ssl_error_reason_mismatch">ชื่อโดเมนไม่ตรงกับใบรับรอง</string>
+    <string name="ssl_error_reason_invalid">ใบรับรองไม่ถูกต้อง</string>
+    <string name="ssl_error_back">กลับไปหน้าปลอดภัย</string>
+    <string name="page_error_title">ไม่สามารถโหลดหน้าเว็บได้</string>
+    <string name="page_error_retry">ลองใหม่</string>
+
+    <!-- Bookmarks -->
+    <string name="bookmarks_title">บุ๊กมาร์ก</string>
+    <string name="bookmarks_search_hint">ค้นหาบุ๊กมาร์ก…</string>
+    <string name="bookmarks_empty">ยังไม่มีบุ๊กมาร์กที่บันทึกไว้</string>
+    <string name="bookmarks_added">บันทึกบุ๊กมาร์กแล้ว</string>
+    <string name="bookmarks_removed">ลบบุ๊กมาร์กแล้ว</string>
+    <string name="cd_delete_bookmark">ลบบุ๊กมาร์ก</string>
+    <string name="cd_open_in_new_tab">เปิดในแท็บใหม่</string>
+
+    <!-- History -->
+    <string name="history_title">ประวัติการเข้าชม</string>
+    <string name="history_search_hint">ค้นหาประวัติ…</string>
+    <string name="history_empty">ยังไม่มีประวัติการเข้าชม</string>
+    <string name="history_clear_all">ล้างทั้งหมด</string>
+    <string name="cd_delete_history">ลบรายการประวัติ</string>
+
+    <!-- Downloads -->
+    <string name="downloads_title">ดาวน์โหลด</string>
+    <string name="downloads_empty">ยังไม่มีไฟล์ดาวน์โหลด</string>
+    <string name="downloads_started">เริ่มดาวน์โหลด: %1$s</string>
+    <string name="downloads_failed_start">ไม่สามารถเริ่มดาวน์โหลดไฟล์นี้ได้</string>
+    <string name="downloads_unsupported_scheme">ไม่รองรับการดาวน์โหลดลิงก์ประเภทนี้ (%1$s)</string>
+    <string name="downloads_status_pending">รอดำเนินการ</string>
+    <string name="downloads_status_running">กำลังดาวน์โหลด (%1$d%%)</string>
+    <string name="downloads_status_running_unknown">กำลังดาวน์โหลด…</string>
+    <string name="downloads_status_paused">หยุดชั่วคราว</string>
+    <string name="downloads_status_success">ดาวน์โหลดเสร็จสิ้น</string>
+    <string name="downloads_status_failed">ดาวน์โหลดล้มเหลว</string>
+    <string name="downloads_open">เปิดไฟล์</string>
+    <string name="downloads_open_error">ไม่พบแอปสำหรับเปิดไฟล์นี้</string>
+    <string name="downloads_view">ดูรายการ</string>
+    <string name="cd_remove_download">ลบออกจากรายการ</string>
+
+    <!-- Settings -->
+    <string name="settings_title">ตั้งค่าเบราว์เซอร์</string>
+    <string name="settings_section_general">ทั่วไป</string>
+    <string name="settings_homepage_label">หน้าแรก</string>
+    <string name="settings_homepage_hint">เว้นว่างเพื่อใช้หน้าเริ่มต้น TrueSeekr</string>
+    <string name="settings_homepage_save">บันทึกหน้าแรก</string>
+    <string name="settings_homepage_saved">บันทึกหน้าแรกแล้ว</string>
+    <string name="settings_search_engine">เครื่องมือค้นหา</string>
+    <string name="settings_section_privacy">ความเป็นส่วนตัวและการป้องกัน</string>
+    <string name="settings_adblock_global">บล็อกโฆษณาเป็นค่าเริ่มต้น</string>
+    <string name="settings_adblock_global_desc">บล็อกสคริปต์และโดเมนโฆษณาด้วยรายการในตัว</string>
+    <string name="settings_popup_block">บล็อกป๊อปอัปและการเปลี่ยนเส้นทางอัตโนมัติ</string>
+    <string name="settings_popup_block_desc">บล็อกหน้าต่างใหม่และการเปลี่ยนโดเมนที่ไม่ได้เกิดจากการแตะ</string>
+    <string name="settings_dark_theme">ธีมมืด</string>
+    <string name="settings_section_manga">คลังมังงะ (CBZ)</string>
+    <string name="settings_manga_folder">โฟลเดอร์คลังมังงะ</string>
+    <string name="settings_manga_folder_none">ยังไม่ได้เลือกโฟลเดอร์</string>
+    <string name="settings_manga_folder_choose">เลือกโฟลเดอร์</string>
+    <string name="settings_manga_folder_saved">ตั้งค่าโฟลเดอร์คลังมังงะแล้ว</string>
+    <string name="settings_section_data">ข้อมูลการท่องเว็บ</string>
+    <string name="settings_clear_history">ล้างประวัติการเข้าชม</string>
+    <string name="settings_clear_cache">ล้างแคช</string>
+    <string name="settings_clear_cookies">ล้างคุกกี้</string>
+    <string name="settings_clear_all">ล้างข้อมูลทั้งหมด (ประวัติ แคช คุกกี้)</string>
+    <string name="settings_cleared_history">ล้างประวัติการเข้าชมแล้ว</string>
+    <string name="settings_cleared_cache">ล้างแคชแล้ว</string>
+    <string name="settings_cleared_cookies">ล้างคุกกี้แล้ว</string>
+    <string name="settings_clear_cookies_failed">ไม่สามารถล้างคุกกี้ได้</string>
+    <string name="settings_cleared_all">ล้างประวัติ แคช และคุกกี้แล้ว</string>
+
+    <!-- Manga Saving Flow -->
+    <string name="manga_save_button">เก็บมังงะ</string>
+    <string name="manga_save_running_badge">กำลังบันทึก %1$d/%2$d</string>
+    <string name="manga_scan_title">เก็บมังงะเป็นไฟล์ CBZ</string>
+    <string name="manga_scan_quick">สแกนหน้าจอ</string>
+    <string name="manga_scan_whole_page">สแกนทั้งหน้า</string>
+    <string name="manga_scan_stop">หยุดสแกน</string>
+    <string name="manga_scan_scrolling">กำลังเลื่อนสแกนทั้งหน้า (ขั้นที่ %1$d)…</string>
+    <string name="manga_scan_probing">กำลังตรวจสอบไฟล์ภาพ (%1$d/%2$d)…</string>
+    <string name="manga_scan_empty">ไม่พบรูปภาพที่ดึงได้ในหน้านี้</string>
+    <string name="manga_scan_uncapturable_canvas_blob">พบองค์ประกอบ Canvas (%1$d) หรือลิงก์แบบ blob: (%2$d) หรือภาพที่แยกชิ้นส่วนซึ่งไม่สามารถดึงไฟล์ภาพต้นฉบับได้โดยตรง</string>
+    <string name="manga_scan_uncapturable_generic">หน้านี้ไม่ได้แสดงไฟล์ภาพโดยตรง (อาจใช้ Canvas, blob URL หรือการเข้ารหัสภาพ)</string>
+    <string name="manga_filter_no_ext">URL ไม่มีนามสกุลไฟล์</string>
+    <string name="manga_filter_other">อื่นๆ</string>
+    <string name="manga_hidden_narrow">ซ่อนไว้ %1$d รูป (กว้าง &lt; 400 px) — แสดงทั้งหมด</string>
+    <string name="manga_showing_narrow">กำลังแสดงรูปกว้าง &lt; 400 px (%1$d รูป) — ซ่อนกลับ</string>
+    <string name="manga_select_all">เลือกทั้งหมด</string>
+    <string name="manga_deselect_all">ไม่เลือกทั้งหมด</string>
+    <string name="manga_dedupe_sha256">ลบภาพซ้ำ (SHA-256)</string>
+    <string name="manga_deduped_count">ลบภาพซ้ำแล้ว %1$d รูป</string>
+    <string name="manga_deduped_none">ไม่พบภาพซ้ำ (SHA-256)</string>
+    <string name="manga_selected_summary">เลือกแล้ว %1$d จาก %2$d รูป • ลากเพื่อเรียงลำดับ</string>
+    <string name="manga_next_form">ถัดไป: กรอกข้อมูล (%1$d หน้า)</string>
+    <string name="manga_drag_hint">กดค้างแล้วลากเพื่อเรียงหน้า</string>
+    <string name="cd_manga_reorder">ลากเพื่อเรียงลำดับหน้า</string>
+
+    <!-- Manga Form -->
+    <string name="manga_form_title">ข้อมูลตอนมังงะ (ComicInfo)</string>
+    <string name="manga_form_saved_series">เลือกจากเรื่องที่เคยบันทึก</string>
+    <string name="manga_form_series">ชื่อเรื่อง (Series) *</string>
+    <string name="manga_form_number">ตอนที่ (Number) *</string>
+    <string name="manga_form_chapter_title">ชื่อตอน (Title)</string>
+    <string name="manga_form_tags">แท็ก (คั่นด้วย ,)</string>
+    <string name="manga_form_suggested_tags">แท็กที่เคยใช้</string>
+    <string name="manga_form_genre">แนว (Genre คั่นด้วย ,)</string>
+    <string name="manga_form_series_group">คอลเลกชัน (SeriesGroup คั่นด้วย ,)</string>
+    <string name="manga_form_rtl">อ่านจากขวาไปซ้าย</string>
+    <string name="manga_form_language">รหัสภาษา (LanguageISO)</string>
+    <string name="manga_form_web">ลิงก์หน้าเว็บ (Web)</string>
+    <string name="manga_form_optional_section">ข้อมูลเพิ่มเติม (ไม่บังคับ)</string>
+    <string name="manga_form_volume">เล่มที่ (Volume)</string>
+    <string name="manga_form_writer">ผู้เขียน (Writer)</string>
+    <string name="manga_form_summary">เรื่องย่อ (Summary)</string>
+    <string name="manga_form_filename_preview">ไฟล์ปลายทาง: %1$s</string>
+    <string name="manga_form_library_folder">โฟลเดอร์คลัง: %1$s</string>
+    <string name="manga_form_choose_folder">เลือกโฟลเดอร์คลัง</string>
+    <string name="manga_form_start_save">ดาวน์โหลดและสร้าง .cbz</string>
+    <string name="manga_form_series_required">กรุณาระบุชื่อเรื่อง</string>
+
+    <!-- Manga Download & CBZ Progress -->
+    <string name="manga_job_title">กำลังบันทึกมังงะ</string>
+    <string name="manga_job_background_hint">สามารถปิดหน้าต่างนี้ได้ ระบบจะทำงานต่อในพื้นหลัง</string>
+    <string name="manga_job_downloading">กำลังดาวน์โหลดภาพ (%1$d/%2$d)…</string>
+    <string name="manga_job_building_cbz">กำลังสร้างไฟล์ .cbz และตรวจสอบความถูกต้อง…</string>
+    <string name="manga_job_saving_saf">กำลังบันทึกลงโฟลเดอร์คลังและตรวจสอบขนาด…</string>
+    <string name="manga_job_success">บันทึกสำเร็จ: %1$s (%2$s)</string>
+    <string name="manga_job_failed_some">ดาวน์โหลดไม่สำเร็จ %1$d รูป กรุณาลองใหม่ก่อนสร้าง CBZ</string>
+    <string name="manga_job_error">เกิดข้อผิดพลาด: %1$s</string>
+    <string name="manga_job_retry_failed">ลองใหม่ทั้งหมดที่ล้มเหลว</string>
+    <string name="manga_job_retry_one">ลองใหม่</string>
+    <string name="manga_job_back_to_form">กลับไปแก้ไข</string>
+    <string name="manga_job_done_close">เสร็จสิ้น</string>
+    <string name="manga_page_status_pending">รอดำเนินการ</string>
+    <string name="manga_page_status_downloading">กำลังโหลด %1$d%%</string>
+    <string name="manga_page_status_downloading_bytes">กำลังโหลด %1$s</string>
+    <string name="manga_page_status_done">พร้อม (%1$s)</string>
+    <string name="manga_page_status_failed">ล้มเหลว (%1$s)</string>
+    <string name="manga_page_invalid_image">ไม่ใช่ไฟล์ภาพที่ถูกต้อง (%1$s)</string>
+    <string name="manga_conflict_title">พบไฟล์ชื่อซ้ำในคลัง</string>
+    <string name="manga_conflict_message">มีไฟล์ "%1$s" อยู่ในโฟลเดอร์เรื่องนี้แล้ว ต้องการดำเนินการอย่างไร?</string>
+    <string name="manga_conflict_replace">เขียนทับ</string>
+    <string name="manga_conflict_keep_both">เก็บทั้งคู่</string>
+    <string name="manga_job_busy_wait">กำลังมีงานบันทึกค้างอยู่ กรุณารอสักครู่</string>
+
+    <!-- Library (คลัง), Reader, Edit CBZ, Import ZIP -->
+    <string name="library_title">คลัง</string>
+    <string name="menu_library">คลังมังงะ</string>
+    <string name="library_import_zip">นำเข้า ZIP</string>
+    <string name="library_import_zip_full">นำเข้าไฟล์ ZIP เป็น CBZ</string>
+    <string name="library_refresh">รีเฟรช</string>
+    <string name="library_counts">%1$d เรื่อง • %2$d ตอน</string>
+    <string name="library_search_hint">ค้นหาเรื่อง ตอน หรือแท็ก…</string>
+    <string name="library_no_folder_title">ยังไม่ได้เลือกโฟลเดอร์คลัง</string>
+    <string name="library_no_folder_desc">เลือกโฟลเดอร์เพื่ออ่านไฟล์ .cbz ที่มีอยู่หรือบันทึกตอนใหม่โดยตรง</string>
+    <string name="library_empty_title">ยังไม่มีไฟล์ .cbz ในโฟลเดอร์คลัง</string>
+    <string name="library_empty_desc">เก็บมังงะจากหน้าเว็บ หรือนำเข้าไฟล์ .zip ของรูปภาพเพื่อเริ่มสร้างคลัง</string>
+    <string name="library_search_empty">ไม่พบมังงะที่ตรงกับคำค้นหา</string>
+    <string name="library_chapter_count">%1$d ตอน</string>
+    <string name="library_pages_count">%1$d หน้า</string>
+    <string name="library_progress_page">อ่านถึงหน้า %1$d/%2$d</string>
+    <string name="library_progress_finished">อ่านจบแล้ว</string>
+    <string name="library_edit_info">แก้ไขข้อมูล</string>
+
+    <!-- Reader -->
+    <string name="reader_loading">กำลังเปิดไฟล์ .cbz…</string>
+    <string name="reader_back_to_library">กลับไปคลัง</string>
+    <string name="reader_fullscreen">เต็มจอ</string>
+    <string name="reader_page_indicator">หน้า %1$d / %2$d</string>
+    <string name="reader_mode_vertical">เลื่อนแนวตั้ง</string>
+    <string name="reader_mode_paged">ทีละหน้า</string>
+    <string name="reader_dir_rtl">ขวาไปซ้าย</string>
+    <string name="reader_dir_ltr">ซ้ายไปขวา</string>
+    <string name="reader_reset_zoom">รีเซ็ตซูม</string>
+    <string name="reader_page_cd">หน้า %1$d</string>
+    <string name="reader_end_of_chapter">อ่านจบตอนแล้ว</string>
+    <string name="reader_end_no_next">จบตอนล่าสุดของเรื่องนี้แล้ว</string>
+    <string name="reader_next_chapter_button">อ่านตอนถัดไป</string>
+
+    <!-- Edit CBZ & Import ZIP -->
+    <string name="cbz_edit_form_title">แก้ไขข้อมูล .cbz</string>
+    <string name="cbz_edit_job_title">กำลังอัปเดตไฟล์ .cbz</string>
+    <string name="cbz_edit_save_button">บันทึกข้อมูลและแทนที่ไฟล์เดิม</string>
+    <string name="zip_import_title">นำเข้า ZIP เป็น CBZ</string>
+    <string name="zip_import_job_title">กำลังสร้างไฟล์ CBZ จาก ZIP</string>
+    <string name="zip_import_source_label">ไฟล์: %1$s</string>
+    <string name="zip_import_natural_order_hint">เรียงเลขหน้าตามลำดับธรรมชาติ (เช่น 2 ก่อน 10) กดค้างเพื่อสลับลำดับได้</string>
+    <string name="zip_import_save_cbz">สร้าง .cbz ลงคลัง</string>
+    <string name="zip_import_no_images">ไม่พบไฟล์ภาพที่รองรับในไฟล์ ZIP นี้</string>
+    <string name="zip_import_unsafe_path">พบเส้นทางไฟล์ไม่ปลอดภัยภายใน ZIP (%1$s) ยกเลิกการนำเข้า</string>
+    <string name="zip_import_failed">ไม่สามารถอ่านไฟล์ ZIP ได้: %1$s</string>
+
+    <!-- General -->
+    <string name="action_cancel">ยกเลิก</string>
+    <string name="action_confirm">ยืนยัน</string>
+    <string name="action_back">ย้อนกลับ</string>
+    <string name="confirm_clear_title">ยืนยันการล้างข้อมูล</string>
+    <string name="confirm_clear_history_msg">ต้องการล้างประวัติการเข้าชมทั้งหมดหรือไม่?</string>
+    <string name="confirm_clear_all_msg">ต้องการล้างประวัติการเข้าชม แคช และคุกกี้ทั้งหมดหรือไม่?</string>
+    <string name="desktop_mode_on">เปิดโหมดเดสก์ท็อปแล้ว</string>
+    <string name="desktop_mode_off">สลับเป็นโหมดมือถือแล้ว</string>
+</resources>

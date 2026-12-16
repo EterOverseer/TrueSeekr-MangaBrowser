@@ -1,0 +1,143 @@
+package com.example.data.db
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface TabDao {
+    @Query("SELECT * FROM tabs ORDER BY position ASC, id ASC")
+    fun observeAll(): Flow<List<TabEntity>>
+
+    @Query("SELECT * FROM tabs ORDER BY position ASC, id ASC")
+    suspend fun getAllOnce(): List<TabEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(tab: TabEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(tabs: List<TabEntity>)
+
+    @Query("DELETE FROM tabs WHERE id = :tabId")
+    suspend fun deleteById(tabId: Long)
+
+    @Query("UPDATE tabs SET url = :url, title = :title, lastAccessedAt = :lastAccessedAt, savedStateBlob = :savedStateBlob WHERE id = :tabId")
+    suspend fun updateState(
+        tabId: Long,
+        url: String,
+        title: String,
+        lastAccessedAt: Long,
+        savedStateBlob: ByteArray?,
+    )
+
+    @Query("UPDATE tabs SET isDesktopMode = :isDesktopMode WHERE id = :tabId")
+    suspend fun updateDesktopMode(tabId: Long, isDesktopMode: Boolean)
+}
+
+@Dao
+interface BookmarkDao {
+    @Query("SELECT * FROM bookmarks ORDER BY createdAt DESC")
+    fun observeAll(): Flow<List<BookmarkEntity>>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM bookmarks WHERE url = :url)")
+    fun observeExists(url: String): Flow<Boolean>
+
+    @Query("SELECT * FROM bookmarks WHERE url = :url LIMIT 1")
+    suspend fun findByUrl(url: String): BookmarkEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(bookmark: BookmarkEntity)
+
+    @Query("DELETE FROM bookmarks WHERE url = :url")
+    suspend fun deleteByUrl(url: String)
+
+    @Query("DELETE FROM bookmarks WHERE id = :id")
+    suspend fun deleteById(id: Long)
+}
+
+@Dao
+interface HistoryDao {
+    @Query("SELECT * FROM history ORDER BY visitedAt DESC LIMIT 500")
+    fun observeRecent(): Flow<List<HistoryEntity>>
+
+    @Query("SELECT * FROM history ORDER BY visitedAt DESC LIMIT 1")
+    suspend fun getLatest(): HistoryEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(entry: HistoryEntity)
+
+    @Query("UPDATE history SET title = :title, visitedAt = :visitedAt WHERE id = :id")
+    suspend fun updateEntry(id: Long, title: String, visitedAt: Long)
+
+    @Query("DELETE FROM history WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM history")
+    suspend fun clearAll()
+}
+
+@Dao
+interface SiteSettingDao {
+    @Query("SELECT * FROM site_settings ORDER BY host ASC")
+    fun observeAll(): Flow<List<SiteSettingEntity>>
+
+    @Query("SELECT * FROM site_settings")
+    suspend fun getAllOnce(): List<SiteSettingEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(setting: SiteSettingEntity)
+
+    @Query("DELETE FROM site_settings WHERE host = :host")
+    suspend fun deleteByHost(host: String)
+
+    @Query("DELETE FROM site_settings")
+    suspend fun clearAll()
+}
+
+@Dao
+interface DownloadDao {
+    @Query("SELECT * FROM downloads ORDER BY createdAt DESC")
+    fun observeAll(): Flow<List<DownloadEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(download: DownloadEntity)
+
+    @Query("DELETE FROM downloads WHERE downloadManagerId = :id")
+    suspend fun deleteById(id: Long)
+}
+
+@Dao
+interface SeriesPresetDao {
+    @Query("SELECT * FROM series_presets ORDER BY updatedAt DESC")
+    fun observeAll(): Flow<List<SeriesPresetEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(preset: SeriesPresetEntity)
+}
+
+@Dao
+interface MangaTagDao {
+    @Query("SELECT * FROM manga_tags ORDER BY lastUsedAt DESC LIMIT 60")
+    fun observeRecent(): Flow<List<MangaTagEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(tags: List<MangaTagEntity>)
+}
+
+@Dao
+interface ReadingProgressDao {
+    @Query("SELECT * FROM reading_progress ORDER BY updatedAt DESC")
+    fun observeAll(): Flow<List<ReadingProgressEntity>>
+
+    @Query("SELECT * FROM reading_progress WHERE chapterKey = :key LIMIT 1")
+    suspend fun getByKey(key: String): ReadingProgressEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(progress: ReadingProgressEntity)
+
+    @Query("DELETE FROM reading_progress WHERE chapterKey = :key")
+    suspend fun deleteByKey(key: String)
+}
+

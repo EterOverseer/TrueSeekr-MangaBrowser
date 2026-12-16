@@ -1,0 +1,6 @@
+{
+  "name": "TrueSeekr Browser",
+  "description": "เว็บเบราว์เซอร์น้ำหนักเบาที่เน้นความเป็นส่วนตัว พร้อมระบบจัดการแท็บ บุ๊กมาร์ก ประวัติ ป้องกันป๊อปอัปและบล็อกโฆษณา",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

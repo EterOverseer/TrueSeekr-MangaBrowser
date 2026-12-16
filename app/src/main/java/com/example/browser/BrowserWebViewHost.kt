@@ -1,0 +1,461 @@
+package com.example.browser
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
+import android.net.http.SslError
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.Message
+import android.os.SystemClock
+import android.view.MotionEvent
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.SslErrorHandler
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import com.example.manga.InterceptedImageRegistry
+import java.io.ByteArrayInputStream
+import java.util.concurrent.atomic.AtomicInteger
+
+enum class SslErrorKind {
+    EXPIRED,
+    UNTRUSTED,
+    ID_MISMATCH,
+    INVALID,
+}
+
+data class SslFailureInfo(
+    val host: String,
+    val url: String,
+    val kind: SslErrorKind,
+)
+
+data class PageErrorInfo(
+    val url: String,
+    val description: String,
+)
+
+class TabRuntime(
+    val tabId: Long,
+    initialUrl: String,
+) {
+    @Volatile
+    var currentPageUrl: String = initialUrl
+
+    @Volatile
+    var lastUserTouchElapsedMs: Long = 0L
+
+    @Volatile
+    var explicitNavigationUntilMs: Long = 0L
+
+    val blockedAdCount = AtomicInteger(0)
+    var defaultMobileUserAgent: String = ""
+
+    fun markExplicitNavigation() {
+        explicitNavigationUntilMs = SystemClock.uptimeMillis() + 2500L
+    }
+
+    fun isExplicitNavigationActive(nowElapsedMs: Long): Boolean =
+        explicitNavigationUntilMs > 0L && nowElapsedMs <= explicitNavigationUntilMs
+
+    fun clearInteractionSignals() {
+        explicitNavigationUntilMs = 0L
+        lastUserTouchElapsedMs = 0L
+    }
+}
+
+interface WebViewCallbacks {
+    fun onNavigationStarted(tabId: Long, url: String, canGoBack: Boolean, canGoForward: Boolean)
+    fun onNavigationProgress(tabId: Long, progress: Int)
+    fun onNavigationFinished(
+        tabId: Long,
+        url: String,
+        title: String,
+        canGoBack: Boolean,
+        canGoForward: Boolean,
+        savedStateBlob: ByteArray?,
+    )
+    fun onTitleChanged(tabId: Long, title: String)
+    fun onVisitedHistoryUpdated(tabId: Long, url: String, canGoBack: Boolean, canGoForward: Boolean)
+    fun onAdBlocked(tabId: Long, totalBlockedOnPage: Int)
+    fun onPopupOrRedirectBlocked(tabId: Long, decision: NavigationDecision.Block)
+    fun onSslErrorBlocked(tabId: Long, info: SslFailureInfo)
+    fun onPageError(tabId: Long, info: PageErrorInfo)
+    fun onShowFileChooser(
+        filePathCallback: ValueCallback<Array<Uri>>,
+        fileChooserParams: WebChromeClient.FileChooserParams,
+    )
+    fun onDownloadRequested(
+        url: String,
+        userAgent: String,
+        contentDisposition: String?,
+        mimeType: String?,
+    )
+}
+
+object BrowserWebViewFactory {
+    private const val DESKTOP_USER_AGENT =
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
+    @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
+    fun create(
+        context: Context,
+        runtime: TabRuntime,
+        isDesktopMode: Boolean,
+        adBlockEngine: AdBlockEngine,
+        popupRedirectGuard: PopupRedirectGuard,
+        callbacks: WebViewCallbacks,
+    ): WebView {
+        val mainHandler = Handler(Looper.getMainLooper())
+        val emptyResponseBytes = ByteArray(0)
+
+        val webView = WebView(context).apply {
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            )
+            setBackgroundColor(0xFF0D1017.toInt())
+        }
+
+        val defaultUa = WebSettings.getDefaultUserAgent(context)
+        runtime.defaultMobileUserAgent = defaultUa
+
+        CookieManager.getInstance().setAcceptCookie(true)
+        CookieManager.getInstance().setAcceptThirdPartyCookies(webView, false)
+
+        with(webView.settings) {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            databaseEnabled = true
+            setSupportZoom(true)
+            builtInZoomControls = true
+            displayZoomControls = false
+            useWideViewPort = true
+            loadWithOverviewMode = true
+            allowFileAccess = false
+            allowContentAccess = true
+            @Suppress("DEPRECATION")
+            allowFileAccessFromFileURLs = false
+            @Suppress("DEPRECATION")
+            allowUniversalAccessFromFileURLs = false
+            mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            setSupportMultipleWindows(true)
+            javaScriptCanOpenWindowsAutomatically = false
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                safeBrowsingEnabled = true
+            }
+            userAgentString = if (isDesktopMode) DESKTOP_USER_AGENT else defaultUa
+        }
+
+        webView.setOnTouchListener { _, event ->
+            if (event.actionMasked == MotionEvent.ACTION_DOWN ||
+                event.actionMasked == MotionEvent.ACTION_UP
+            ) {
+                runtime.lastUserTouchElapsedMs = SystemClock.uptimeMillis()
+            }
+            false
+        }
+
+        webView.setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
+            callbacks.onDownloadRequested(url, userAgent, contentDisposition, mimetype)
+        }
+
+        InterceptedImageRegistry.ensureServiceWorkerHook(adBlockEngine)
+
+        webView.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(
+                view: WebView?,
+                request: WebResourceRequest?,
+            ): WebResourceResponse? {
+                val req = request ?: return null
+                val requestUrl = req.url?.toString() ?: return null
+                if (adBlockEngine.shouldBlockRequest(
+                        pageUrl = runtime.currentPageUrl,
+                        requestUrl = requestUrl,
+                        isForMainFrame = req.isForMainFrame,
+                    )
+                ) {
+                    val count = runtime.blockedAdCount.incrementAndGet()
+                    mainHandler.post { callbacks.onAdBlocked(runtime.tabId, count) }
+                    return WebResourceResponse(
+                        "text/plain",
+                        "utf-8",
+                        ByteArrayInputStream(emptyResponseBytes),
+                    )
+                }
+                if (!req.isForMainFrame) {
+                    InterceptedImageRegistry.recordTabRequest(
+                        tabId = runtime.tabId,
+                        url = requestUrl,
+                        headers = req.requestHeaders,
+                    )
+                }
+                return null
+            }
+
+            override fun shouldOverrideUrlLoading(
+                view: WebView?,
+                request: WebResourceRequest?,
+            ): Boolean {
+                val req = request ?: return false
+                if (!req.isForMainFrame) return false
+                val targetUrl = req.url?.toString() ?: return false
+                val now = SystemClock.uptimeMillis()
+
+                val decision = popupRedirectGuard.evaluateMainFrameNavigation(
+                    currentPageUrl = runtime.currentPageUrl,
+                    targetUrl = targetUrl,
+                    hasUserGesture = req.hasGesture(),
+                    lastUserTouchElapsedMs = runtime.lastUserTouchElapsedMs,
+                    nowElapsedMs = now,
+                    isExplicitAppNavigation = runtime.isExplicitNavigationActive(now),
+                )
+
+                if (decision is NavigationDecision.Block) {
+                    callbacks.onPopupOrRedirectBlocked(runtime.tabId, decision)
+                    return true
+                }
+
+                if (!UrlUtils.isHttpOrHttps(targetUrl) && !UrlUtils.isHomeUrl(targetUrl)) {
+                    try {
+                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        context.startActivity(intent)
+                    } catch (_: Exception) {
+                        // Ignore unresolvable custom schemes safely
+                    }
+                    return true
+                }
+
+                return false
+            }
+
+            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                val resolvedUrl = url.orEmpty()
+                if (resolvedUrl.isNotEmpty() && resolvedUrl != runtime.currentPageUrl) {
+                    runtime.blockedAdCount.set(0)
+                    callbacks.onAdBlocked(runtime.tabId, 0)
+                    InterceptedImageRegistry.clearTab(runtime.tabId)
+                }
+                runtime.currentPageUrl = resolvedUrl
+                callbacks.onNavigationStarted(
+                    tabId = runtime.tabId,
+                    url = resolvedUrl,
+                    canGoBack = view?.canGoBack() ?: false,
+                    canGoForward = view?.canGoForward() ?: false,
+                )
+            }
+
+            override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+                val resolvedUrl = url.orEmpty()
+                if (resolvedUrl.isNotEmpty()) {
+                    runtime.currentPageUrl = resolvedUrl
+                }
+                callbacks.onVisitedHistoryUpdated(
+                    tabId = runtime.tabId,
+                    url = resolvedUrl,
+                    canGoBack = view?.canGoBack() ?: false,
+                    canGoForward = view?.canGoForward() ?: false,
+                )
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                runtime.clearInteractionSignals()
+                val resolvedUrl = url.orEmpty()
+                runtime.currentPageUrl = resolvedUrl
+                val title = view?.title?.trim().orEmpty()
+                val stateBlob = view?.let { WebViewStateCodec.saveToBytes(it) }
+                callbacks.onNavigationFinished(
+                    tabId = runtime.tabId,
+                    url = resolvedUrl,
+                    title = title,
+                    canGoBack = view?.canGoBack() ?: false,
+                    canGoForward = view?.canGoForward() ?: false,
+                    savedStateBlob = stateBlob,
+                )
+            }
+
+            override fun onReceivedSslError(
+                view: WebView?,
+                handler: SslErrorHandler?,
+                error: SslError?,
+            ) {
+                // Never bypass SSL errors
+                handler?.cancel()
+                val failedUrl = error?.url ?: view?.url ?: runtime.currentPageUrl
+                val host = UrlUtils.displayHostOrUrl(failedUrl)
+                val kind = when (error?.primaryError) {
+                    SslError.SSL_EXPIRED -> SslErrorKind.EXPIRED
+                    SslError.SSL_UNTRUSTED -> SslErrorKind.UNTRUSTED
+                    SslError.SSL_IDMISMATCH -> SslErrorKind.ID_MISMATCH
+                    else -> SslErrorKind.INVALID
+                }
+                callbacks.onSslErrorBlocked(
+                    tabId = runtime.tabId,
+                    info = SslFailureInfo(host = host, url = failedUrl, kind = kind),
+                )
+            }
+
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: WebResourceError?,
+            ) {
+                if (request?.isForMainFrame != true) return
+                val code = error?.errorCode ?: return
+                // Ignore user-cancelled / redirect-aborted errors
+                if (code == ERROR_UNKNOWN || code == ERROR_FAILED_SSL_HANDSHAKE) return
+                val failedUrl = request.url?.toString().orEmpty()
+                if (UrlUtils.isHomeUrl(failedUrl)) return
+                callbacks.onPageError(
+                    tabId = runtime.tabId,
+                    info = PageErrorInfo(
+                        url = failedUrl,
+                        description = error.description?.toString().orEmpty(),
+                    ),
+                )
+            }
+        }
+
+        webView.webChromeClient = object : WebChromeClient() {
+            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                callbacks.onNavigationProgress(runtime.tabId, newProgress)
+            }
+
+            override fun onReceivedTitle(view: WebView?, title: String?) {
+                val cleanTitle = title?.trim().orEmpty()
+                if (cleanTitle.isNotEmpty()) {
+                    callbacks.onTitleChanged(runtime.tabId, cleanTitle)
+                }
+            }
+
+            override fun onShowFileChooser(
+                webView: WebView?,
+                filePathCallback: ValueCallback<Array<Uri>>?,
+                fileChooserParams: FileChooserParams?,
+            ): Boolean {
+                if (filePathCallback == null || fileChooserParams == null) return false
+                callbacks.onShowFileChooser(filePathCallback, fileChooserParams)
+                return true
+            }
+
+            override fun onCreateWindow(
+                view: WebView?,
+                isDialog: Boolean,
+                isUserGesture: Boolean,
+                resultMsg: Message?,
+            ): Boolean {
+                val hitExtra = view?.hitTestResult?.extra
+                val initialDecision = popupRedirectGuard.evaluateNewWindow(hitExtra)
+                if (initialDecision !is NavigationDecision.Block) {
+                    val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                    val targetWebView = WebView(context)
+                    targetWebView.webViewClient = object : WebViewClient() {
+                        override fun shouldOverrideUrlLoading(
+                            popupView: WebView?,
+                            request: WebResourceRequest?,
+                        ): Boolean {
+                            val popupUrl = request?.url?.toString()
+                            popupView?.stopLoading()
+                            popupView?.destroy()
+                            if (!popupUrl.isNullOrBlank()) {
+                                runtime.markExplicitNavigation()
+                                view?.loadUrl(popupUrl)
+                            }
+                            return true
+                        }
+                    }
+                    transport.webView = targetWebView
+                    resultMsg.sendToTarget()
+                    return true
+                }
+
+                // If we already know the link URL from hitTestResult, block immediately
+                if (!hitExtra.isNullOrBlank() && UrlUtils.isHttpOrHttps(hitExtra)) {
+                    callbacks.onPopupOrRedirectBlocked(runtime.tabId, initialDecision)
+                    return false
+                }
+
+                // For JS window.open(url), capture destination URL off-screen and destroy immediately
+                val transport = resultMsg?.obj as? WebView.WebViewTransport
+                if (transport == null) {
+                    callbacks.onPopupOrRedirectBlocked(runtime.tabId, initialDecision)
+                    return false
+                }
+
+                var handled = false
+                val trapWebView = WebView(context)
+                val cleanupRunnable = Runnable {
+                    if (!handled) {
+                        handled = true
+                        trapWebView.stopLoading()
+                        trapWebView.destroy()
+                        callbacks.onPopupOrRedirectBlocked(runtime.tabId, initialDecision)
+                    }
+                }
+                trapWebView.webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(
+                        popupView: WebView?,
+                        request: WebResourceRequest?,
+                    ): Boolean {
+                        if (!handled) {
+                            handled = true
+                            mainHandler.removeCallbacks(cleanupRunnable)
+                            val capturedUrl = request?.url?.toString().orEmpty()
+                            val decision = popupRedirectGuard.evaluateNewWindow(capturedUrl)
+                            if (decision is NavigationDecision.Block) {
+                                callbacks.onPopupOrRedirectBlocked(runtime.tabId, decision)
+                            }
+                            popupView?.stopLoading()
+                            popupView?.destroy()
+                        }
+                        return true
+                    }
+
+                    override fun onPageStarted(
+                        popupView: WebView?,
+                        url: String?,
+                        favicon: Bitmap?,
+                    ) {
+                        if (!handled) {
+                            handled = true
+                            mainHandler.removeCallbacks(cleanupRunnable)
+                            val decision = popupRedirectGuard.evaluateNewWindow(url)
+                            if (decision is NavigationDecision.Block) {
+                                callbacks.onPopupOrRedirectBlocked(runtime.tabId, decision)
+                            }
+                            popupView?.stopLoading()
+                            popupView?.destroy()
+                        }
+                    }
+                }
+                mainHandler.postDelayed(cleanupRunnable, 1200L)
+                transport.webView = trapWebView
+                resultMsg.sendToTarget()
+                return true
+            }
+        }
+
+        return webView
+    }
+
+    fun applyDesktopMode(webView: WebView, runtime: TabRuntime, enabled: Boolean) {
+        val defaultUa = runtime.defaultMobileUserAgent.ifEmpty {
+            WebSettings.getDefaultUserAgent(webView.context)
+        }
+        webView.settings.userAgentString = if (enabled) DESKTOP_USER_AGENT else defaultUa
+        webView.settings.useWideViewPort = true
+        webView.settings.loadWithOverviewMode = true
+    }
+}

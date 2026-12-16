@@ -1,0 +1,31 @@
+package com.example.ui.theme
+
+import androidx.compose.ui.graphics.Color
+
+val ObsidianBackground = Color(0xFF0D1017)
+val ObsidianSurface = Color(0xFF151A24)
+val ObsidianSurfaceElevated = Color(0xFF1C2331)
+val ObsidianSurfaceHigh = Color(0xFF252E40)
+val ObsidianOutline = Color(0xFF2F3A4F)
+
+val CyanPrimary = Color(0xFF38BDF8)
+val CyanPrimaryDark = Color(0xFF0284C7)
+val CyanContainer = Color(0xFF0C2D42)
+val CyanOnContainer = Color(0xFFBAE6FD)
+
+val ShieldEmerald = Color(0xFF10B981)
+val ShieldEmeraldContainer = Color(0xFF0B2E24)
+val WarningAmber = Color(0xFFF59E0B)
+val WarningAmberContainer = Color(0xFF332208)
+val DangerRed = Color(0xFFF87171)
+val DangerRedContainer = Color(0xFF3A1216)
+
+val InkLightPrimary = Color(0xFFF1F5F9)
+val InkLightSecondary = Color(0xFF94A3B8)
+
+val LightBackground = Color(0xFFF8FAFC)
+val LightSurface = Color(0xFFFFFFFF)
+val LightSurfaceVariant = Color(0xFFE2E8F0)
+val LightInkPrimary = Color(0xFF0F172A)
+val LightInkSecondary = Color(0xFF475569)
+val LightOutline = Color(0xFFCBD5E1)
