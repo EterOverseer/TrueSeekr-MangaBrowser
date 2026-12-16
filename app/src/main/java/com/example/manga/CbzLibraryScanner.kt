@@ -133,8 +133,8 @@ object CbzLibraryScanner {
                         !it.isDirectory && it.displayName.lowercase(Locale.US).endsWith(".cbz")
                     }
                     if (cbzEntries.isNotEmpty()) {
-                        val seriesName = child.displayName.trim()
-                        val mergeKey = seriesName.lowercase(Locale.ROOT)
+                        val seriesName = MangaMetadataUtils.normalizeSeriesDisplay(child.displayName)
+                        val mergeKey = MangaMetadataUtils.normalizeSeriesKey(child.displayName)
                         canonicalFolderNames.putIfAbsent(mergeKey, seriesName)
                         val list = chaptersByMergeKey.getOrPut(mergeKey) { mutableListOf() }
                         for (cbz in cbzEntries) {
@@ -143,7 +143,7 @@ object CbzLibraryScanner {
                                 context = context,
                                 doc = cbz,
                                 sourceTreeUri = treeUriString,
-                                seriesFolder = seriesName,
+                                seriesFolder = child.displayName,
                                 coverCacheDir = coverCacheDir,
                             )
                             list.add(item)

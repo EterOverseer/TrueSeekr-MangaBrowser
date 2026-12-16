@@ -7,6 +7,7 @@ import com.example.manga.ComicInfoXmlBuilder
 import com.example.manga.DetectedImageType
 import com.example.manga.ImageInspector
 import com.example.manga.MangaMetadataUtils
+import com.example.manga.SeriesMetadataPatch
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -269,23 +270,53 @@ class MangaCbzUnitTest {
     }
 
     @Test
-    fun `Quick Converter name parsing handles trailing underscore digits and preserves inner underscores`() {
+    fun `Quick Converter name parsing supports underscore and space chapters and series key normalization`() {
+        val hisHomeUnderscore = MangaMetadataUtils.parseQuickConverterZipName("His Home_2.zip")
+        assertEquals("His Home", hisHomeUnderscore.seriesName)
+        assertEquals("2", hisHomeUnderscore.chapterNumber)
+        assertEquals("002", hisHomeUnderscore.paddedNumber)
+        assertTrue(hisHomeUnderscore.isChapter)
+
+        val hisHomeSpace = MangaMetadataUtils.parseQuickConverterZipName("His Home 2.zip")
+        assertEquals("His Home", hisHomeSpace.seriesName)
+        assertEquals("2", hisHomeSpace.chapterNumber)
+        assertEquals("002", hisHomeSpace.paddedNumber)
+        assertTrue(hisHomeSpace.isChapter)
+
+        val hisHome10 = MangaMetadataUtils.parseQuickConverterZipName("His Home_10.zip")
+        assertEquals("His Home", hisHome10.seriesName)
+        assertEquals("10", hisHome10.chapterNumber)
+        assertEquals("010", hisHome10.paddedNumber)
+        assertTrue(hisHome10.isChapter)
+
+        val room13 = MangaMetadataUtils.parseQuickConverterZipName("Room 13 1.zip")
+        assertEquals("Room 13", room13.seriesName)
+        assertEquals("1", room13.chapterNumber)
+        assertEquals("001", room13.paddedNumber)
+        assertTrue(room13.isChapter)
+
+        val solo = MangaMetadataUtils.parseQuickConverterZipName("Solo.zip")
+        assertEquals("Solo", solo.seriesName)
+        assertNull(solo.chapterNumber)
+        assertNull(solo.paddedNumber)
+        assertFalse(solo.isChapter)
+
+        // Ignored letter case & extra spaces map to same series key
+        assertEquals(
+            MangaMetadataUtils.normalizeSeriesKey(hisHomeUnderscore.seriesName),
+            MangaMetadataUtils.normalizeSeriesKey(hisHomeSpace.seriesName),
+        )
+        assertEquals(
+            MangaMetadataUtils.normalizeSeriesKey("  his   HOME "),
+            MangaMetadataUtils.normalizeSeriesKey("His Home"),
+        )
+        assertEquals(hisHomeUnderscore.paddedNumber, hisHomeSpace.paddedNumber)
+
         val single = MangaMetadataUtils.parseQuickConverterZipName("My_Cool_Manga.zip")
         assertEquals("My_Cool_Manga", single.seriesName)
         assertNull(single.chapterNumber)
         assertNull(single.paddedNumber)
         assertFalse(single.isChapter)
-
-        val spaceDigits = MangaMetadataUtils.parseQuickConverterZipName("Mob_Psycho 100.zip")
-        assertEquals("Mob_Psycho 100", spaceDigits.seriesName)
-        assertNull(spaceDigits.chapterNumber)
-        assertFalse(spaceDigits.isChapter)
-
-        val ch1 = MangaMetadataUtils.parseQuickConverterZipName("Solo_Leveling_1.zip")
-        assertEquals("Solo_Leveling", ch1.seriesName)
-        assertEquals("1", ch1.chapterNumber)
-        assertEquals("001", ch1.paddedNumber)
-        assertTrue(ch1.isChapter)
 
         val ch12 = MangaMetadataUtils.parseQuickConverterZipName("Solo_Leveling_12.ZIP")
         assertEquals("Solo_Leveling", ch12.seriesName)
@@ -308,6 +339,82 @@ class MangaCbzUnitTest {
     }
 
     @Test
+    fun `series metadata edit applies only edited fields and keeps chapter number, title, and volume`() {
+        val ch1Original = ComicInfoMetadata(
+            series = "His Home",
+            number = "001",
+            title = "Prologue",
+            tags = "drama",
+            genre = "Romance",
+            seriesGroup = "Group A",
+            rightToLeft = true,
+            languageIso = "th",
+            web = "https://example.com/1",
+            volume = "1",
+            writer = "Author A",
+            summary = "Summary 1",
+            pageCount = 12,
+        )
+        val ch2Original = ComicInfoMetadata(
+            series = "His Home",
+            number = "002",
+            title = "Meeting",
+            tags = "slice of life",
+            genre = "Romance",
+            seriesGroup = "Group A",
+            rightToLeft = false,
+            languageIso = "th",
+            web = "https://example.com/2",
+            volume = "1",
+            writer = "Author B",
+            summary = "Summary 2",
+            pageCount = 18,
+        )
+
+        // Only Series and Genre were edited; mixed Tags, RTL, Writer, Summary stay per-file!
+        val patch = SeriesMetadataPatch(
+            series = "His Home Reboot",
+            genre = "Romance, Comedy",
+        )
+
+        val ch1Updated = MangaMetadataUtils.mergeSeriesEditMetadata(
+            existing = ch1Original,
+            fallbackSeries = "His Home",
+            pageCount = 12,
+            patch = patch,
+        )
+        val ch2Updated = MangaMetadataUtils.mergeSeriesEditMetadata(
+            existing = ch2Original,
+            fallbackSeries = "His Home",
+            pageCount = 18,
+            patch = patch,
+        )
+
+        assertEquals("His Home Reboot", ch1Updated.series)
+        assertEquals("001", ch1Updated.number)
+        assertEquals("Prologue", ch1Updated.title)
+        assertEquals("1", ch1Updated.volume)
+        assertEquals("https://example.com/1", ch1Updated.web)
+        assertEquals("drama", ch1Updated.tags)
+        assertEquals("Romance, Comedy", ch1Updated.genre)
+        assertEquals("Group A", ch1Updated.seriesGroup)
+        assertTrue(ch1Updated.rightToLeft)
+        assertEquals("Author A", ch1Updated.writer)
+        assertEquals("Summary 1", ch1Updated.summary)
+
+        assertEquals("His Home Reboot", ch2Updated.series)
+        assertEquals("002", ch2Updated.number)
+        assertEquals("Meeting", ch2Updated.title)
+        assertEquals("1", ch2Updated.volume)
+        assertEquals("https://example.com/2", ch2Updated.web)
+        assertEquals("slice of life", ch2Updated.tags)
+        assertEquals("Romance, Comedy", ch2Updated.genre)
+        assertFalse(ch2Updated.rightToLeft)
+        assertEquals("Author B", ch2Updated.writer)
+        assertEquals("Summary 2", ch2Updated.summary)
+    }
+
+    @Test
     fun `optional chapter filenames, CBZ chapter detection, and numeric chapter comparison work accurately`() {
         assertEquals(
             "Mob_Psycho_100.cbz",
@@ -318,9 +425,11 @@ class MangaCbzUnitTest {
             MangaMetadataUtils.buildOptionalChapterFileName("Solo_Leveling", "12"),
         )
 
-        assertNull(MangaMetadataUtils.extractChapterNumberFromCbzFileName("Mob Psycho 100.cbz"))
-        assertEquals("2", MangaMetadataUtils.extractChapterNumberFromCbzFileName("Name - 002.cbz"))
+        assertEquals("100", MangaMetadataUtils.extractChapterNumberFromCbzFileName("Mob Psycho 100.cbz"))
+        assertEquals("2", MangaMetadataUtils.extractChapterNumberFromCbzFileName("His Home - 002.cbz"))
+        assertEquals("2", MangaMetadataUtils.extractChapterNumberFromCbzFileName("His Home 2.cbz"))
         assertEquals("12.5", MangaMetadataUtils.extractChapterNumberFromCbzFileName("Name - 012.5.cbz"))
+        assertNull(MangaMetadataUtils.extractChapterNumberFromCbzFileName("Solo.cbz"))
 
         val unsortedNums = listOf("10", "2", null, "10.5", "1", "100")
         val sortedNums = unsortedNums.sortedWith { a, b ->

@@ -211,6 +211,21 @@ object SafLibrarySaver {
         }
     }
 
+    suspend fun findExistingSubfolderDisplayName(
+        context: Context,
+        outputTreeUriString: String,
+        seriesName: String,
+    ): String? = withContext(Dispatchers.IO) {
+        if (!hasValidTreePermission(context, outputTreeUriString)) return@withContext null
+        val rootTreeUri = Uri.parse(outputTreeUriString)
+        val rootDocUri = DocumentsContract.buildDocumentUriUsingTree(
+            rootTreeUri,
+            DocumentsContract.getTreeDocumentId(rootTreeUri),
+        )
+        val cleanSeries = MangaMetadataUtils.sanitizeFilename(seriesName, fallback = "Manga")
+        findMatchingSubfolder(context, rootTreeUri, rootDocUri, cleanSeries)?.second
+    }
+
     suspend fun findExistingTargetRelativePath(
         context: Context,
         outputTreeUriString: String,
@@ -224,11 +239,15 @@ object SafLibrarySaver {
             DocumentsContract.getTreeDocumentId(rootTreeUri),
         )
         val cleanSeries = MangaMetadataUtils.sanitizeFilename(seriesName, fallback = "Manga")
-        val folderDocUri = findChildDocument(context, rootTreeUri, rootDocUri, cleanSeries)
-            ?: return@withContext null
-        val targetFileName = MangaMetadataUtils.buildOptionalChapterFileName(seriesName, chapterNumber)
-        val existing = findChildDocument(context, rootTreeUri, folderDocUri, targetFileName)
-        if (existing != null) "$cleanSeries/$targetFileName" else null
+        val (folderDocUri, matchedFolderName) = findMatchingSubfolder(
+            context = context,
+            rootTreeUri = rootTreeUri,
+            parentDocUri = rootDocUri,
+            seriesName = cleanSeries,
+        ) ?: return@withContext null
+        val targetFileName = MangaMetadataUtils.buildOptionalChapterFileName(matchedFolderName, chapterNumber)
+        val existing = findChildDocumentIgnoreCase(context, rootTreeUri, folderDocUri, targetFileName)
+        if (existing != null) "$matchedFolderName/${existing.second}" else null
     }
 
     suspend fun saveTempCbzNoOverwrite(
@@ -252,11 +271,11 @@ object SafLibrarySaver {
             ?: return@withContext SafSaveResult.Error("Cannot create series folder")
 
         val targetFileName = MangaMetadataUtils.buildOptionalChapterFileName(seriesName, chapterNumber)
-        val existingUri = findChildDocument(context, rootTreeUri, folderDocUri, targetFileName)
-        if (existingUri != null) {
+        val existing = findChildDocumentIgnoreCase(context, rootTreeUri, folderDocUri, targetFileName)
+        if (existing != null) {
             return@withContext SafSaveResult.AlreadyExists(
-                existingUri = existingUri,
-                relativePath = "$cleanSeries/$targetFileName",
+                existingUri = existing.first,
+                relativePath = "$cleanSeries/${existing.second}",
             )
         }
 
@@ -292,7 +311,7 @@ object SafLibrarySaver {
     ): Uri? {
         val rootDocId = DocumentsContract.getTreeDocumentId(rootTreeUri)
         val rootDocUri = DocumentsContract.buildDocumentUriUsingTree(rootTreeUri, rootDocId)
-        val existing = findChildDocument(context, rootTreeUri, rootDocUri, folderName)
+        val existing = findMatchingSubfolder(context, rootTreeUri, rootDocUri, folderName)?.first
         if (existing != null) return existing
         return try {
             DocumentsContract.createDocument(
@@ -304,6 +323,77 @@ object SafLibrarySaver {
         } catch (_: Exception) {
             null
         }
+    }
+
+    private fun findMatchingSubfolder(
+        context: Context,
+        rootTreeUri: Uri,
+        parentDocUri: Uri,
+        seriesName: String,
+    ): Pair<Uri, String>? {
+        val parentDocId = DocumentsContract.getDocumentId(parentDocUri)
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(rootTreeUri, parentDocId)
+        val targetKey = MangaMetadataUtils.normalizeSeriesKey(seriesName)
+        val projection = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE,
+        )
+        var normalizedMatch: Pair<Uri, String>? = null
+        context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+            val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+            val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+            val mimeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+            while (cursor.moveToNext()) {
+                if (idIdx < 0 || nameIdx < 0) continue
+                val mime = if (mimeIdx >= 0) cursor.getString(mimeIdx).orEmpty() else ""
+                if (mime != DocumentsContract.Document.MIME_TYPE_DIR) continue
+                val name = cursor.getString(nameIdx) ?: continue
+                val docId = cursor.getString(idIdx) ?: continue
+                val docUri = DocumentsContract.buildDocumentUriUsingTree(rootTreeUri, docId)
+                if (name == seriesName) {
+                    return docUri to name
+                }
+                if (normalizedMatch == null &&
+                    MangaMetadataUtils.normalizeSeriesKey(name) == targetKey
+                ) {
+                    normalizedMatch = docUri to name
+                }
+            }
+        }
+        return normalizedMatch
+    }
+
+    private fun findChildDocumentIgnoreCase(
+        context: Context,
+        rootTreeUri: Uri,
+        parentDocUri: Uri,
+        displayName: String,
+    ): Pair<Uri, String>? {
+        val parentDocId = DocumentsContract.getDocumentId(parentDocUri)
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(rootTreeUri, parentDocId)
+        val projection = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+        )
+        var ignoreCaseMatch: Pair<Uri, String>? = null
+        context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+            val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+            val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+            while (cursor.moveToNext()) {
+                if (idIdx < 0 || nameIdx < 0) continue
+                val name = cursor.getString(nameIdx) ?: continue
+                val docId = cursor.getString(idIdx) ?: continue
+                val docUri = DocumentsContract.buildDocumentUriUsingTree(rootTreeUri, docId)
+                if (name == displayName) {
+                    return docUri to name
+                }
+                if (ignoreCaseMatch == null && name.equals(displayName, ignoreCase = true)) {
+                    ignoreCaseMatch = docUri to name
+                }
+            }
+        }
+        return ignoreCaseMatch
     }
 
     private fun findChildDocument(
@@ -531,11 +621,162 @@ object SafLibrarySaver {
         saveResult
     }
 
-    private fun deleteSubfolderIfEmpty(
+    suspend fun moveOrReplaceCbzNoOverwrite(
+        context: Context,
+        tempCbzFile: File,
+        backupOldFile: File?,
+        oldDocumentUri: Uri,
+        oldRelativePath: String,
+        oldSeriesFolder: String,
+        libraryTreeUriString: String,
+        newSeriesName: String,
+        chapterNumber: String?,
+        renameAndMove: Boolean,
+        expectedPageCount: Int,
+    ): SafSaveResult = withContext(Dispatchers.IO) {
+        if (!hasValidTreePermission(context, libraryTreeUriString)) {
+            return@withContext SafSaveResult.MissingPermission
+        }
+        if (!tempCbzFile.exists() || tempCbzFile.length() <= 0L) {
+            return@withContext SafSaveResult.Error("Temporary CBZ file is missing")
+        }
+
+        if (!renameAndMove) {
+            // Keep exact path/filename, rewrite in place via temp verification
+            val existingRelative = oldRelativePath
+            val wroteDirect = tryWriteAndVerifyUri(
+                context = context,
+                targetUri = oldDocumentUri,
+                sourceFile = tempCbzFile,
+                writeMode = "wt",
+                expectedPageCount = expectedPageCount,
+            )
+            if (wroteDirect != null) {
+                return@withContext SafSaveResult.Success(
+                    documentUri = oldDocumentUri,
+                    displayName = existingRelative,
+                    verifiedSizeBytes = wroteDirect,
+                )
+            }
+            val rootTreeUri = Uri.parse(libraryTreeUriString)
+            val rootDocUri = DocumentsContract.buildDocumentUriUsingTree(
+                rootTreeUri,
+                DocumentsContract.getTreeDocumentId(rootTreeUri),
+            )
+            val folderDocUri = if (oldSeriesFolder.isBlank()) {
+                rootDocUri
+            } else {
+                findOrCreateSubfolder(context, rootTreeUri, oldSeriesFolder)
+                    ?: return@withContext SafSaveResult.Error("Cannot access series folder")
+            }
+            val oldFileName = existingRelative.substringAfterLast('/')
+            val deletedOld = try {
+                DocumentsContract.deleteDocument(context.contentResolver, oldDocumentUri)
+            } catch (_: Exception) {
+                false
+            }
+            if (!deletedOld) {
+                return@withContext SafSaveResult.Error("Cannot overwrite existing CBZ file")
+            }
+            val recreatedUri = createCbzDocument(context, folderDocUri, oldFileName)
+            if (recreatedUri != null) {
+                val verifiedSize = tryWriteAndVerifyUri(
+                    context = context,
+                    targetUri = recreatedUri,
+                    sourceFile = tempCbzFile,
+                    writeMode = "w",
+                    expectedPageCount = expectedPageCount,
+                )
+                if (verifiedSize != null) {
+                    return@withContext SafSaveResult.Success(
+                        documentUri = recreatedUri,
+                        displayName = existingRelative,
+                        verifiedSizeBytes = verifiedSize,
+                    )
+                }
+                try {
+                    DocumentsContract.deleteDocument(context.contentResolver, recreatedUri)
+                } catch (_: Exception) {
+                }
+            }
+            if (backupOldFile != null && backupOldFile.exists()) {
+                val restoreUri = createCbzDocument(context, folderDocUri, oldFileName)
+                if (restoreUri != null) {
+                    copyFileToUri(context, backupOldFile, restoreUri, "w")
+                }
+            }
+            return@withContext SafSaveResult.Error("Failed to replace existing CBZ")
+        }
+
+        // Rename/move path: never overwrite!
+        val cleanSeries = MangaMetadataUtils.sanitizeFilename(newSeriesName, fallback = "Manga")
+        val targetFileName = MangaMetadataUtils.buildOptionalChapterFileName(newSeriesName, chapterNumber)
+        val newRelativePath = "$cleanSeries/$targetFileName"
+
+        if (newRelativePath == oldRelativePath) {
+            return@withContext moveOrReplaceCbzNoOverwrite(
+                context = context,
+                tempCbzFile = tempCbzFile,
+                backupOldFile = backupOldFile,
+                oldDocumentUri = oldDocumentUri,
+                oldRelativePath = oldRelativePath,
+                oldSeriesFolder = oldSeriesFolder,
+                libraryTreeUriString = libraryTreeUriString,
+                newSeriesName = newSeriesName,
+                chapterNumber = chapterNumber,
+                renameAndMove = false,
+                expectedPageCount = expectedPageCount,
+            )
+        }
+
+        val rootTreeUri = Uri.parse(libraryTreeUriString)
+        val folderDocUri = findOrCreateSubfolder(context, rootTreeUri, cleanSeries)
+            ?: return@withContext SafSaveResult.Error("Cannot create target series folder")
+        val existingTarget = findChildDocumentIgnoreCase(context, rootTreeUri, folderDocUri, targetFileName)
+        if (existingTarget != null && existingTarget.first != oldDocumentUri) {
+            return@withContext SafSaveResult.AlreadyExists(
+                existingUri = existingTarget.first,
+                relativePath = "$cleanSeries/${existingTarget.second}",
+            )
+        }
+
+        val newUri = createCbzDocument(context, folderDocUri, targetFileName)
+            ?: return@withContext SafSaveResult.Error("Cannot create target CBZ file")
+        val verifiedSize = tryWriteAndVerifyUri(
+            context = context,
+            targetUri = newUri,
+            sourceFile = tempCbzFile,
+            writeMode = "w",
+            expectedPageCount = expectedPageCount,
+        )
+        if (verifiedSize == null) {
+            try {
+                DocumentsContract.deleteDocument(context.contentResolver, newUri)
+            } catch (_: Exception) {
+            }
+            return@withContext SafSaveResult.Error("Saved CBZ verification failed")
+        }
+
+        if (newUri != oldDocumentUri) {
+            try {
+                DocumentsContract.deleteDocument(context.contentResolver, oldDocumentUri)
+            } catch (_: Exception) {
+            }
+        }
+
+        SafSaveResult.Success(
+            documentUri = newUri,
+            displayName = newRelativePath,
+            verifiedSizeBytes = verifiedSize,
+        )
+    }
+
+    fun deleteSubfolderIfEmpty(
         context: Context,
         rootTreeUri: Uri,
         folderName: String,
     ) {
+        if (folderName.isBlank()) return
         try {
             val rootDocId = DocumentsContract.getTreeDocumentId(rootTreeUri)
             val rootDocUri = DocumentsContract.buildDocumentUriUsingTree(rootTreeUri, rootDocId)

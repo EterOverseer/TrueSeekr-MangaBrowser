@@ -144,11 +144,14 @@ class QuickConverterCoordinator(
         )
 
         scanJob = scope.launch {
-            val outputDisplay = resolveOutputFolderDisplay()
+            val settings = repository.settings.first()
+            val effectiveOutputUri = settings.converterOutputUri.ifBlank { settings.mangaLibraryUri }
+            val outputDisplay = SafLibrarySaver.formatTreeDisplayName(context, effectiveOutputUri)
             val coverDir = File(context.cacheDir, "quick_converter_covers").apply { mkdirs() }
             try {
                 val items = scanAllZipsRecursively(
                     rootTreeUri = sourceTreeUri,
+                    outputTreeUriString = effectiveOutputUri,
                     coverCacheDir = coverDir,
                     onZipVisited = { count, label ->
                         _state.update {
@@ -269,6 +272,7 @@ class QuickConverterCoordinator(
             val converted = mutableListOf<QuickConverterConvertedEntry>()
             val skipped = mutableListOf<QuickConverterOutcomeEntry>()
             val failed = mutableListOf<QuickConverterOutcomeEntry>()
+            val handledSeriesChapterKeys = HashSet<String>()
 
             try {
                 for ((index, item) in selectedItems.withIndex()) {
@@ -291,9 +295,22 @@ class QuickConverterCoordinator(
                     )
                     val cleanSeries = MangaMetadataUtils.sanitizeFilename(item.seriesName, fallback = "Manga")
                     val proposedRelativePath = "$cleanSeries/$targetFileName"
+                    val batchChapterKey =
+                        "${MangaMetadataUtils.normalizeSeriesKey(item.seriesName)}|${item.paddedNumber.orEmpty()}"
 
                     val itemWorkDir = File(jobRootDir, "item_$index")
                     try {
+                        if (batchChapterKey in handledSeriesChapterKeys) {
+                            skipped.add(
+                                QuickConverterOutcomeEntry(
+                                    sourcePath = item.relativeSourcePath,
+                                    targetPath = proposedRelativePath,
+                                    reason = context.getString(R.string.quick_converter_reason_duplicate_in_batch),
+                                ),
+                            )
+                            continue
+                        }
+
                         val existing = SafLibrarySaver.findExistingTargetRelativePath(
                             context = context,
                             outputTreeUriString = outputTreeUriString,
@@ -301,6 +318,7 @@ class QuickConverterCoordinator(
                             chapterNumber = item.chapterNumber,
                         )
                         if (existing != null) {
+                            handledSeriesChapterKeys.add(batchChapterKey)
                             skipped.add(
                                 QuickConverterOutcomeEntry(
                                     sourcePath = item.relativeSourcePath,
@@ -358,6 +376,7 @@ class QuickConverterCoordinator(
 
                                 when (saveResult) {
                                     is SafSaveResult.Success -> {
+                                        handledSeriesChapterKeys.add(batchChapterKey)
                                         CbzLibraryScanner.invalidateChapterCache(context, saveResult.documentUri)
                                         converted.add(
                                             QuickConverterConvertedEntry(
@@ -370,6 +389,7 @@ class QuickConverterCoordinator(
                                     }
 
                                     is SafSaveResult.AlreadyExists -> {
+                                        handledSeriesChapterKeys.add(batchChapterKey)
                                         skipped.add(
                                             QuickConverterOutcomeEntry(
                                                 sourcePath = item.relativeSourcePath,
@@ -487,6 +507,7 @@ class QuickConverterCoordinator(
 
     private suspend fun scanAllZipsRecursively(
         rootTreeUri: Uri,
+        outputTreeUriString: String,
         coverCacheDir: File,
         onZipVisited: (Int, String) -> Unit,
     ): List<QuickConverterPreviewItem> = withContext(Dispatchers.IO) {
@@ -535,6 +556,7 @@ class QuickConverterCoordinator(
         walkFolder(rootDocId, "")
 
         val sortedZips = foundZips.sortedWith(compareBy(NaturalSortComparator) { it.relativePath })
+        val canonicalSeriesByKey = HashMap<String, String>()
         val items = mutableListOf<QuickConverterPreviewItem>()
 
         sortedZips.forEachIndexed { idx, zipEntry ->
@@ -542,6 +564,15 @@ class QuickConverterCoordinator(
             onZipVisited(idx + 1, zipEntry.relativePath)
 
             val parsed = MangaMetadataUtils.parseQuickConverterZipName(zipEntry.displayName)
+            val seriesKey = MangaMetadataUtils.normalizeSeriesKey(parsed.seriesName)
+            val canonicalSeries = canonicalSeriesByKey.getOrPut(seriesKey) {
+                SafLibrarySaver.findExistingSubfolderDisplayName(
+                    context = context,
+                    outputTreeUriString = outputTreeUriString,
+                    seriesName = parsed.seriesName,
+                ) ?: parsed.seriesName
+            }
+
             var coverFile: File? = null
             var warning: String? = null
 
@@ -568,7 +599,7 @@ class QuickConverterCoordinator(
                     zipFileName = zipEntry.displayName,
                     relativeSourcePath = zipEntry.relativePath,
                     sizeBytes = zipEntry.sizeBytes,
-                    seriesName = parsed.seriesName,
+                    seriesName = canonicalSeries,
                     chapterNumber = parsed.chapterNumber,
                     paddedNumber = parsed.paddedNumber,
                     coverCacheFile = coverFile,

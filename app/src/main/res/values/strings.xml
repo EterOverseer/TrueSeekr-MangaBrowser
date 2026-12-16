@@ -275,6 +275,7 @@
     <string name="quick_converter_section_skipped">ข้ามแล้ว (%1$d)</string>
     <string name="quick_converter_section_failed">ล้มเหลว (%1$d)</string>
     <string name="quick_converter_reason_exists">มีไฟล์ปลายทางอยู่แล้ว (ไม่เขียนทับ)</string>
+    <string name="quick_converter_reason_duplicate_in_batch">มีตอนเดียวกันในชุดนี้แล้ว (แปลงไฟล์แรกและข้ามไฟล์ซ้ำ)</string>
     <string name="quick_converter_reason_permission">ไม่มีสิทธิ์เขียนลงโฟลเดอร์ปลายทาง</string>
     <string name="quick_converter_pick_another">เลือกโฟลเดอร์อื่น</string>
     <string name="quick_converter_summary_toast">Quick Converter: สำเร็จ %1$d, ข้าม %2$d, ล้มเหลว %3$d</string>
@@ -284,6 +285,31 @@
     <string name="settings_converter_output_reset">รีเซ็ตเป็นค่าเริ่มต้น</string>
     <string name="settings_converter_output_saved">ตั้งค่าโฟลเดอร์ปลายทาง Converter แล้ว</string>
     <string name="settings_converter_output_reset_done">รีเซ็ตโฟลเดอร์ปลายทาง Converter เป็นโฟลเดอร์คลังแล้ว</string>
+
+    <!-- Edit Whole Series (แก้ทั้งเรื่อง) -->
+    <string name="library_edit_series">แก้ทั้งเรื่อง</string>
+    <string name="series_edit_title">แก้ทั้งเรื่อง</string>
+    <string name="series_edit_subtitle">จำนวน %1$d ไฟล์ในเรื่องนี้</string>
+    <string name="series_edit_mixed_value">หลายค่า</string>
+    <string name="series_edit_mixed_hint">หลายค่า (พิมพ์เพื่อแทนที่ทุกไฟล์)</string>
+    <string name="series_edit_mixed_unchanged_note">ช่องที่แสดง \"หลายค่า\" และไม่ได้แก้ไข จะคงค่าเดิมของแต่ละไฟล์ไว้</string>
+    <string name="series_edit_keep_per_chapter_note">คงค่า ตอนที่ (Number), ชื่อตอน (Title) และ เล่มที่ (Volume) เดิมของแต่ละไฟล์</string>
+    <string name="series_edit_rtl_mixed_keep">หลายค่า (ไม่เปลี่ยน)</string>
+    <string name="series_edit_edited_badge">แก้ไขแล้ว</string>
+    <string name="series_edit_reset_field">คืนค่าเดิม</string>
+    <string name="series_edit_no_changes">ยังไม่ได้แก้ไขข้อมูลใด ๆ</string>
+    <string name="series_edit_save_button">บันทึกการแก้ไข (%1$d ไฟล์)</string>
+    <string name="series_edit_confirm_title">ยืนยันการแก้ทั้งเรื่อง</string>
+    <string name="series_edit_confirm_message">ต้องการแก้ไขข้อมูลใน %1$d ไฟล์หรือไม่? ระบบจะอัปเดตเฉพาะช่องที่คุณแก้ไข และคงค่า Number, Title และ Volume เดิมไว้</string>
+    <string name="series_edit_confirm_rename_note">จะย้ายและเปลี่ยนชื่อไฟล์ทั้งหมดไปที่โฟลเดอร์ \"%1$s\" โดยไม่เขียนทับไฟล์ที่มีอยู่แล้ว</string>
+    <string name="series_edit_progress">กำลังอัปเดต %1$d / %2$d ไฟล์…</string>
+    <string name="series_edit_done_title">แก้ทั้งเรื่องเสร็จสิ้น</string>
+    <string name="series_edit_report_counts">อัปเดต %1$d • ชื่อซ้ำ/ข้าม %2$d • ล้มเหลว %3$d</string>
+    <string name="series_edit_section_updated">อัปเดตสำเร็จ (%1$d)</string>
+    <string name="series_edit_section_conflicts">ข้ามเพราะมีไฟล์ปลายทางอยู่แล้ว (%1$d)</string>
+    <string name="series_edit_section_failed">ล้มเหลว (%1$d)</string>
+    <string name="series_edit_reason_conflict">มีไฟล์ชื่อเดียวกันในโฟลเดอร์ปลายทางแล้ว (ไม่เขียนทับ)</string>
+    <string name="series_edit_summary_toast">แก้ทั้งเรื่อง: อัปเดต %1$d, ข้าม %2$d, ล้มเหลว %3$d</string>
 
     <!-- General -->
     <string name="action_cancel">ยกเลิก</string>

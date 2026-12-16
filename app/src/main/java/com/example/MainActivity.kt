@@ -52,6 +52,7 @@ import com.example.ui.components.MangaLibraryScreen
 import com.example.ui.components.MangaReaderScreen
 import com.example.ui.components.PopupBlockedBanner
 import com.example.ui.components.QuickConverterDialog
+import com.example.ui.components.SeriesEditDialog
 import com.example.ui.components.SettingsBottomSheet
 import com.example.ui.components.ShieldDetailsSheet
 import com.example.ui.components.TabsBottomSheet
@@ -121,6 +122,7 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
     val seriesPresets by viewModel.seriesPresets.collectAsStateWithLifecycle()
     val mangaTags by viewModel.mangaTags.collectAsStateWithLifecycle()
     val quickConverterState by viewModel.quickConverterState.collectAsStateWithLifecycle()
+    val seriesEditState by viewModel.seriesEditState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -432,12 +434,15 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
         MangaLibraryScreen(
             state = libraryState,
             quickConverterState = quickConverterState,
+            seriesEditState = seriesEditState,
             onClose = { viewModel.libraryCoordinator.closeLibrary() },
             onSearchQueryChange = { q -> viewModel.libraryCoordinator.updateSearchQuery(q) },
             onChooseFolder = { viewModel.requestSafFolderPicker() },
             onRefresh = { viewModel.libraryCoordinator.refreshLibrary() },
             onImportZipClick = { viewModel.requestZipPicker() },
             onQuickConverterClick = { viewModel.openQuickConverter() },
+            onReopenSeriesEdit = { viewModel.seriesEditCoordinator.reopenSheet() },
+            onEditSeries = { group -> viewModel.openEditSeries(group) },
             onOpenChapter = { chapter, seriesChapters ->
                 viewModel.libraryCoordinator.openChapterToRead(chapter, seriesChapters)
             },
@@ -502,6 +507,29 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
             onPickOutputFolder = { viewModel.requestConverterOutputFolderPicker() },
             onStartConvert = { viewModel.quickConverterCoordinator.startConversion() },
             onCancelConvert = { viewModel.quickConverterCoordinator.cancelConversion() },
+        )
+    }
+
+    if (seriesEditState.isSheetOpen) {
+        SeriesEditDialog(
+            state = seriesEditState,
+            suggestedTags = mangaTags,
+            onDismiss = { viewModel.seriesEditCoordinator.closeOrMinimizeSheet() },
+            onUpdateField = { field, value ->
+                viewModel.seriesEditCoordinator.updateTextField(field, value)
+            },
+            onResetField = { field ->
+                viewModel.seriesEditCoordinator.resetField(field)
+            },
+            onToggleSuggestedTag = { tag ->
+                viewModel.seriesEditCoordinator.toggleSuggestedTag(tag)
+            },
+            onSelectRtl = { rtl ->
+                viewModel.seriesEditCoordinator.setRtlSelection(rtl)
+            },
+            onRequestApply = { viewModel.seriesEditCoordinator.requestConfirmApply() },
+            onConfirmApply = { viewModel.seriesEditCoordinator.confirmAndApply() },
+            onDismissConfirm = { viewModel.seriesEditCoordinator.dismissConfirmDialog() },
         )
     }
 }

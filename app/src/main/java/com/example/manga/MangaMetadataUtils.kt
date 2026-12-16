@@ -12,6 +12,17 @@ data class QuickConverterParsedName(
         get() = chapterNumber != null
 }
 
+data class SeriesMetadataPatch(
+    val series: String? = null,
+    val tags: String? = null,
+    val genre: String? = null,
+    val seriesGroup: String? = null,
+    val languageIso: String? = null,
+    val rightToLeft: Boolean? = null,
+    val writer: String? = null,
+    val summary: String? = null,
+)
+
 object MangaMetadataUtils {
 
     private val EXPLICIT_CHAPTER_REGEX = Regex(
@@ -25,11 +36,19 @@ object MangaMetadataUtils {
 
     private val NUMERIC_CHAPTER_REGEX = Regex("^(\\d+)(\\.\\d+)?$")
 
-    private val QUICK_CONVERTER_CHAPTER_REGEX = Regex("^(.+)_(\\d+)$")
+    private val QUICK_CONVERTER_CHAPTER_REGEX = Regex("^(.+?)[ _]+(\\d+)$")
 
     private val CBZ_FORMATTED_NUMBER_REGEX = Regex("^.+\\s-\\s(\\d+(?:\\.\\d+)?)(?:\\s\\(\\d+\\))?$")
 
     private val DISALLOWED_FILENAME_CHARS = Regex("[\\\\/:*?\"<>|\\u0000-\\u001F]")
+
+    fun normalizeSeriesDisplay(raw: String): String {
+        return raw.trim().replace(Regex("\\s+"), " ")
+    }
+
+    fun normalizeSeriesKey(raw: String): String {
+        return normalizeSeriesDisplay(raw).lowercase(Locale.ROOT)
+    }
 
     fun parseQuickConverterZipName(fileName: String): QuickConverterParsedName {
         val cleanName = fileName.trim()
@@ -41,9 +60,9 @@ object MangaMetadataUtils {
 
         val match = QUICK_CONVERTER_CHAPTER_REGEX.matchEntire(withoutExt)
         if (match != null) {
-            val series = match.groupValues[1]
+            val series = normalizeSeriesDisplay(match.groupValues[1])
             val digits = match.groupValues[2]
-            if (series.isNotBlank()) {
+            if (series.isNotEmpty()) {
                 val displayNum = digits.trimStart('0').ifEmpty { "0" }
                 return QuickConverterParsedName(
                     seriesName = series,
@@ -54,9 +73,33 @@ object MangaMetadataUtils {
         }
 
         return QuickConverterParsedName(
-            seriesName = withoutExt.ifEmpty { "Manga" },
+            seriesName = normalizeSeriesDisplay(withoutExt).ifEmpty { "Manga" },
             chapterNumber = null,
             paddedNumber = null,
+        )
+    }
+
+    fun mergeSeriesEditMetadata(
+        existing: ComicInfoMetadata?,
+        fallbackSeries: String,
+        pageCount: Int,
+        patch: SeriesMetadataPatch,
+    ): ComicInfoMetadata {
+        val baseSeries = existing?.series?.takeIf { it.isNotBlank() } ?: fallbackSeries
+        return ComicInfoMetadata(
+            series = patch.series?.trim()?.takeIf { it.isNotEmpty() } ?: baseSeries,
+            number = existing?.number.orEmpty(),
+            title = existing?.title.orEmpty(),
+            tags = patch.tags ?: existing?.tags.orEmpty(),
+            genre = patch.genre ?: existing?.genre.orEmpty(),
+            seriesGroup = patch.seriesGroup ?: existing?.seriesGroup.orEmpty(),
+            rightToLeft = patch.rightToLeft ?: (existing?.rightToLeft ?: true),
+            languageIso = patch.languageIso?.trim() ?: (existing?.languageIso ?: "th"),
+            web = existing?.web.orEmpty(),
+            volume = existing?.volume.orEmpty(),
+            writer = patch.writer?.trim() ?: existing?.writer.orEmpty(),
+            summary = patch.summary?.trim() ?: existing?.summary.orEmpty(),
+            pageCount = pageCount,
         )
     }
 

@@ -37,6 +37,7 @@ import com.example.data.prefs.BrowserPreferences
 import com.example.data.prefs.BrowserSettingsState
 import com.example.data.repository.BrowserRepository
 import com.example.manga.CbzChapterItem
+import com.example.manga.LibrarySeriesGroup
 import com.example.manga.MangaCaptureCoordinator
 import com.example.manga.MangaCaptureUiState
 import com.example.manga.MangaLibraryCoordinator
@@ -45,6 +46,8 @@ import com.example.manga.MangaReaderUiState
 import com.example.manga.QuickConverterCoordinator
 import com.example.manga.QuickConverterUiState
 import com.example.manga.SafLibrarySaver
+import com.example.manga.SeriesEditCoordinator
+import com.example.manga.SeriesEditUiState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -173,6 +176,20 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     )
 
     val quickConverterState: StateFlow<QuickConverterUiState> = quickConverterCoordinator.state
+
+    val seriesEditCoordinator = SeriesEditCoordinator(
+        context = appContext,
+        scope = viewModelScope,
+        repository = repository,
+        onNotify = { msg -> _events.tryEmit(BrowserUiEvent.ShowMessage(msg)) },
+        onSeriesEditCompleted = {
+            if (libraryState.value.isLibraryOpen) {
+                libraryCoordinator.refreshLibrary()
+            }
+        },
+    )
+
+    val seriesEditState: StateFlow<SeriesEditUiState> = seriesEditCoordinator.state
 
     private var pendingSafPurpose: SafPickPurpose = SafPickPurpose.MANGA_LIBRARY
 
@@ -1009,6 +1026,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun openEditSeries(group: LibrarySeriesGroup) {
+        seriesEditCoordinator.openForSeries(group)
+    }
+
     fun onSafTreePicked(treeUri: Uri) {
         val purpose = pendingSafPurpose
         pendingSafPurpose = SafPickPurpose.MANGA_LIBRARY
@@ -1060,6 +1081,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         super.onCleared()
         mangaCoordinator.cleanupAllTemp()
         quickConverterCoordinator.cleanupAllTemp()
+        seriesEditCoordinator.cleanupAllTemp()
         libraryCoordinator.cleanupReaderTemp()
         webViews.values.forEach {
             it.stopLoading()

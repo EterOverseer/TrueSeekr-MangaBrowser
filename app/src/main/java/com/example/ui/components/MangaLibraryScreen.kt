@@ -67,6 +67,7 @@ import com.example.manga.CbzChapterItem
 import com.example.manga.LibrarySeriesGroup
 import com.example.manga.MangaLibraryUiState
 import com.example.manga.QuickConverterUiState
+import com.example.manga.SeriesEditUiState
 import com.example.manga.formatBytes
 import com.example.ui.theme.SeriesYellowBorder
 import kotlinx.coroutines.Dispatchers
@@ -77,12 +78,15 @@ import java.io.File
 fun MangaLibraryScreen(
     state: MangaLibraryUiState,
     quickConverterState: QuickConverterUiState,
+    seriesEditState: SeriesEditUiState,
     onClose: () -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onChooseFolder: () -> Unit,
     onRefresh: () -> Unit,
     onImportZipClick: () -> Unit,
     onQuickConverterClick: () -> Unit,
+    onReopenSeriesEdit: () -> Unit,
+    onEditSeries: (LibrarySeriesGroup) -> Unit,
     onOpenChapter: (CbzChapterItem, List<CbzChapterItem>) -> Unit,
     onEditChapterInfo: (CbzChapterItem) -> Unit,
 ) {
@@ -261,6 +265,41 @@ fun MangaLibraryScreen(
                 }
             }
 
+            if (seriesEditState.isJobActiveInBackground) {
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onReopenSeriesEdit)
+                        .testTag("library_series_edit_active_banner"),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = stringResource(
+                                R.string.series_edit_progress,
+                                seriesEditState.processedCount,
+                                seriesEditState.totalCount,
+                            ),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        )
+                        val total = seriesEditState.totalCount.coerceAtLeast(1)
+                        LinearProgressIndicator(
+                            progress = {
+                                (seriesEditState.processedCount.toFloat() / total.toFloat())
+                                    .coerceIn(0f, 1f)
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            }
+
             if (state.isScanning) {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             } else {
@@ -390,6 +429,7 @@ fun MangaLibraryScreen(
                                 onToggleExpand = {
                                     expandedSeries[group.seriesFolder] = !isExpanded
                                 },
+                                onEditSeries = { onEditSeries(group) },
                                 onOpenChapter = { chapter ->
                                     onOpenChapter(chapter, group.chapters)
                                 },
@@ -409,6 +449,7 @@ private fun SeriesGroupCard(
     expanded: Boolean,
     progressMap: Map<String, ReadingProgressEntity>,
     onToggleExpand: () -> Unit,
+    onEditSeries: () -> Unit,
     onOpenChapter: (CbzChapterItem) -> Unit,
     onEditChapterInfo: (CbzChapterItem) -> Unit,
 ) {
@@ -472,6 +513,26 @@ private fun SeriesGroupCard(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    OutlinedButton(
+                        onClick = onEditSeries,
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("library_edit_series_${group.displayTitle}"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Edit,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.library_edit_series),
+                            style = MaterialTheme.typography.labelLarge,
                         )
                     }
                 }
