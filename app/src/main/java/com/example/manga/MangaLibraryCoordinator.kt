@@ -24,6 +24,8 @@ data class MangaLibraryUiState(
     val isScanning: Boolean = false,
     val hasValidPermission: Boolean = false,
     val libraryFolderDisplay: String = "",
+    val converterFolderDisplay: String = "",
+    val isConverterDistinct: Boolean = false,
     val searchQuery: String = "",
     val seriesGroups: List<LibrarySeriesGroup> = emptyList(),
     val progressMap: Map<String, ReadingProgressEntity> = emptyMap(),
@@ -82,21 +84,32 @@ class MangaLibraryCoordinator(
     fun refreshLibrary() {
         scanJob?.cancel()
         scanJob = scope.launch {
-            val uriStr = repository.settings.first().mangaLibraryUri
-            val folderDisplay = SafLibrarySaver.formatTreeDisplayName(context, uriStr)
+            val settings = repository.settings.first()
+            val libUri = settings.mangaLibraryUri
+            val convUri = settings.converterOutputUri
+            val folderDisplay = SafLibrarySaver.formatTreeDisplayName(context, libUri)
+            val convDisplay = SafLibrarySaver.formatTreeDisplayName(context, convUri)
+            val distinct = convUri.isNotBlank() && convUri != libUri
             _libraryState.update {
                 it.copy(
                     isScanning = true,
                     libraryFolderDisplay = folderDisplay,
+                    converterFolderDisplay = convDisplay,
+                    isConverterDistinct = distinct,
                 )
             }
-            val result = CbzLibraryScanner.scanLibrary(context, uriStr)
+            val result = CbzLibraryScanner.scanLibraries(
+                context = context,
+                treeUriStrings = listOf(libUri, convUri),
+            )
             _libraryState.update {
                 it.copy(
                     isScanning = false,
                     hasValidPermission = result.hasValidLibraryPermission,
                     seriesGroups = result.seriesGroups,
                     libraryFolderDisplay = folderDisplay,
+                    converterFolderDisplay = convDisplay,
+                    isConverterDistinct = distinct,
                 )
             }
         }
@@ -218,8 +231,11 @@ class MangaLibraryCoordinator(
         val currentSession = _readerState.value.session
         if (_readerState.value.isOpen && currentSession != null) {
             scope.launch {
-                val uriStr = repository.settings.first().mangaLibraryUri
-                val scan = CbzLibraryScanner.scanLibrary(context, uriStr)
+                val settings = repository.settings.first()
+                val scan = CbzLibraryScanner.scanLibraries(
+                    context = context,
+                    treeUriStrings = listOf(settings.mangaLibraryUri, settings.converterOutputUri),
+                )
                 val targetUri = updatedUri ?: currentSession.chapter.documentUri
                 for (group in scan.seriesGroups) {
                     val found = group.chapters.firstOrNull { it.documentUri == targetUri }

@@ -64,7 +64,13 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextRange
@@ -73,6 +79,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import com.example.R
 import com.example.browser.BlockReason
 import com.example.browser.BlockedEvent
@@ -98,20 +105,23 @@ fun BrowserTopBar(
     val isHome = UrlUtils.isHomeUrl(currentUrl)
     val isHttps = UrlUtils.isHttps(currentUrl)
     val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val focusRequester = remember { FocusRequester() }
 
-    var textFieldValue by remember(currentUrl, isEditingAddress) {
-        val initialText = if (isEditingAddress) {
-            if (isHome) "" else currentUrl
-        } else {
-            if (isHome) "" else UrlUtils.displayHostOrUrl(currentUrl)
-        }
+    var textFieldValue by remember {
         mutableStateOf(
             TextFieldValue(
-                text = initialText,
-                selection = if (isEditingAddress) TextRange(0, initialText.length) else TextRange.Zero,
+                text = if (isHome) "" else UrlUtils.displayHostOrUrl(currentUrl),
             ),
         )
+    }
+    var hasGainedFocusInSession by remember(isEditingAddress) { mutableStateOf(false) }
+
+    LaunchedEffect(currentUrl, isEditingAddress) {
+        if (!isEditingAddress) {
+            val display = if (isHome) "" else UrlUtils.displayHostOrUrl(currentUrl)
+            textFieldValue = TextFieldValue(text = display, selection = TextRange.Zero)
+        }
     }
 
     LaunchedEffect(isEditingAddress) {
@@ -122,12 +132,22 @@ fun BrowserTopBar(
                 selection = TextRange(0, fullUrl.length),
             )
             focusRequester.requestFocus()
+            keyboardController?.show()
         }
+    }
+
+    fun submitCurrentAddress() {
+        val submitted = textFieldValue.text
+        keyboardController?.hide()
+        focusManager.clearFocus(force = true)
+        onAddressFocusChange(false)
+        onSubmitAddress(submitted)
     }
 
     Surface(
         color = MaterialTheme.colorScheme.surface,
         tonalElevation = 2.dp,
+        modifier = Modifier.zIndex(2f),
     ) {
         Column(
             modifier = Modifier
@@ -180,9 +200,17 @@ fun BrowserTopBar(
                     modifier = Modifier
                         .weight(1f)
                         .height(38.dp)
-                        .clickable(enabled = !isEditingAddress) {
-                            onAddressFocusChange(true)
-                        },
+                        .clickable {
+                            if (!isEditingAddress) {
+                                onAddressFocusChange(true)
+                            } else {
+                                val len = textFieldValue.text.length
+                                textFieldValue = textFieldValue.copy(selection = TextRange(0, len))
+                                focusRequester.requestFocus()
+                                keyboardController?.show()
+                            }
+                        }
+                        .testTag("address_bar_container"),
                 ) {
                     Row(
                         modifier = Modifier
@@ -204,18 +232,36 @@ fun BrowserTopBar(
                                     imeAction = ImeAction.Go,
                                 ),
                                 keyboardActions = KeyboardActions(
-                                    onGo = {
-                                        val submitted = textFieldValue.text
-                                        focusManager.clearFocus()
-                                        onAddressFocusChange(false)
-                                        onSubmitAddress(submitted)
-                                    },
+                                    onGo = { submitCurrentAddress() },
+                                    onDone = { submitCurrentAddress() },
+                                    onSearch = { submitCurrentAddress() },
+                                    onSend = { submitCurrentAddress() },
                                 ),
                                 modifier = Modifier
                                     .weight(1f)
                                     .focusRequester(focusRequester)
+                                    .onPreviewKeyEvent { keyEvent ->
+                                        if (keyEvent.key == Key.Enter || keyEvent.key == Key.NumPadEnter) {
+                                            if (keyEvent.type == KeyEventType.KeyUp) {
+                                                submitCurrentAddress()
+                                            }
+                                            true
+                                        } else {
+                                            false
+                                        }
+                                    }
                                     .onFocusChanged { state ->
-                                        if (!state.isFocused && isEditingAddress) {
+                                        if (state.isFocused) {
+                                            hasGainedFocusInSession = true
+                                            val len = textFieldValue.text.length
+                                            if (textFieldValue.selection != TextRange(0, len) && len > 0) {
+                                                textFieldValue = textFieldValue.copy(
+                                                    selection = TextRange(0, len),
+                                                )
+                                            }
+                                            keyboardController?.show()
+                                        } else if (hasGainedFocusInSession && isEditingAddress) {
+                                            keyboardController?.hide()
                                             onAddressFocusChange(false)
                                         }
                                     }
@@ -237,7 +283,11 @@ fun BrowserTopBar(
                             )
                             if (textFieldValue.text.isNotEmpty()) {
                                 IconButton(
-                                    onClick = { textFieldValue = TextFieldValue("") },
+                                    onClick = {
+                                        textFieldValue = TextFieldValue("")
+                                        focusRequester.requestFocus()
+                                        keyboardController?.show()
+                                    },
                                     modifier = Modifier
                                         .size(32.dp)
                                         .testTag("clear_address_button"),

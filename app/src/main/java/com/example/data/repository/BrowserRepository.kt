@@ -182,4 +182,6 @@ class BrowserRepository(
     }
 
     suspend fun setMangaLibraryUri(uri: String) = preferences.setMangaLibraryUri(uri)
+
+    suspend fun setConverterOutputUri(uri: String) = preferences.setConverterOutputUri(uri)
 }

@@ -25,7 +25,6 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CollectionsBookmark
 import androidx.compose.material.icons.rounded.DesktopWindows
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.LibraryBooks
 import androidx.compose.material.icons.rounded.Lock
@@ -217,7 +216,6 @@ fun BrowserMenuSheet(
     mangaJobActive: Boolean,
     onSaveMangaClick: () -> Unit,
     onOpenLibraryClick: () -> Unit,
-    onImportZipClick: () -> Unit,
     onToggleBookmark: () -> Unit,
     onOpenSheet: (BrowserSheet) -> Unit,
     onToggleDesktopMode: () -> Unit,
@@ -265,16 +263,6 @@ fun BrowserMenuSheet(
                     onOpenLibraryClick()
                 },
                 testTag = "menu_library",
-            )
-
-            MenuActionRow(
-                icon = Icons.Rounded.FolderZip,
-                label = stringResource(R.string.library_import_zip_full),
-                onClick = {
-                    onDismiss()
-                    onImportZipClick()
-                },
-                testTag = "menu_import_zip",
             )
 
             if (isWebPage) {

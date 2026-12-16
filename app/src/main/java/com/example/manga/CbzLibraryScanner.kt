@@ -20,6 +20,7 @@ import java.util.zip.ZipInputStream
 
 data class CbzChapterItem(
     val documentUri: Uri,
+    val sourceTreeUri: String,
     val seriesFolder: String,
     val fileName: String,
     val chapterKey: String,
@@ -29,28 +30,21 @@ data class CbzChapterItem(
     val comicInfo: ComicInfoMetadata?,
     val pageCount: Int,
 ) {
+    val resolvedChapterNumber: String?
+        get() = comicInfo?.number?.trim()?.takeIf { it.isNotEmpty() }
+            ?: MangaMetadataUtils.extractChapterNumberFromCbzFileName(fileName)
+
     val displayTitle: String
         get() {
-            val number = comicInfo?.number?.takeIf { it.isNotBlank() }
-                ?: MangaMetadataUtils.guessChapterNumber(fileName)
+            val number = resolvedChapterNumber.orEmpty()
             val chapterTitle = comicInfo?.title?.takeIf { it.isNotBlank() }
             return when {
                 number.isNotBlank() && chapterTitle != null &&
-                    !chapterTitle.equals(fileName.removeSuffix(".cbz"), ignoreCase = true) ->
+                    !chapterTitle.equals(stripZipOrCbzExtension(fileName), ignoreCase = true) ->
                     "ตอนที่ $number • $chapterTitle"
                 number.isNotBlank() -> "ตอนที่ $number"
                 chapterTitle != null -> chapterTitle
                 else -> stripZipOrCbzExtension(fileName)
-            }
-        }
-
-    val sortKey: String
-        get() {
-            val num = comicInfo?.number?.takeIf { it.isNotBlank() }
-            return if (num != null) {
-                MangaMetadataUtils.padChapterNumber(num) + "_" + fileName
-            } else {
-                fileName
             }
         }
 }
@@ -60,6 +54,7 @@ data class LibrarySeriesGroup(
     val displayTitle: String,
     val coverFile: File?,
     val chapters: List<CbzChapterItem>,
+    val hasNumberedChapters: Boolean = chapters.any { it.resolvedChapterNumber != null },
 )
 
 data class ReaderPageItem(
@@ -104,64 +99,97 @@ object CbzLibraryScanner {
     suspend fun scanLibrary(
         context: Context,
         libraryTreeUriString: String,
+    ): LibraryScanResult = scanLibraries(context, listOf(libraryTreeUriString))
+
+    suspend fun scanLibraries(
+        context: Context,
+        treeUriStrings: List<String>,
     ): LibraryScanResult = withContext(Dispatchers.IO) {
-        if (!hasReadTreePermission(context, libraryTreeUriString)) {
+        val validTreeUris = treeUriStrings
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .filter { hasReadTreePermission(context, it) }
+
+        if (validTreeUris.isEmpty()) {
             return@withContext LibraryScanResult(emptyList(), hasValidLibraryPermission = false)
         }
 
-        val rootTreeUri = Uri.parse(libraryTreeUriString)
-        val rootDocId = DocumentsContract.getTreeDocumentId(rootTreeUri)
-        val rootChildren = queryChildren(context, rootTreeUri, rootDocId)
-
         val coverCacheDir = File(context.cacheDir, COVER_CACHE_DIR).apply { mkdirs() }
-        val chaptersByFolder = linkedMapOf<String, MutableList<CbzChapterItem>>()
+        val chaptersByMergeKey = linkedMapOf<String, MutableList<CbzChapterItem>>()
+        val canonicalFolderNames = linkedMapOf<String, String>()
+        val seenDocUris = HashSet<String>()
 
-        // 1. Scan series subdirectories
-        for (child in rootChildren) {
-            if (child.isDirectory) {
-                val subDocId = DocumentsContract.getDocumentId(child.uri)
-                val subChildren = queryChildren(context, rootTreeUri, subDocId)
-                val cbzEntries = subChildren.filter {
-                    !it.isDirectory && it.displayName.lowercase(Locale.US).endsWith(".cbz")
-                }
-                if (cbzEntries.isNotEmpty()) {
-                    val list = chaptersByFolder.getOrPut(child.displayName) { mutableListOf() }
-                    for (cbz in cbzEntries) {
-                        val item = inspectCbzWithCache(
-                            context = context,
-                            doc = cbz,
-                            seriesFolder = child.displayName,
-                            coverCacheDir = coverCacheDir,
-                        )
-                        list.add(item)
+        for (treeUriString in validTreeUris) {
+            val rootTreeUri = Uri.parse(treeUriString)
+            val rootDocId = DocumentsContract.getTreeDocumentId(rootTreeUri)
+            val rootChildren = queryChildren(context, rootTreeUri, rootDocId)
+
+            for (child in rootChildren) {
+                if (child.isDirectory) {
+                    val subDocId = DocumentsContract.getDocumentId(child.uri)
+                    val subChildren = queryChildren(context, rootTreeUri, subDocId)
+                    val cbzEntries = subChildren.filter {
+                        !it.isDirectory && it.displayName.lowercase(Locale.US).endsWith(".cbz")
                     }
+                    if (cbzEntries.isNotEmpty()) {
+                        val seriesName = child.displayName.trim()
+                        val mergeKey = seriesName.lowercase(Locale.ROOT)
+                        canonicalFolderNames.putIfAbsent(mergeKey, seriesName)
+                        val list = chaptersByMergeKey.getOrPut(mergeKey) { mutableListOf() }
+                        for (cbz in cbzEntries) {
+                            if (!seenDocUris.add(cbz.uri.toString())) continue
+                            val item = inspectCbzWithCache(
+                                context = context,
+                                doc = cbz,
+                                sourceTreeUri = treeUriString,
+                                seriesFolder = seriesName,
+                                coverCacheDir = coverCacheDir,
+                            )
+                            list.add(item)
+                        }
+                    }
+                } else if (child.displayName.lowercase(Locale.US).endsWith(".cbz")) {
+                    if (!seenDocUris.add(child.uri.toString())) continue
+                    val mergeKey = ROOT_FOLDER_KEY
+                    canonicalFolderNames.putIfAbsent(mergeKey, ROOT_FOLDER_KEY)
+                    val list = chaptersByMergeKey.getOrPut(mergeKey) { mutableListOf() }
+                    val item = inspectCbzWithCache(
+                        context = context,
+                        doc = child,
+                        sourceTreeUri = treeUriString,
+                        seriesFolder = ROOT_FOLDER_KEY,
+                        coverCacheDir = coverCacheDir,
+                    )
+                    list.add(item)
                 }
-            } else if (child.displayName.lowercase(Locale.US).endsWith(".cbz")) {
-                val list = chaptersByFolder.getOrPut(ROOT_FOLDER_KEY) { mutableListOf() }
-                val item = inspectCbzWithCache(
-                    context = context,
-                    doc = child,
-                    seriesFolder = ROOT_FOLDER_KEY,
-                    coverCacheDir = coverCacheDir,
-                )
-                list.add(item)
             }
         }
 
-        val groups = chaptersByFolder.entries.mapNotNull { (folder, items) ->
+        val chapterComparator = Comparator<CbzChapterItem> { a, b ->
+            val numCmp = MangaMetadataUtils.compareChapterNumbers(
+                a.resolvedChapterNumber,
+                b.resolvedChapterNumber,
+            )
+            if (numCmp != 0) numCmp else NaturalSortComparator.compare(a.fileName, b.fileName)
+        }
+
+        val groups = chaptersByMergeKey.entries.mapNotNull { (mergeKey, items) ->
             if (items.isEmpty()) return@mapNotNull null
-            val sortedChapters = items.sortedWith(compareBy(NaturalSortComparator) { it.sortKey })
+            val sortedChapters = items.sortedWith(chapterComparator)
             val cover = sortedChapters.firstOrNull { it.coverCacheFile?.exists() == true }?.coverCacheFile
-            val title = if (folder == ROOT_FOLDER_KEY) {
+            val canonicalFolder = canonicalFolderNames[mergeKey].orEmpty()
+            val title = if (mergeKey == ROOT_FOLDER_KEY) {
                 sortedChapters.firstOrNull()?.comicInfo?.series?.ifBlank { null } ?: "อื่นๆ"
             } else {
-                folder
+                canonicalFolder
             }
             LibrarySeriesGroup(
-                seriesFolder = folder,
+                seriesFolder = canonicalFolder,
                 displayTitle = title,
                 coverFile = cover,
                 chapters = sortedChapters,
+                hasNumberedChapters = sortedChapters.any { it.resolvedChapterNumber != null },
             )
         }.sortedWith(compareBy(NaturalSortComparator) { it.displayTitle })
 
@@ -456,6 +484,7 @@ object CbzLibraryScanner {
     private fun inspectCbzWithCache(
         context: Context,
         doc: SafDocEntry,
+        sourceTreeUri: String,
         seriesFolder: String,
         coverCacheDir: File,
     ): CbzChapterItem {
@@ -470,6 +499,7 @@ object CbzLibraryScanner {
             if (cached != null) {
                 return CbzChapterItem(
                     documentUri = doc.uri,
+                    sourceTreeUri = sourceTreeUri,
                     seriesFolder = seriesFolder,
                     fileName = doc.displayName,
                     chapterKey = chapterKey,
@@ -568,6 +598,7 @@ object CbzLibraryScanner {
 
         return CbzChapterItem(
             documentUri = doc.uri,
+            sourceTreeUri = sourceTreeUri,
             seriesFolder = seriesFolder,
             fileName = doc.displayName,
             chapterKey = chapterKey,

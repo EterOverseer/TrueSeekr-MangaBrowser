@@ -89,12 +89,19 @@ fun MangaMetadataFormContent(
         SafLibrarySaver.formatTreeDisplayName(context, libraryUriString)
     }
 
-    val previewFileName = remember(form.series, form.number) {
+    val previewFileName = remember(form.series, form.number, mode) {
+        val buildFn: (String, String) -> String = { s, n ->
+            if (mode == MangaCaptureMode.EDIT_CBZ_INFO) {
+                MangaMetadataUtils.buildOptionalChapterFileName(s, n)
+            } else {
+                MangaMetadataUtils.buildChapterFileName(s, n)
+            }
+        }
         if (form.series.isBlank()) {
-            MangaMetadataUtils.buildChapterFileName("Series", form.number)
+            buildFn("Series", form.number)
         } else {
             val seriesClean = MangaMetadataUtils.sanitizeFilename(form.series, "Manga")
-            val file = MangaMetadataUtils.buildChapterFileName(form.series, form.number)
+            val file = buildFn(form.series, form.number)
             "$seriesClean/$file"
         }
     }

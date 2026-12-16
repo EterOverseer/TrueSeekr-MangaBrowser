@@ -267,4 +267,133 @@ class MangaCbzUnitTest {
         assertEquals("../../escape.jpg", caughtUnsafe!!.entryPath)
         assertFalse(extractEvilDir.exists())
     }
+
+    @Test
+    fun `Quick Converter name parsing handles trailing underscore digits and preserves inner underscores`() {
+        val single = MangaMetadataUtils.parseQuickConverterZipName("My_Cool_Manga.zip")
+        assertEquals("My_Cool_Manga", single.seriesName)
+        assertNull(single.chapterNumber)
+        assertNull(single.paddedNumber)
+        assertFalse(single.isChapter)
+
+        val spaceDigits = MangaMetadataUtils.parseQuickConverterZipName("Mob_Psycho 100.zip")
+        assertEquals("Mob_Psycho 100", spaceDigits.seriesName)
+        assertNull(spaceDigits.chapterNumber)
+        assertFalse(spaceDigits.isChapter)
+
+        val ch1 = MangaMetadataUtils.parseQuickConverterZipName("Solo_Leveling_1.zip")
+        assertEquals("Solo_Leveling", ch1.seriesName)
+        assertEquals("1", ch1.chapterNumber)
+        assertEquals("001", ch1.paddedNumber)
+        assertTrue(ch1.isChapter)
+
+        val ch12 = MangaMetadataUtils.parseQuickConverterZipName("Solo_Leveling_12.ZIP")
+        assertEquals("Solo_Leveling", ch12.seriesName)
+        assertEquals("12", ch12.chapterNumber)
+        assertEquals("012", ch12.paddedNumber)
+        assertTrue(ch12.isChapter)
+
+        val innerDigits = MangaMetadataUtils.parseQuickConverterZipName("Series_2_Extra.zip")
+        assertEquals("Series_2_Extra", innerDigits.seriesName)
+        assertNull(innerDigits.chapterNumber)
+        assertFalse(innerDigits.isChapter)
+
+        val leadingUnderscore = MangaMetadataUtils.parseQuickConverterZipName("_5.zip")
+        assertEquals("_5", leadingUnderscore.seriesName)
+        assertNull(leadingUnderscore.chapterNumber)
+
+        val trailingEmpty = MangaMetadataUtils.parseQuickConverterZipName("Manga_.zip")
+        assertEquals("Manga_", trailingEmpty.seriesName)
+        assertNull(trailingEmpty.chapterNumber)
+    }
+
+    @Test
+    fun `optional chapter filenames, CBZ chapter detection, and numeric chapter comparison work accurately`() {
+        assertEquals(
+            "Mob_Psycho_100.cbz",
+            MangaMetadataUtils.buildOptionalChapterFileName("Mob_Psycho_100", null),
+        )
+        assertEquals(
+            "Solo_Leveling - 012.cbz",
+            MangaMetadataUtils.buildOptionalChapterFileName("Solo_Leveling", "12"),
+        )
+
+        assertNull(MangaMetadataUtils.extractChapterNumberFromCbzFileName("Mob Psycho 100.cbz"))
+        assertEquals("2", MangaMetadataUtils.extractChapterNumberFromCbzFileName("Name - 002.cbz"))
+        assertEquals("12.5", MangaMetadataUtils.extractChapterNumberFromCbzFileName("Name - 012.5.cbz"))
+
+        val unsortedNums = listOf("10", "2", null, "10.5", "1", "100")
+        val sortedNums = unsortedNums.sortedWith { a, b ->
+            MangaMetadataUtils.compareChapterNumbers(a, b)
+        }
+        assertEquals(listOf("1", "2", "10", "10.5", "100", null), sortedNums)
+    }
+
+    @Test
+    fun `Quick Converter minimal ComicInfo XML and CBZ preserve natural page order and minimal metadata`() {
+        val minimalChapterXml = ComicInfoXmlBuilder.buildQuickConverterXml(
+            series = "A & B <Manga>",
+            number = "002",
+            pageCount = 12,
+        )
+        assertTrue(minimalChapterXml.contains("<Series>A &amp; B &lt;Manga&gt;</Series>"))
+        assertTrue(minimalChapterXml.contains("<Number>002</Number>"))
+        assertTrue(minimalChapterXml.contains("<PageCount>12</PageCount>"))
+        assertFalse(minimalChapterXml.contains("<Title>"))
+        assertFalse(minimalChapterXml.contains("<LanguageISO>"))
+        assertFalse(minimalChapterXml.contains("<Manga>"))
+        assertFalse(minimalChapterXml.contains("<Web>"))
+
+        val standaloneXml = ComicInfoXmlBuilder.buildQuickConverterXml(
+            series = "OneShot_Work",
+            number = null,
+            pageCount = 5,
+        )
+        assertTrue(standaloneXml.contains("<Series>OneShot_Work</Series>"))
+        assertFalse(standaloneXml.contains("<Number>"))
+        assertTrue(standaloneXml.contains("<PageCount>5</PageCount>"))
+
+        // End-to-end ZIP extraction -> minimal CBZ build with __MACOSX and non-image skipping
+        val p2 = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 2, 2)
+        val p10 = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 10, 10)
+        val zipBytes = ByteArrayOutputStream().apply {
+            ZipOutputStream(this).use { zout ->
+                zout.putNextEntry(ZipEntry("__MACOSX/._2.jpg"))
+                zout.write(byteArrayOf(0, 1, 2))
+                zout.closeEntry()
+                zout.putNextEntry(ZipEntry("10.bin"))
+                zout.write(p10)
+                zout.closeEntry()
+                zout.putNextEntry(ZipEntry("2.bin"))
+                zout.write(p2)
+                zout.closeEntry()
+                zout.putNextEntry(ZipEntry("notes.txt"))
+                zout.write("text".toByteArray(StandardCharsets.UTF_8))
+                zout.closeEntry()
+            }
+        }.toByteArray()
+
+        val extractDir = tempFolder.newFolder("qc_extract")
+        val extracted = ZipSafety.extractValidatedImagesFromZip(zipBytes.inputStream(), extractDir)
+        assertEquals(listOf("2.bin", "10.bin"), extracted.map { it.entryName })
+
+        val outCbz = tempFolder.newFile("qc_out.cbz")
+        val buildRes = CbzBuilder.buildAndVerify(
+            pages = extracted.map { CbzPageInput(it.file, it.type.extension, it.sha256) },
+            metadata = ComicInfoMetadata(series = "Series_X", number = "", pageCount = extracted.size),
+            tempFile = outCbz,
+            minimalQuickConverterXml = true,
+        )
+        assertEquals(listOf("ComicInfo.xml", "001.jpg", "002.png"), buildRes.entryNames)
+
+        ZipFile(outCbz).use { zip ->
+            val xmlText = zip.getInputStream(zip.getEntry("ComicInfo.xml")).readBytes()
+                .toString(StandardCharsets.UTF_8)
+            assertTrue(xmlText.contains("<Series>Series_X</Series>"))
+            assertFalse(xmlText.contains("<Number>"))
+            assertTrue(xmlText.contains("<PageCount>2</PageCount>"))
+            assertArrayEquals(p2, zip.getInputStream(zip.getEntry("001.jpg")).readBytes())
+            assertArrayEquals(p10, zip.getInputStream(zip.getEntry("002.png")).readBytes())
+        }
+    }
 }

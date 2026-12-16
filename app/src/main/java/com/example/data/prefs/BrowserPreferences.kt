@@ -23,6 +23,7 @@ data class BrowserSettingsState(
     val popupBlockerEnabled: Boolean = true,
     val darkThemeEnabled: Boolean = true,
     val mangaLibraryUri: String = "",
+    val converterOutputUri: String = "",
 )
 
 class BrowserPreferences(private val context: Context) {
@@ -35,6 +36,7 @@ class BrowserPreferences(private val context: Context) {
         val POPUP_BLOCKER = booleanPreferencesKey("popup_blocker_enabled")
         val DARK_THEME = booleanPreferencesKey("dark_theme_enabled")
         val MANGA_LIBRARY_URI = stringPreferencesKey("manga_library_uri")
+        val CONVERTER_OUTPUT_URI = stringPreferencesKey("converter_output_uri")
     }
 
     val activeTabId: Flow<Long> = context.browserDataStore.data.map { prefs ->
@@ -49,6 +51,7 @@ class BrowserPreferences(private val context: Context) {
             popupBlockerEnabled = prefs[Keys.POPUP_BLOCKER] ?: true,
             darkThemeEnabled = prefs[Keys.DARK_THEME] ?: true,
             mangaLibraryUri = prefs[Keys.MANGA_LIBRARY_URI].orEmpty(),
+            converterOutputUri = prefs[Keys.CONVERTER_OUTPUT_URI].orEmpty(),
         )
     }
 
@@ -78,5 +81,9 @@ class BrowserPreferences(private val context: Context) {
 
     suspend fun setMangaLibraryUri(uri: String) {
         context.browserDataStore.edit { it[Keys.MANGA_LIBRARY_URI] = uri }
+    }
+
+    suspend fun setConverterOutputUri(uri: String) {
+        context.browserDataStore.edit { it[Keys.CONVERTER_OUTPUT_URI] = uri }
     }
 }

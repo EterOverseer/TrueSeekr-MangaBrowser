@@ -74,6 +74,43 @@ object ComicInfoXmlBuilder {
         return writer.toString()
     }
 
+    fun buildQuickConverterXml(
+        series: String,
+        number: String?,
+        pageCount: Int,
+    ): String {
+        val docFactory = DocumentBuilderFactory.newInstance()
+        val docBuilder = docFactory.newDocumentBuilder()
+        val doc = docBuilder.newDocument()
+
+        val root = doc.createElement("ComicInfo")
+        doc.appendChild(root)
+
+        fun appendIfNotBlank(tagName: String, value: String?) {
+            val trimmed = value?.trim().orEmpty()
+            if (trimmed.isNotEmpty()) {
+                val el = doc.createElement(tagName)
+                el.appendChild(doc.createTextNode(trimmed))
+                root.appendChild(el)
+            }
+        }
+
+        appendIfNotBlank("Series", series)
+        appendIfNotBlank("Number", number)
+        if (pageCount > 0) {
+            appendIfNotBlank("PageCount", pageCount.toString())
+        }
+
+        val transformer = TransformerFactory.newInstance().newTransformer().apply {
+            setOutputProperty(OutputKeys.ENCODING, "UTF-8")
+            setOutputProperty(OutputKeys.INDENT, "yes")
+            setOutputProperty("{http://xml.apache.org/xslt}indent-amount", "2")
+        }
+        val writer = StringWriter()
+        transformer.transform(DOMSource(doc), StreamResult(writer))
+        return writer.toString()
+    }
+
     fun parseXml(xmlBytes: ByteArray): ComicInfoMetadata? {
         if (xmlBytes.isEmpty()) return null
         return try {

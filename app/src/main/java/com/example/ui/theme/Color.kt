@@ -17,6 +17,7 @@ val ShieldEmerald = Color(0xFF10B981)
 val ShieldEmeraldContainer = Color(0xFF0B2E24)
 val WarningAmber = Color(0xFFF59E0B)
 val WarningAmberContainer = Color(0xFF332208)
+val SeriesYellowBorder = Color(0xFFFACC15)
 val DangerRed = Color(0xFFF87171)
 val DangerRedContainer = Color(0xFF3A1216)
 

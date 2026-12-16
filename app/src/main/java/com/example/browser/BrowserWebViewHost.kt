@@ -101,6 +101,7 @@ interface WebViewCallbacks {
         contentDisposition: String?,
         mimeType: String?,
     )
+    fun onWebViewTouched()
 }
 
 object BrowserWebViewFactory {
@@ -158,9 +159,10 @@ object BrowserWebViewFactory {
         }
 
         webView.setOnTouchListener { _, event ->
-            if (event.actionMasked == MotionEvent.ACTION_DOWN ||
-                event.actionMasked == MotionEvent.ACTION_UP
-            ) {
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                runtime.lastUserTouchElapsedMs = SystemClock.uptimeMillis()
+                callbacks.onWebViewTouched()
+            } else if (event.actionMasked == MotionEvent.ACTION_UP) {
                 runtime.lastUserTouchElapsedMs = SystemClock.uptimeMillis()
             }
             false

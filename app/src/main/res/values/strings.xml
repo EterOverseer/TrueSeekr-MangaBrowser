@@ -253,6 +253,38 @@
     <string name="zip_import_unsafe_path">พบเส้นทางไฟล์ไม่ปลอดภัยภายใน ZIP (%1$s) ยกเลิกการนำเข้า</string>
     <string name="zip_import_failed">ไม่สามารถอ่านไฟล์ ZIP ได้: %1$s</string>
 
+    <!-- Quick Converter & Converter Output Folder Setting -->
+    <string name="quick_converter_button">Quick Converter</string>
+    <string name="quick_converter_title">Quick Converter (ZIP → CBZ)</string>
+    <string name="quick_converter_scanning">กำลังสแกนไฟล์ ZIP (%1$d ไฟล์)…</string>
+    <string name="quick_converter_source_label">ต้นทาง: %1$s</string>
+    <string name="quick_converter_output_label">ปลายทาง: %1$s</string>
+    <string name="quick_converter_change_source">เปลี่ยนโฟลเดอร์ต้นทาง</string>
+    <string name="quick_converter_change_output">เปลี่ยนปลายทาง</string>
+    <string name="quick_converter_preview_count">เลือกแล้ว %1$d จาก %2$d ไฟล์</string>
+    <string name="quick_converter_no_zips">ไม่พบไฟล์ .zip ในโฟลเดอร์ที่เลือก</string>
+    <string name="quick_converter_start_button">แปลงเป็น .cbz (%1$d ไฟล์)</string>
+    <string name="quick_converter_chapter_badge">ตอนที่ %1$s</string>
+    <string name="quick_converter_standalone_badge">เล่มเดียว / ไม่มีเลขตอน</string>
+    <string name="quick_converter_progress">กำลังแปลง %1$d / %2$d ไฟล์…</string>
+    <string name="quick_converter_run_background">ซ่อนไว้ทำงานเบื้องหลัง</string>
+    <string name="quick_converter_done_title">แปลงไฟล์เสร็จสิ้น</string>
+    <string name="quick_converter_cancelled_title">ยกเลิกการแปลงแล้ว</string>
+    <string name="quick_converter_report_counts">สำเร็จ %1$d • ข้าม %2$d • ล้มเหลว %3$d</string>
+    <string name="quick_converter_section_converted">แปลงสำเร็จ (%1$d)</string>
+    <string name="quick_converter_section_skipped">ข้ามแล้ว (%1$d)</string>
+    <string name="quick_converter_section_failed">ล้มเหลว (%1$d)</string>
+    <string name="quick_converter_reason_exists">มีไฟล์ปลายทางอยู่แล้ว (ไม่เขียนทับ)</string>
+    <string name="quick_converter_reason_permission">ไม่มีสิทธิ์เขียนลงโฟลเดอร์ปลายทาง</string>
+    <string name="quick_converter_pick_another">เลือกโฟลเดอร์อื่น</string>
+    <string name="quick_converter_summary_toast">Quick Converter: สำเร็จ %1$d, ข้าม %2$d, ล้มเหลว %3$d</string>
+    <string name="settings_converter_output_folder">โฟลเดอร์ปลายทาง Converter</string>
+    <string name="settings_converter_output_default">ค่าเริ่มต้น (โฟลเดอร์คลังมังงะ)</string>
+    <string name="settings_converter_output_default_with_path">ค่าเริ่มต้น (%1$s)</string>
+    <string name="settings_converter_output_reset">รีเซ็ตเป็นค่าเริ่มต้น</string>
+    <string name="settings_converter_output_saved">ตั้งค่าโฟลเดอร์ปลายทาง Converter แล้ว</string>
+    <string name="settings_converter_output_reset_done">รีเซ็ตโฟลเดอร์ปลายทาง Converter เป็นโฟลเดอร์คลังแล้ว</string>
+
     <!-- General -->
     <string name="action_cancel">ยกเลิก</string>
     <string name="action_confirm">ยืนยัน</string>

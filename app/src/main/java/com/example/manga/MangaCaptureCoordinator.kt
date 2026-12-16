@@ -103,6 +103,7 @@ enum class MangaJobPhase {
 
 data class EditCbzTarget(
     val documentUri: Uri,
+    val sourceTreeUri: String,
     val seriesFolder: String,
     val fileName: String,
     val chapterKey: String,
@@ -337,7 +338,7 @@ class MangaCaptureCoordinator(
         val fallbackSeries = chapter.seriesFolder.ifBlank {
             meta?.series.orEmpty()
         }
-        val fallbackNum = MangaMetadataUtils.guessChapterNumber(chapter.fileName)
+        val existingNum = chapter.resolvedChapterNumber.orEmpty()
 
         _state.value = MangaCaptureUiState(
             isSheetOpen = true,
@@ -345,13 +346,14 @@ class MangaCaptureCoordinator(
             stage = MangaFlowStage.FORM,
             editTarget = EditCbzTarget(
                 documentUri = chapter.documentUri,
+                sourceTreeUri = chapter.sourceTreeUri,
                 seriesFolder = chapter.seriesFolder,
                 fileName = chapter.fileName,
                 chapterKey = chapter.chapterKey,
             ),
             form = MangaFormState(
                 series = meta?.series?.ifBlank { fallbackSeries } ?: fallbackSeries,
-                number = meta?.number?.ifBlank { fallbackNum } ?: fallbackNum,
+                number = meta?.number?.ifBlank { existingNum } ?: existingNum,
                 title = meta?.title.orEmpty(),
                 tags = meta?.tags.orEmpty(),
                 genre = meta?.genre.orEmpty(),
@@ -662,7 +664,13 @@ class MangaCaptureCoordinator(
 
         scope.launch {
             val settings = repository.settings.first()
-            if (!SafLibrarySaver.hasValidTreePermission(context, settings.mangaLibraryUri)) {
+            val targetTreeUri = if (current.mode == MangaCaptureMode.EDIT_CBZ_INFO) {
+                current.editTarget?.sourceTreeUri?.ifBlank { settings.mangaLibraryUri }
+                    ?: settings.mangaLibraryUri
+            } else {
+                settings.mangaLibraryUri
+            }
+            if (!SafLibrarySaver.hasValidTreePermission(context, targetTreeUri)) {
                 pendingSaveAfterSafPick = true
                 onRequestSafFolderPicker()
                 return@launch
@@ -1058,7 +1066,11 @@ class MangaCaptureCoordinator(
                 activeBackupCbzFile = extracted.backupCbzFile
 
                 val form = _state.value.form
-                val paddedNumber = MangaMetadataUtils.padChapterNumber(form.number)
+                val paddedNumber = if (form.number.isBlank()) {
+                    ""
+                } else {
+                    MangaMetadataUtils.padChapterNumber(form.number)
+                }
                 val meta = ComicInfoMetadata(
                     series = form.series.trim(),
                     number = paddedNumber,
@@ -1103,17 +1115,20 @@ class MangaCaptureCoordinator(
         val res = if (current.mode == MangaCaptureMode.EDIT_CBZ_INFO && current.editTarget != null) {
             val target = current.editTarget
             val expectedPages = expectedEditPageCount.coerceAtLeast(1)
+            val targetTreeUri = target.sourceTreeUri.ifBlank { libraryUri }
             SafLibrarySaver.replaceExistingCbzAndVerify(
                 context = context,
                 tempCbzFile = tempFile,
                 backupOldFile = activeBackupCbzFile,
                 oldDocumentUri = target.documentUri,
                 oldRelativePath = target.chapterKey,
-                libraryTreeUriString = libraryUri,
+                oldSeriesFolder = target.seriesFolder,
+                libraryTreeUriString = targetTreeUri,
                 newSeriesName = form.series,
                 newChapterNumber = form.number,
                 expectedPageCount = expectedPages,
                 conflictResolution = conflictResolution,
+                allowEmptyNumber = true,
             )
         } else {
             SafLibrarySaver.saveTempCbzToLibrary(
@@ -1168,6 +1183,15 @@ class MangaCaptureCoordinator(
                     it.copy(
                         jobPhase = MangaJobPhase.CONFLICT_PROMPT,
                         conflictFileName = res.proposedFileName,
+                    )
+                }
+            }
+
+            is SafSaveResult.AlreadyExists -> {
+                _state.update {
+                    it.copy(
+                        jobPhase = MangaJobPhase.CONFLICT_PROMPT,
+                        conflictFileName = res.relativePath,
                     )
                 }
             }

@@ -26,6 +26,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -51,11 +52,16 @@ fun WebContentViewport(
     onOpenUrl: (String) -> Unit,
     onOpenLibrary: () -> Unit,
     onImportZip: () -> Unit,
+    onQuickConverter: () -> Unit,
     onRecoverFromSslError: () -> Unit,
     onRetryPage: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Box(modifier = modifier.fillMaxSize()) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .clipToBounds(),
+    ) {
         if (activeTab == null || UrlUtils.isHomeUrl(activeTab.url)) {
             StartPage(
                 bookmarks = bookmarks,
@@ -64,6 +70,7 @@ fun WebContentViewport(
                 onOpenUrl = onOpenUrl,
                 onOpenLibrary = onOpenLibrary,
                 onImportZip = onImportZip,
+                onQuickConverter = onQuickConverter,
             )
         } else {
             key(activeTab.id) {
@@ -80,6 +87,7 @@ fun WebContentViewport(
                     },
                     modifier = Modifier
                         .fillMaxSize()
+                        .clipToBounds()
                         .testTag("webview_viewport"),
                 )
             }

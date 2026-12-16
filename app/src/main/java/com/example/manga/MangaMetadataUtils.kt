@@ -1,6 +1,16 @@
 package com.example.manga
 
+import java.math.BigDecimal
 import java.util.Locale
+
+data class QuickConverterParsedName(
+    val seriesName: String,
+    val chapterNumber: String?,
+    val paddedNumber: String?,
+) {
+    val isChapter: Boolean
+        get() = chapterNumber != null
+}
 
 object MangaMetadataUtils {
 
@@ -15,7 +25,70 @@ object MangaMetadataUtils {
 
     private val NUMERIC_CHAPTER_REGEX = Regex("^(\\d+)(\\.\\d+)?$")
 
+    private val QUICK_CONVERTER_CHAPTER_REGEX = Regex("^(.+)_(\\d+)$")
+
+    private val CBZ_FORMATTED_NUMBER_REGEX = Regex("^.+\\s-\\s(\\d+(?:\\.\\d+)?)(?:\\s\\(\\d+\\))?$")
+
     private val DISALLOWED_FILENAME_CHARS = Regex("[\\\\/:*?\"<>|\\u0000-\\u001F]")
+
+    fun parseQuickConverterZipName(fileName: String): QuickConverterParsedName {
+        val cleanName = fileName.trim()
+        val withoutExt = if (cleanName.lowercase(Locale.US).endsWith(".zip")) {
+            cleanName.dropLast(4)
+        } else {
+            cleanName
+        }
+
+        val match = QUICK_CONVERTER_CHAPTER_REGEX.matchEntire(withoutExt)
+        if (match != null) {
+            val series = match.groupValues[1]
+            val digits = match.groupValues[2]
+            if (series.isNotBlank()) {
+                val displayNum = digits.trimStart('0').ifEmpty { "0" }
+                return QuickConverterParsedName(
+                    seriesName = series,
+                    chapterNumber = displayNum,
+                    paddedNumber = padChapterNumber(digits),
+                )
+            }
+        }
+
+        return QuickConverterParsedName(
+            seriesName = withoutExt.ifEmpty { "Manga" },
+            chapterNumber = null,
+            paddedNumber = null,
+        )
+    }
+
+    fun extractChapterNumberFromCbzFileName(fileName: String): String? {
+        val base = if (fileName.lowercase(Locale.US).endsWith(".cbz")) {
+            fileName.dropLast(4)
+        } else {
+            fileName
+        }
+        CBZ_FORMATTED_NUMBER_REGEX.matchEntire(base)?.let { match ->
+            return stripLeadingZerosForDisplay(match.groupValues[1])
+        }
+        QUICK_CONVERTER_CHAPTER_REGEX.matchEntire(base)?.let { match ->
+            return stripLeadingZerosForDisplay(match.groupValues[2])
+        }
+        return null
+    }
+
+    fun compareChapterNumbers(numA: String?, numB: String?): Int {
+        val cleanA = numA?.trim().orEmpty()
+        val cleanB = numB?.trim().orEmpty()
+        if (cleanA.isEmpty() && cleanB.isEmpty()) return 0
+        if (cleanA.isEmpty()) return 1
+        if (cleanB.isEmpty()) return -1
+
+        val decA = cleanA.toBigDecimalOrNull()
+        val decB = cleanB.toBigDecimalOrNull()
+        if (decA != null && decB != null) {
+            return decA.compareTo(decB)
+        }
+        return NaturalSortComparator.compare(cleanA, cleanB)
+    }
 
     fun guessChapterNumber(pageTitle: String): String {
         val cleaned = pageTitle.trim()
@@ -52,7 +125,7 @@ object MangaMetadataUtils {
         if (trimmed.isEmpty()) return "001"
         val match = NUMERIC_CHAPTER_REGEX.matchEntire(trimmed)
         if (match != null) {
-            val intVal = match.groupValues[1].toIntOrNull()
+            val intVal = match.groupValues[1].toBigIntegerOrNull()
             val paddedInt = if (intVal != null) {
                 intVal.toString().padStart(3, '0')
             } else {
@@ -82,6 +155,21 @@ object MangaMetadataUtils {
         val cleanSeries = sanitizeFilename(series, fallback = "Manga")
         val paddedNumber = sanitizeFilename(padChapterNumber(number), fallback = "001")
         val suffix = if (duplicateIndex != null && duplicateIndex >= 2) " ($duplicateIndex)" else ""
+        return "$cleanSeries - $paddedNumber$suffix.cbz"
+    }
+
+    fun buildOptionalChapterFileName(
+        series: String,
+        number: String?,
+        duplicateIndex: Int? = null,
+    ): String {
+        val cleanSeries = sanitizeFilename(series, fallback = "Manga")
+        val trimmedNum = number?.trim().orEmpty()
+        val suffix = if (duplicateIndex != null && duplicateIndex >= 2) " ($duplicateIndex)" else ""
+        if (trimmedNum.isEmpty()) {
+            return "$cleanSeries$suffix.cbz"
+        }
+        val paddedNumber = sanitizeFilename(padChapterNumber(trimmedNum), fallback = "001")
         return "$cleanSeries - $paddedNumber$suffix.cbz"
     }
 

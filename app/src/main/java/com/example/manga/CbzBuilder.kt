@@ -30,14 +30,23 @@ object CbzBuilder {
         pages: List<CbzPageInput>,
         metadata: ComicInfoMetadata,
         tempFile: File,
+        minimalQuickConverterXml: Boolean = false,
     ): CbzBuildResult {
         require(pages.isNotEmpty()) { "No pages provided for CBZ" }
         tempFile.parentFile?.mkdirs()
         if (tempFile.exists()) tempFile.delete()
 
         val updatedMeta = metadata.copy(pageCount = pages.size)
-        val xmlBytes = ComicInfoXmlBuilder.buildXml(updatedMeta)
-            .toByteArray(StandardCharsets.UTF_8)
+        val xmlString = if (minimalQuickConverterXml) {
+            ComicInfoXmlBuilder.buildQuickConverterXml(
+                series = updatedMeta.series,
+                number = updatedMeta.number.takeIf { it.isNotBlank() },
+                pageCount = pages.size,
+            )
+        } else {
+            ComicInfoXmlBuilder.buildXml(updatedMeta)
+        }
+        val xmlBytes = xmlString.toByteArray(StandardCharsets.UTF_8)
 
         val expectedEntries = ArrayList<Pair<String, Long>>(pages.size)
 

@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.rounded.AutoAwesomeMotion
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -44,7 +45,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -66,7 +66,9 @@ import com.example.data.db.ReadingProgressEntity
 import com.example.manga.CbzChapterItem
 import com.example.manga.LibrarySeriesGroup
 import com.example.manga.MangaLibraryUiState
+import com.example.manga.QuickConverterUiState
 import com.example.manga.formatBytes
+import com.example.ui.theme.SeriesYellowBorder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -74,11 +76,13 @@ import java.io.File
 @Composable
 fun MangaLibraryScreen(
     state: MangaLibraryUiState,
+    quickConverterState: QuickConverterUiState,
     onClose: () -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onChooseFolder: () -> Unit,
     onRefresh: () -> Unit,
     onImportZipClick: () -> Unit,
+    onQuickConverterClick: () -> Unit,
     onOpenChapter: (CbzChapterItem, List<CbzChapterItem>) -> Unit,
     onEditChapterInfo: (CbzChapterItem) -> Unit,
 ) {
@@ -144,21 +148,6 @@ fun MangaLibraryScreen(
                         .padding(horizontal = 4.dp),
                 )
 
-                TextButton(
-                    onClick = onImportZipClick,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("library_import_zip_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.FolderZip,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(stringResource(R.string.library_import_zip))
-                }
-
                 IconButton(
                     onClick = onChooseFolder,
                     modifier = Modifier
@@ -185,6 +174,93 @@ fun MangaLibraryScreen(
                 }
             }
 
+            // Action row: Import ZIP & Quick Converter side-by-side
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                OutlinedButton(
+                    onClick = onImportZipClick,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp)
+                        .minimumInteractiveComponentSize()
+                        .testTag("library_import_zip_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.FolderZip,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.library_import_zip),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = onQuickConverterClick,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp)
+                        .minimumInteractiveComponentSize()
+                        .testTag("library_quick_converter_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoAwesomeMotion,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.quick_converter_button),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            if (quickConverterState.isJobActiveInBackground) {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onQuickConverterClick)
+                        .testTag("library_quick_converter_active_banner"),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = stringResource(
+                                R.string.quick_converter_progress,
+                                quickConverterState.processedCount,
+                                quickConverterState.totalSelectedCount,
+                            ),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                        val total = quickConverterState.totalSelectedCount.coerceAtLeast(1)
+                        LinearProgressIndicator(
+                            progress = {
+                                (quickConverterState.processedCount.toFloat() / total.toFloat())
+                                    .coerceIn(0f, 1f)
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            }
+
             if (state.isScanning) {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             } else {
@@ -199,6 +275,16 @@ fun MangaLibraryScreen(
                         .padding(horizontal = 14.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    val folderLabel = when {
+                        state.isConverterDistinct &&
+                            state.libraryFolderDisplay.isNotBlank() &&
+                            state.converterFolderDisplay.isNotBlank() ->
+                            "${state.libraryFolderDisplay} + ${state.converterFolderDisplay}"
+
+                        state.libraryFolderDisplay.isNotBlank() -> state.libraryFolderDisplay
+                        state.converterFolderDisplay.isNotBlank() -> state.converterFolderDisplay
+                        else -> stringResource(R.string.settings_manga_folder)
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -211,9 +297,7 @@ fun MangaLibraryScreen(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = state.libraryFolderDisplay.ifBlank {
-                                stringResource(R.string.settings_manga_folder)
-                            },
+                            text = folderLabel,
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -329,13 +413,20 @@ private fun SeriesGroupCard(
     onEditChapterInfo: (CbzChapterItem) -> Unit,
 ) {
     val firstMeta = group.chapters.firstNotNullOfOrNull { it.comicInfo }
+    val cardBorder = if (group.hasNumberedChapters) {
+        BorderStroke(2.dp, SeriesYellowBorder)
+    } else {
+        BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+    }
 
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+        border = cardBorder,
         tonalElevation = 2.dp,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("library_series_card_${group.displayTitle}"),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             // Series header with cover

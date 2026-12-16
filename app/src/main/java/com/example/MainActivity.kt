@@ -30,8 +30,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.browser.UrlUtils
 import com.example.manga.MangaJobPhase
@@ -49,6 +51,7 @@ import com.example.ui.components.MangaCaptureDialog
 import com.example.ui.components.MangaLibraryScreen
 import com.example.ui.components.MangaReaderScreen
 import com.example.ui.components.PopupBlockedBanner
+import com.example.ui.components.QuickConverterDialog
 import com.example.ui.components.SettingsBottomSheet
 import com.example.ui.components.ShieldDetailsSheet
 import com.example.ui.components.TabsBottomSheet
@@ -117,8 +120,10 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
     val readerState by viewModel.readerState.collectAsStateWithLifecycle()
     val seriesPresets by viewModel.seriesPresets.collectAsStateWithLifecycle()
     val mangaTags by viewModel.mangaTags.collectAsStateWithLifecycle()
+    val quickConverterState by viewModel.quickConverterState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     var isEditingAddress by remember { mutableStateOf(false) }
 
     var pendingFileCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
@@ -219,6 +224,14 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
                     } catch (_: Exception) {
                     }
                 }
+
+                BrowserUiEvent.ClearAddressBarFocus -> {
+                    if (isEditingAddress) {
+                        isEditingAddress = false
+                        keyboardController?.hide()
+                        focusManager.clearFocus(force = true)
+                    }
+                }
             }
         }
     }
@@ -228,7 +241,8 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
         viewModel.closeSheet()
     }
     BackHandler(enabled = state.activeSheet == BrowserSheet.NONE && isEditingAddress) {
-        focusManager.clearFocus()
+        keyboardController?.hide()
+        focusManager.clearFocus(force = true)
         isEditingAddress = false
     }
     BackHandler(
@@ -305,7 +319,11 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
                 onDismiss = { viewModel.dismissBlockedBanner() },
             )
 
-            Box(modifier = Modifier.weight(1f)) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clipToBounds(),
+            ) {
                 WebContentViewport(
                     activeTab = activeTab,
                     liveState = state.activeLiveState,
@@ -319,6 +337,7 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
                     },
                     onOpenLibrary = { viewModel.openMangaLibrary() },
                     onImportZip = { viewModel.requestZipPicker() },
+                    onQuickConverter = { viewModel.openQuickConverter() },
                     onRecoverFromSslError = { viewModel.recoverFromSslError() },
                     onRetryPage = { viewModel.reloadOrStop() },
                 )
@@ -347,7 +366,6 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
             mangaJobActive = mangaState.isJobActiveInBackground,
             onSaveMangaClick = { viewModel.openMangaCapture() },
             onOpenLibraryClick = { viewModel.openMangaLibrary() },
-            onImportZipClick = { viewModel.requestZipPicker() },
             onToggleBookmark = { viewModel.toggleBookmarkForCurrentPage() },
             onOpenSheet = { sheet -> viewModel.openSheet(sheet) },
             onToggleDesktopMode = { viewModel.toggleDesktopMode() },
@@ -400,6 +418,8 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
             onTogglePopupBlocker = { enabled -> viewModel.setPopupBlockerEnabled(enabled) },
             onToggleDarkTheme = { enabled -> viewModel.setDarkThemeEnabled(enabled) },
             onChooseMangaLibraryFolder = { viewModel.requestSafFolderPicker() },
+            onChooseConverterOutputFolder = { viewModel.requestConverterOutputFolderPicker() },
+            onResetConverterOutputFolder = { viewModel.resetConverterOutputFolder() },
             onClearHistory = { viewModel.clearHistory() },
             onClearCache = { viewModel.clearCache() },
             onClearCookies = { viewModel.clearCookies() },
@@ -411,11 +431,13 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
     if (libraryState.isLibraryOpen && !readerState.isOpen) {
         MangaLibraryScreen(
             state = libraryState,
+            quickConverterState = quickConverterState,
             onClose = { viewModel.libraryCoordinator.closeLibrary() },
             onSearchQueryChange = { q -> viewModel.libraryCoordinator.updateSearchQuery(q) },
             onChooseFolder = { viewModel.requestSafFolderPicker() },
             onRefresh = { viewModel.libraryCoordinator.refreshLibrary() },
             onImportZipClick = { viewModel.requestZipPicker() },
+            onQuickConverterClick = { viewModel.openQuickConverter() },
             onOpenChapter = { chapter, seriesChapters ->
                 viewModel.libraryCoordinator.openChapterToRead(chapter, seriesChapters)
             },
@@ -467,6 +489,19 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
             onResolveConflict = { res -> viewModel.mangaCoordinator.resolveConflict(res) },
             onBackToForm = { viewModel.mangaCoordinator.backToFormFromProgress() },
             onFinishAndClose = { viewModel.mangaCoordinator.finishAndResetJob() },
+        )
+    }
+
+    if (quickConverterState.isSheetOpen) {
+        QuickConverterDialog(
+            state = quickConverterState,
+            onDismiss = { viewModel.quickConverterCoordinator.closeOrMinimizeSheet() },
+            onToggleItem = { id -> viewModel.quickConverterCoordinator.toggleItemSelected(id) },
+            onSelectAll = { all -> viewModel.quickConverterCoordinator.setAllSelected(all) },
+            onPickSourceFolder = { viewModel.requestQuickConverterSourcePicker() },
+            onPickOutputFolder = { viewModel.requestConverterOutputFolderPicker() },
+            onStartConvert = { viewModel.quickConverterCoordinator.startConversion() },
+            onCancelConvert = { viewModel.quickConverterCoordinator.cancelConversion() },
         )
     }
 }

@@ -518,6 +518,8 @@ fun SettingsBottomSheet(
     onTogglePopupBlocker: (Boolean) -> Unit,
     onToggleDarkTheme: (Boolean) -> Unit,
     onChooseMangaLibraryFolder: () -> Unit,
+    onChooseConverterOutputFolder: () -> Unit,
+    onResetConverterOutputFolder: () -> Unit,
     onClearHistory: () -> Unit,
     onClearCache: () -> Unit,
     onClearCookies: () -> Unit,
@@ -695,6 +697,63 @@ fun SettingsBottomSheet(
                     modifier = Modifier.testTag("settings_choose_manga_folder_button"),
                 ) {
                     Text(stringResource(R.string.settings_manga_folder_choose))
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            val converterFolderLabel = remember(settings.converterOutputUri, mangaFolderLabel) {
+                if (settings.converterOutputUri.isBlank()) {
+                    null
+                } else {
+                    SafLibrarySaver.formatTreeDisplayName(context, settings.converterOutputUri)
+                }
+            }
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.settings_converter_output_folder),
+                            style = MaterialTheme.typography.bodyLarge,
+                        )
+                        val descText = if (converterFolderLabel.isNullOrBlank()) {
+                            if (mangaFolderLabel.isNotBlank()) {
+                                stringResource(
+                                    R.string.settings_converter_output_default_with_path,
+                                    mangaFolderLabel,
+                                )
+                            } else {
+                                stringResource(R.string.settings_converter_output_default)
+                            }
+                        } else {
+                            converterFolderLabel
+                        }
+                        Text(
+                            text = descText,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    OutlinedButton(
+                        onClick = onChooseConverterOutputFolder,
+                        modifier = Modifier.testTag("settings_choose_converter_output_button"),
+                    ) {
+                        Text(stringResource(R.string.settings_manga_folder_choose))
+                    }
+                }
+                if (settings.converterOutputUri.isNotBlank()) {
+                    TextButton(
+                        onClick = onResetConverterOutputFolder,
+                        modifier = Modifier.testTag("settings_reset_converter_output_button"),
+                    ) {
+                        Text(stringResource(R.string.settings_converter_output_reset))
+                    }
                 }
             }
 

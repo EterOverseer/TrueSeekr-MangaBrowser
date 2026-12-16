@@ -21,6 +21,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesomeMotion
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.LibraryBooks
@@ -63,6 +64,7 @@ fun StartPage(
     onOpenUrl: (String) -> Unit,
     onOpenLibrary: () -> Unit,
     onImportZip: () -> Unit,
+    onQuickConverter: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var query by remember { mutableStateOf("") }
@@ -205,26 +207,29 @@ fun StartPage(
 
             Spacer(modifier = Modifier.height(16.dp))
 
+            OutlinedButton(
+                onClick = onOpenLibrary,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("home_open_library_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.LibraryBooks,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(stringResource(R.string.menu_library))
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                OutlinedButton(
-                    onClick = onOpenLibrary,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .testTag("home_open_library_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.LibraryBooks,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(stringResource(R.string.menu_library))
-                }
                 OutlinedButton(
                     onClick = onImportZip,
                     shape = RoundedCornerShape(12.dp),
@@ -239,7 +244,31 @@ fun StartPage(
                         modifier = Modifier.size(18.dp),
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text(stringResource(R.string.library_import_zip))
+                    Text(
+                        text = stringResource(R.string.library_import_zip),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                OutlinedButton(
+                    onClick = onQuickConverter,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("home_quick_converter_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoAwesomeMotion,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.quick_converter_button),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
 

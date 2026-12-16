@@ -42,6 +42,8 @@ import com.example.manga.MangaCaptureUiState
 import com.example.manga.MangaLibraryCoordinator
 import com.example.manga.MangaLibraryUiState
 import com.example.manga.MangaReaderUiState
+import com.example.manga.QuickConverterCoordinator
+import com.example.manga.QuickConverterUiState
 import com.example.manga.SafLibrarySaver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -109,6 +111,13 @@ sealed interface BrowserUiEvent {
 
     data object LaunchSafFolderPicker : BrowserUiEvent
     data object LaunchZipPicker : BrowserUiEvent
+    data object ClearAddressBarFocus : BrowserUiEvent
+}
+
+private enum class SafPickPurpose {
+    MANGA_LIBRARY,
+    CONVERTER_OUTPUT,
+    QUICK_CONVERTER_SOURCE,
 }
 
 class BrowserViewModel(application: Application) : AndroidViewModel(application), WebViewCallbacks {
@@ -149,6 +158,23 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     val libraryState: StateFlow<MangaLibraryUiState> = libraryCoordinator.libraryState
     val readerState: StateFlow<MangaReaderUiState> = libraryCoordinator.readerState
+
+    val quickConverterCoordinator = QuickConverterCoordinator(
+        context = appContext,
+        scope = viewModelScope,
+        repository = repository,
+        onNotify = { msg -> _events.tryEmit(BrowserUiEvent.ShowMessage(msg)) },
+        onRequestOutputFolderPicker = { requestConverterOutputFolderPicker() },
+        onBatchCompleted = {
+            if (libraryState.value.isLibraryOpen) {
+                libraryCoordinator.refreshLibrary()
+            }
+        },
+    )
+
+    val quickConverterState: StateFlow<QuickConverterUiState> = quickConverterCoordinator.state
+
+    private var pendingSafPurpose: SafPickPurpose = SafPickPurpose.MANGA_LIBRARY
 
     val seriesPresets: StateFlow<List<SeriesPresetEntity>> = repository.seriesPresets
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -887,6 +913,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    override fun onWebViewTouched() {
+        _events.tryEmit(BrowserUiEvent.ClearAddressBarFocus)
+    }
+
     fun openMangaCapture() {
         val active = uiState.value.activeTab ?: return
         if (!UrlUtils.isHttpOrHttps(active.url) && !mangaState.value.isJobActiveInBackground) return
@@ -916,6 +946,40 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun requestSafFolderPicker() {
+        pendingSafPurpose = SafPickPurpose.MANGA_LIBRARY
+        _events.tryEmit(BrowserUiEvent.LaunchSafFolderPicker)
+    }
+
+    fun requestConverterOutputFolderPicker() {
+        pendingSafPurpose = SafPickPurpose.CONVERTER_OUTPUT
+        _events.tryEmit(BrowserUiEvent.LaunchSafFolderPicker)
+    }
+
+    fun resetConverterOutputFolder() {
+        viewModelScope.launch {
+            repository.setConverterOutputUri("")
+            quickConverterCoordinator.refreshOutputFolderDisplay()
+            if (libraryState.value.isLibraryOpen) {
+                libraryCoordinator.refreshLibrary()
+            }
+            _events.tryEmit(
+                BrowserUiEvent.ShowMessage(
+                    appContext.getString(R.string.settings_converter_output_reset_done),
+                ),
+            )
+        }
+    }
+
+    fun openQuickConverter() {
+        if (quickConverterCoordinator.state.value.isJobActiveInBackground) {
+            quickConverterCoordinator.reopenSheet()
+        } else {
+            requestQuickConverterSourcePicker()
+        }
+    }
+
+    fun requestQuickConverterSourcePicker() {
+        pendingSafPurpose = SafPickPurpose.QUICK_CONVERTER_SOURCE
         _events.tryEmit(BrowserUiEvent.LaunchSafFolderPicker)
     }
 
@@ -946,21 +1010,56 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun onSafTreePicked(treeUri: Uri) {
-        if (SafLibrarySaver.persistTreePermission(appContext, treeUri)) {
-            mangaCoordinator.onSafFolderPicked(treeUri.toString())
-            if (libraryState.value.isLibraryOpen) {
-                libraryCoordinator.refreshLibrary()
+        val purpose = pendingSafPurpose
+        pendingSafPurpose = SafPickPurpose.MANGA_LIBRARY
+        when (purpose) {
+            SafPickPurpose.QUICK_CONVERTER_SOURCE -> {
+                quickConverterCoordinator.startFromSourceTree(treeUri)
+            }
+
+            SafPickPurpose.CONVERTER_OUTPUT -> {
+                if (SafLibrarySaver.persistTreePermission(appContext, treeUri)) {
+                    viewModelScope.launch {
+                        repository.setConverterOutputUri(treeUri.toString())
+                        quickConverterCoordinator.refreshOutputFolderDisplay()
+                        if (libraryState.value.isLibraryOpen) {
+                            libraryCoordinator.refreshLibrary()
+                        }
+                        _events.tryEmit(
+                            BrowserUiEvent.ShowMessage(
+                                appContext.getString(R.string.settings_converter_output_saved),
+                            ),
+                        )
+                    }
+                }
+            }
+
+            SafPickPurpose.MANGA_LIBRARY -> {
+                if (SafLibrarySaver.persistTreePermission(appContext, treeUri)) {
+                    mangaCoordinator.onSafFolderPicked(treeUri.toString())
+                    quickConverterCoordinator.refreshOutputFolderDisplay()
+                    if (libraryState.value.isLibraryOpen) {
+                        libraryCoordinator.refreshLibrary()
+                    }
+                }
             }
         }
     }
 
     fun onSafPickerCancelled() {
-        mangaCoordinator.onSafPickerCancelled()
+        val purpose = pendingSafPurpose
+        pendingSafPurpose = SafPickPurpose.MANGA_LIBRARY
+        when (purpose) {
+            SafPickPurpose.MANGA_LIBRARY -> mangaCoordinator.onSafPickerCancelled()
+            SafPickPurpose.CONVERTER_OUTPUT -> quickConverterCoordinator.onOutputFolderPickCancelled()
+            SafPickPurpose.QUICK_CONVERTER_SOURCE -> Unit
+        }
     }
 
     override fun onCleared() {
         super.onCleared()
         mangaCoordinator.cleanupAllTemp()
+        quickConverterCoordinator.cleanupAllTemp()
         libraryCoordinator.cleanupReaderTemp()
         webViews.values.forEach {
             it.stopLoading()
