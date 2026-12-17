@@ -24,7 +24,6 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.example.manga.InterceptedImageRegistry
-import java.io.ByteArrayInputStream
 import java.util.concurrent.atomic.AtomicInteger
 
 enum class SslErrorKind {
@@ -114,11 +113,11 @@ object BrowserWebViewFactory {
         runtime: TabRuntime,
         isDesktopMode: Boolean,
         adBlockEngine: AdBlockEngine,
+        adFilterController: AdFilterController,
         popupRedirectGuard: PopupRedirectGuard,
         callbacks: WebViewCallbacks,
     ): WebView {
         val mainHandler = Handler(Looper.getMainLooper())
-        val emptyResponseBytes = ByteArray(0)
 
         val webView = WebView(context).apply {
             layoutParams = ViewGroup.LayoutParams(
@@ -172,7 +171,8 @@ object BrowserWebViewFactory {
             callbacks.onDownloadRequested(url, userAgent, contentDisposition, mimetype)
         }
 
-        InterceptedImageRegistry.ensureServiceWorkerHook(adBlockEngine)
+        adFilterController.setupWebView(webView)
+        InterceptedImageRegistry.ensureServiceWorkerHook(adFilterController, adBlockEngine)
 
         webView.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(
@@ -181,19 +181,16 @@ object BrowserWebViewFactory {
             ): WebResourceResponse? {
                 val req = request ?: return null
                 val requestUrl = req.url?.toString() ?: return null
-                if (adBlockEngine.shouldBlockRequest(
-                        pageUrl = runtime.currentPageUrl,
-                        requestUrl = requestUrl,
-                        isForMainFrame = req.isForMainFrame,
-                    )
-                ) {
+                val blockedResponse = adFilterController.shouldBlockRequest(
+                    view = view,
+                    request = req,
+                    pageUrl = runtime.currentPageUrl,
+                    fallbackEngine = adBlockEngine,
+                )
+                if (blockedResponse != null) {
                     val count = runtime.blockedAdCount.incrementAndGet()
                     mainHandler.post { callbacks.onAdBlocked(runtime.tabId, count) }
-                    return WebResourceResponse(
-                        "text/plain",
-                        "utf-8",
-                        ByteArrayInputStream(emptyResponseBytes),
-                    )
+                    return blockedResponse
                 }
                 if (!req.isForMainFrame) {
                     InterceptedImageRegistry.recordTabRequest(
@@ -251,6 +248,7 @@ object BrowserWebViewFactory {
                     InterceptedImageRegistry.clearTab(runtime.tabId)
                 }
                 runtime.currentPageUrl = resolvedUrl
+                adFilterController.performScript(view, resolvedUrl, adBlockEngine)
                 callbacks.onNavigationStarted(
                     tabId = runtime.tabId,
                     url = resolvedUrl,

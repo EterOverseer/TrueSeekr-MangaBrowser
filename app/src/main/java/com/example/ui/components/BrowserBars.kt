@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.GppBad
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Shield
@@ -74,6 +75,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
@@ -142,6 +144,107 @@ fun BrowserTopBar(
         focusManager.clearFocus(force = true)
         onAddressFocusChange(false)
         onSubmitAddress(submitted)
+    }
+
+    if (isHome && !isEditingAddress) {
+        Surface(
+            color = MaterialTheme.colorScheme.background,
+            tonalElevation = 0.dp,
+            modifier = Modifier.zIndex(2f),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Public,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.app_name),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(8.dp))
+
+                Box(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clickable(onClick = onShieldClick)
+                        .testTag("shield_button"),
+                    contentAlignment = Alignment.CenterEnd,
+                ) {
+                    val pillContainerColor = if (isAdBlockActive) {
+                        MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant
+                    }
+                    val pillBorderColor = if (isAdBlockActive) {
+                        MaterialTheme.colorScheme.secondary.copy(alpha = 0.42f)
+                    } else {
+                        MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
+                    }
+                    val pillContentColor = if (isAdBlockActive) {
+                        MaterialTheme.colorScheme.secondary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = pillContainerColor,
+                        border = BorderStroke(1.dp, pillBorderColor),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = if (isAdBlockActive) {
+                                    Icons.Rounded.Shield
+                                } else {
+                                    Icons.Outlined.Shield
+                                },
+                                contentDescription = stringResource(R.string.cd_security_shield),
+                                tint = pillContentColor,
+                                modifier = Modifier.size(13.dp),
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = stringResource(
+                                    if (isAdBlockActive) {
+                                        R.string.home_adblock_active_badge
+                                    } else {
+                                        R.string.home_adblock_inactive_badge
+                                    },
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = pillContentColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        return
     }
 
     Surface(
@@ -506,8 +609,8 @@ fun BrowserBottomBar(
     onMenuClick: () -> Unit,
 ) {
     Surface(
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 2.dp,
+        color = MaterialTheme.colorScheme.background,
+        tonalElevation = 0.dp,
     ) {
         Column(
             modifier = Modifier
@@ -516,13 +619,13 @@ fun BrowserBottomBar(
         ) {
             HorizontalDivider(
                 thickness = 0.5.dp,
-                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
+                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f),
             )
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(50.dp)
-                    .padding(horizontal = 4.dp),
+                    .height(52.dp)
+                    .padding(horizontal = 6.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {

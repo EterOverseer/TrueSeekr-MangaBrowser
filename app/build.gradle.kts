@@ -84,6 +84,8 @@ dependencies {
   implementation(libs.androidx.room.runtime)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
+  implementation("com.github.Gtaiqin.AdblockAndroid:ad-filter:f85c1484f7")
+  implementation("com.github.Gtaiqin.AdblockAndroid:adblock-client:f85c1484f7")
 
   // Unused dependencies removed/commented to keep APK lightweight and free of Firebase/secrets:
   // implementation(platform(libs.firebase.bom))

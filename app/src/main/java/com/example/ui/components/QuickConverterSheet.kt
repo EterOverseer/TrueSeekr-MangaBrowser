@@ -11,14 +11,18 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -51,13 +55,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.example.R
 import com.example.manga.QuickConverterPreviewItem
 import com.example.manga.QuickConverterStage
@@ -79,25 +83,29 @@ fun QuickConverterDialog(
     onStartConvert: () -> Unit,
     onCancelConvert: () -> Unit,
 ) {
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            dismissOnClickOutside = false,
-        ),
-    ) {
-        BackHandler {
-            onDismiss()
-        }
+    BackHandler {
+        onDismiss()
+    }
 
-        Surface(
-            color = MaterialTheme.colorScheme.background,
+    Surface(
+        color = MaterialTheme.colorScheme.background,
+        modifier = Modifier
+            .fillMaxSize()
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        awaitPointerEvent(PointerEventPass.Main).changes.forEach { it.consume() }
+                    }
+                }
+            }
+            .testTag("quick_converter_dialog"),
+    ) {
+        Column(
             modifier = Modifier
                 .fillMaxSize()
-                .systemBarsPadding()
-                .testTag("quick_converter_dialog"),
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .imePadding(),
         ) {
-            Column(modifier = Modifier.fillMaxSize()) {
                 // Header toolbar
                 Row(
                     modifier = Modifier
@@ -171,7 +179,6 @@ fun QuickConverterDialog(
                 }
             }
         }
-    }
 }
 
 @Composable
@@ -381,10 +388,14 @@ private fun QuickConverterPreviewContent(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(12.dp)
-                        .height(48.dp)
+                        .heightIn(min = 48.dp)
                         .testTag("quick_converter_start_button"),
                 ) {
-                    Text(stringResource(R.string.quick_converter_start_button, state.selectedCount))
+                    Text(
+                        text = stringResource(R.string.quick_converter_start_button, state.selectedCount),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }
@@ -791,25 +802,34 @@ private fun QuickConverterReportContent(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(12.dp),
+                    .padding(horizontal = 12.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 OutlinedButton(
                     onClick = onPickAnotherFolder,
                     modifier = Modifier
                         .weight(1f)
-                        .height(48.dp),
+                        .heightIn(min = 48.dp),
                 ) {
-                    Text(stringResource(R.string.quick_converter_pick_another))
+                    Text(
+                        text = stringResource(R.string.quick_converter_pick_another),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
                 Button(
                     onClick = onDone,
                     modifier = Modifier
                         .weight(1f)
-                        .height(48.dp)
+                        .heightIn(min = 48.dp)
                         .testTag("quick_converter_done_button"),
                 ) {
-                    Text(stringResource(R.string.manga_job_done_close))
+                    Text(
+                        text = stringResource(R.string.manga_job_done_close),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }

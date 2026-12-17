@@ -11,6 +11,9 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.R
 import com.example.browser.AdBlockEngine
+import com.example.browser.AdFilterController
+import com.example.browser.AdFilterUiState
+import com.example.browser.AddFilterResult
 import com.example.browser.BlockReason
 import com.example.browser.BlockedEvent
 import com.example.browser.BrowserWebViewFactory
@@ -58,6 +61,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -131,6 +135,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private val downloadController = DownloadController(appContext)
 
     val adBlockEngine: AdBlockEngine = AdBlockEngine.fromAssets(appContext)
+    val adFilterController: AdFilterController = AdFilterController.getInstance(appContext)
+    val adFilterState: StateFlow<AdFilterUiState> = adFilterController.uiState
     val popupRedirectGuard = PopupRedirectGuard()
 
     private val webViews = mutableMapOf<Long, WebView>()
@@ -149,6 +155,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         repository = repository,
         onNotify = { msg -> _events.tryEmit(BrowserUiEvent.ShowMessage(msg)) },
         onRequestSafFolderPicker = { _events.tryEmit(BrowserUiEvent.LaunchSafFolderPicker) },
+        isUrlBlockedForPage = { requestUrl, pageUrl ->
+            adFilterController.isRequestBlockedForScan(requestUrl, pageUrl, adBlockEngine)
+        },
     )
 
     val mangaState: StateFlow<MangaCaptureUiState> = mangaCoordinator.state
@@ -264,6 +273,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             // Sync initial settings & per-site overrides into engines
             val initialSettings = repository.settings.first()
             adBlockEngine.globalEnabled = initialSettings.globalAdBlockEnabled
+            adFilterController.setGlobalEnabled(initialSettings.globalAdBlockEnabled)
             popupRedirectGuard.enabled = initialSettings.popupBlockerEnabled
             adBlockEngine.updateSiteOverrides(repository.getSiteOverridesOnce())
 
@@ -291,7 +301,14 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             repository.settings.collect { settings ->
                 adBlockEngine.globalEnabled = settings.globalAdBlockEnabled
+                adFilterController.setGlobalEnabled(settings.globalAdBlockEnabled)
                 popupRedirectGuard.enabled = settings.popupBlockerEnabled
+            }
+        }
+
+        viewModelScope.launch {
+            adFilterController.dirtyCount.drop(1).collect {
+                webViews.values.forEach { it.clearCache(false) }
             }
         }
 
@@ -342,6 +359,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             runtime = runtime,
             isDesktopMode = tab.isDesktopMode,
             adBlockEngine = adBlockEngine,
+            adFilterController = adFilterController,
             popupRedirectGuard = popupRedirectGuard,
             callbacks = this,
         )
@@ -634,8 +652,61 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     fun setGlobalAdBlockEnabled(enabled: Boolean) {
         viewModelScope.launch {
             adBlockEngine.globalEnabled = enabled
+            adFilterController.setGlobalEnabled(enabled)
             repository.setGlobalAdBlockEnabled(enabled)
         }
+    }
+
+    fun setFilterListEnabled(filterId: String, enabled: Boolean) {
+        adFilterController.setFilterEnabled(filterId, enabled)
+    }
+
+    fun updateAllFilterLists() {
+        adFilterController.updateAllFilters()
+        _events.tryEmit(
+            BrowserUiEvent.ShowMessage(appContext.getString(R.string.settings_adblock_update_started)),
+        )
+    }
+
+    fun downloadFilterList(filterId: String) {
+        adFilterController.downloadFilter(filterId)
+    }
+
+    fun addFilterListByUrl(url: String): Boolean {
+        return when (adFilterController.addFilterByUrl(url)) {
+            AddFilterResult.AddedAndDownloading -> {
+                _events.tryEmit(
+                    BrowserUiEvent.ShowMessage(
+                        appContext.getString(R.string.settings_adblock_added_msg),
+                    ),
+                )
+                true
+            }
+
+            AddFilterResult.AlreadyExistsRefreshed -> {
+                _events.tryEmit(
+                    BrowserUiEvent.ShowMessage(
+                        appContext.getString(R.string.settings_adblock_refreshed_msg),
+                    ),
+                )
+                true
+            }
+
+            AddFilterResult.InvalidUrl -> {
+                _events.tryEmit(
+                    BrowserUiEvent.ShowMessage(
+                        appContext.getString(R.string.settings_adblock_invalid_url),
+                    ),
+                )
+                false
+            }
+
+            AddFilterResult.EngineUnavailable -> false
+        }
+    }
+
+    fun removeFilterList(filterId: String) {
+        adFilterController.removeFilter(filterId)
     }
 
     fun setPopupBlockerEnabled(enabled: Boolean) {

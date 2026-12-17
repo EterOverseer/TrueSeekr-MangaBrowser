@@ -24,11 +24,14 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -57,6 +60,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.browser.AdFilterListUi
+import com.example.browser.AdFilterUiState
 import com.example.browser.DownloadItemUi
 import com.example.browser.DownloadStatus
 import com.example.browser.SearchEngine
@@ -65,6 +70,7 @@ import com.example.data.db.BookmarkEntity
 import com.example.data.db.HistoryEntity
 import com.example.data.prefs.BrowserSettingsState
 import com.example.manga.SafLibrarySaver
+import io.github.edsuns.adfilter.DownloadState
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -512,9 +518,15 @@ fun DownloadsBottomSheet(
 @Composable
 fun SettingsBottomSheet(
     settings: BrowserSettingsState,
+    adFilterState: AdFilterUiState = AdFilterUiState(),
     onSaveHomepage: (String) -> Unit,
     onSelectSearchEngine: (SearchEngine) -> Unit,
     onToggleGlobalAdBlock: (Boolean) -> Unit,
+    onToggleFilterList: (String, Boolean) -> Unit = { _, _ -> },
+    onUpdateAllFilters: () -> Unit = {},
+    onDownloadFilterList: (String) -> Unit = {},
+    onAddFilterUrl: (String) -> Boolean = { false },
+    onRemoveFilterList: (String) -> Unit = {},
     onTogglePopupBlocker: (Boolean) -> Unit,
     onToggleDarkTheme: (Boolean) -> Unit,
     onChooseMangaLibraryFolder: () -> Unit,
@@ -528,7 +540,9 @@ fun SettingsBottomSheet(
 ) {
     val context = LocalContext.current
     var homepageText by remember(settings.homepageUrl) { mutableStateOf(settings.homepageUrl) }
+    var customFilterUrl by remember { mutableStateOf("") }
     var confirmClearAll by remember { mutableStateOf(false) }
+    val filterDateFormatter = remember { SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     if (confirmClearAll) {
@@ -659,6 +673,103 @@ fun SettingsBottomSheet(
                 onCheckedChange = onTogglePopupBlocker,
                 testTag = "settings_popup_switch",
             )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.settings_adblock_section),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                FilledTonalButton(
+                    onClick = onUpdateAllFilters,
+                    enabled = adFilterState.isLibraryInitialized && !adFilterState.isUpdatingAny,
+                    modifier = Modifier.testTag("settings_adblock_update_all"),
+                ) {
+                    if (adFilterState.isUpdatingAny) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(14.dp),
+                            strokeWidth = 2.dp,
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(stringResource(R.string.settings_adblock_updating))
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(stringResource(R.string.settings_adblock_update_all))
+                    }
+                }
+            }
+
+            if (adFilterState.isLibraryInitialized &&
+                !adFilterState.hasDownloadedOnce &&
+                settings.globalAdBlockEnabled
+            ) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = stringResource(R.string.settings_adblock_fallback_notice),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                }
+            }
+
+            if (adFilterState.filters.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    adFilterState.filters.forEach { filterItem ->
+                        FilterListSettingsCard(
+                            item = filterItem,
+                            dateFormatter = filterDateFormatter,
+                            onToggle = { enabled -> onToggleFilterList(filterItem.id, enabled) },
+                            onDownload = { onDownloadFilterList(filterItem.id) },
+                            onRemove = { onRemoveFilterList(filterItem.id) },
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+            OutlinedTextField(
+                value = customFilterUrl,
+                onValueChange = { customFilterUrl = it },
+                label = { Text(stringResource(R.string.settings_adblock_add_url_label)) },
+                placeholder = { Text(stringResource(R.string.settings_adblock_add_url_hint)) },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_adblock_url_input"),
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = {
+                    if (onAddFilterUrl(customFilterUrl)) {
+                        customFilterUrl = ""
+                    }
+                },
+                enabled = customFilterUrl.isNotBlank() && adFilterState.isLibraryInitialized,
+                modifier = Modifier.testTag("settings_adblock_add_button"),
+            ) {
+                Text(stringResource(R.string.settings_adblock_add_button))
+            }
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
 
@@ -848,5 +959,144 @@ private fun SettingsSwitchItem(
             onCheckedChange = onCheckedChange,
             modifier = Modifier.testTag(testTag),
         )
+    }
+}
+
+@Composable
+private fun FilterListSettingsCard(
+    item: AdFilterListUi,
+    dateFormatter: SimpleDateFormat,
+    onToggle: (Boolean) -> Unit,
+    onDownload: () -> Unit,
+    onRemove: () -> Unit,
+) {
+    val statusText = when (item.downloadState) {
+        DownloadState.ENQUEUED -> stringResource(R.string.settings_adblock_status_enqueued)
+        DownloadState.DOWNLOADING -> stringResource(R.string.settings_adblock_status_downloading)
+        DownloadState.INSTALLING -> stringResource(R.string.settings_adblock_status_installing)
+        DownloadState.FAILED -> stringResource(R.string.settings_adblock_status_failed)
+        DownloadState.CANCELLED -> stringResource(R.string.settings_adblock_status_cancelled)
+        DownloadState.SUCCESS -> {
+            if (item.filtersCount > 0) {
+                stringResource(R.string.settings_adblock_status_ready, item.filtersCount)
+            } else {
+                stringResource(R.string.settings_adblock_status_ready_plain)
+            }
+        }
+
+        DownloadState.NONE -> {
+            if (item.hasDownloaded) {
+                if (item.filtersCount > 0) {
+                    stringResource(R.string.settings_adblock_status_ready, item.filtersCount)
+                } else {
+                    stringResource(R.string.settings_adblock_status_ready_plain)
+                }
+            } else {
+                stringResource(R.string.settings_adblock_status_none)
+            }
+        }
+    }
+
+    val statusColor = when {
+        item.downloadState.isRunning -> MaterialTheme.colorScheme.primary
+        item.downloadState == DownloadState.FAILED -> MaterialTheme.colorScheme.error
+        item.downloadState == DownloadState.SUCCESS || item.hasDownloaded -> MaterialTheme.colorScheme.secondary
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
+    val updatedText = if (item.updateTimeMs > 0L) {
+        stringResource(
+            R.string.settings_adblock_last_update,
+            dateFormatter.format(Date(item.updateTimeMs)),
+        )
+    } else {
+        stringResource(R.string.settings_adblock_never_updated)
+    }
+
+    val showRetry = !item.downloadState.isRunning &&
+        (item.downloadState == DownloadState.FAILED ||
+            item.downloadState == DownloadState.CANCELLED ||
+            !item.hasDownloaded)
+
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("filter_card_${item.id}"),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = item.name,
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = item.url,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "$statusText • $updatedText",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = statusColor,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Switch(
+                    checked = item.isEnabled,
+                    onCheckedChange = onToggle,
+                    modifier = Modifier.testTag("filter_switch_${item.id}"),
+                )
+            }
+
+            if (item.downloadState.isRunning) {
+                Spacer(modifier = Modifier.height(8.dp))
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+
+            if (showRetry || !item.isDefault) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (showRetry) {
+                        TextButton(
+                            onClick = onDownload,
+                            modifier = Modifier.testTag("filter_retry_${item.id}"),
+                        ) {
+                            Text(stringResource(R.string.settings_adblock_retry))
+                        }
+                    }
+                    if (!item.isDefault) {
+                        TextButton(
+                            onClick = onRemove,
+                            modifier = Modifier.testTag("filter_remove_${item.id}"),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.settings_adblock_remove),
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }

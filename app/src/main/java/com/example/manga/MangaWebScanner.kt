@@ -58,7 +58,10 @@ object InterceptedImageRegistry {
         val timestampMs: Long,
     )
 
-    fun ensureServiceWorkerHook(adBlockEngine: AdBlockEngine) {
+    fun ensureServiceWorkerHook(
+        adFilterController: com.example.browser.AdFilterController,
+        adBlockEngine: AdBlockEngine,
+    ) {
         if (swInitialized) return
         synchronized(this) {
             if (swInitialized) return
@@ -72,9 +75,18 @@ object InterceptedImageRegistry {
                             val req = request ?: return null
                             val url = req.url?.toString() ?: return null
                             val referer = req.requestHeaders["Referer"].orEmpty()
-                            val host = UrlUtils.extractHost(url)
-                            if (adBlockEngine.globalEnabled && adBlockEngine.isAdHost(host)) {
-                                return null
+                            if (!req.isForMainFrame &&
+                                adFilterController.isRequestBlockedForScan(
+                                    requestUrl = url,
+                                    pageUrl = referer,
+                                    fallbackEngine = adBlockEngine,
+                                )
+                            ) {
+                                return android.webkit.WebResourceResponse(
+                                    "text/plain",
+                                    "utf-8",
+                                    java.io.ByteArrayInputStream(ByteArray(0)),
+                                )
                             }
                             if (isPotentialImageRequest(url, req.requestHeaders)) {
                                 recordServiceWorkerRequest(url, referer)

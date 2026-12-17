@@ -14,14 +14,17 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
@@ -73,6 +76,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
@@ -81,8 +85,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.example.R
 import com.example.data.db.MangaTagEntity
 import com.example.data.db.SeriesPresetEntity
@@ -128,37 +130,40 @@ fun MangaCaptureDialog(
     onBackToForm: () -> Unit,
     onFinishAndClose: () -> Unit,
 ) {
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            dismissOnBackPress = true,
-            dismissOnClickOutside = false,
-        ),
-    ) {
-        BackHandler {
-            when (state.stage) {
-                MangaFlowStage.SCAN_AND_PICK -> onDismiss()
-                MangaFlowStage.FORM -> onBackToScanGrid()
-                MangaFlowStage.DOWNLOAD_AND_SAVE -> {
-                    if (!state.isJobActiveInBackground &&
-                        state.jobPhase != MangaJobPhase.SUCCESS
-                    ) {
-                        onBackToForm()
-                    } else {
-                        onDismiss()
-                    }
+    BackHandler {
+        when (state.stage) {
+            MangaFlowStage.SCAN_AND_PICK -> onDismiss()
+            MangaFlowStage.FORM -> onBackToScanGrid()
+            MangaFlowStage.DOWNLOAD_AND_SAVE -> {
+                if (!state.isJobActiveInBackground &&
+                    state.jobPhase != MangaJobPhase.SUCCESS
+                ) {
+                    onBackToForm()
+                } else {
+                    onDismiss()
                 }
             }
         }
+    }
 
-        Surface(
-            color = MaterialTheme.colorScheme.background,
+    Surface(
+        color = MaterialTheme.colorScheme.background,
+        modifier = Modifier
+            .fillMaxSize()
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        awaitPointerEvent(PointerEventPass.Main).changes.forEach { it.consume() }
+                    }
+                }
+            },
+    ) {
+        Column(
             modifier = Modifier
                 .fillMaxSize()
-                .systemBarsPadding(),
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .imePadding(),
         ) {
-            Column(modifier = Modifier.fillMaxSize()) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -273,7 +278,6 @@ fun MangaCaptureDialog(
                 }
             }
         }
-    }
 }
 
 @Composable

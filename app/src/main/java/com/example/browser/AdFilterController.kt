@@ -1,0 +1,347 @@
+package com.example.browser
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import androidx.lifecycle.Observer
+import io.github.edsuns.adblockclient.ResourceType
+import io.github.edsuns.adfilter.AdFilter
+import io.github.edsuns.adfilter.DownloadState
+import io.github.edsuns.adfilter.Filter
+import io.github.edsuns.adfilter.util.None
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.io.ByteArrayInputStream
+import java.util.concurrent.atomic.AtomicBoolean
+
+data class DefaultFilterSpec(
+    val name: String,
+    val url: String,
+)
+
+data class AdFilterListUi(
+    val id: String,
+    val name: String,
+    val url: String,
+    val isEnabled: Boolean,
+    val downloadState: DownloadState,
+    val updateTimeMs: Long,
+    val filtersCount: Int,
+    val hasDownloaded: Boolean,
+    val isDefault: Boolean,
+)
+
+data class AdFilterUiState(
+    val isLibraryInitialized: Boolean = false,
+    val hasDownloadedOnce: Boolean = false,
+    val filters: List<AdFilterListUi> = emptyList(),
+) {
+    val isUpdatingAny: Boolean
+        get() = filters.any { it.downloadState.isRunning }
+}
+
+sealed interface AddFilterResult {
+    data object AddedAndDownloading : AddFilterResult
+    data object AlreadyExistsRefreshed : AddFilterResult
+    data object InvalidUrl : AddFilterResult
+    data object EngineUnavailable : AddFilterResult
+}
+
+class AdFilterController private constructor(
+    context: Context,
+) {
+    private val appContext = context.applicationContext
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    @Volatile
+    private var adFilter: AdFilter? = null
+
+    private val hasAnyDownloadedFilter = AtomicBoolean(false)
+
+    private val _uiState = MutableStateFlow(AdFilterUiState())
+    val uiState: StateFlow<AdFilterUiState> = _uiState.asStateFlow()
+
+    private val _dirtyCount = MutableStateFlow(0L)
+    val dirtyCount: StateFlow<Long> = _dirtyCount.asStateFlow()
+
+    private val filtersObserver = Observer<LinkedHashMap<String, Filter>> { map ->
+        publishFilterMap(map)
+    }
+
+    private val dirtyObserver = Observer<None> {
+        _dirtyCount.value = _dirtyCount.value + 1L
+    }
+
+    init {
+        initializeEngine()
+    }
+
+    private fun initializeEngine() {
+        val created = try {
+            AdFilter.create(appContext)
+        } catch (_: Throwable) {
+            null
+        }
+        adFilter = created
+        if (created == null) {
+            _uiState.value = AdFilterUiState(isLibraryInitialized = false)
+            return
+        }
+
+        val viewModel = created.viewModel
+        val isFirstInstall = !created.hasInstallation
+        if (isFirstInstall) {
+            DEFAULT_FILTERS.forEach { spec ->
+                val added = viewModel.addFilter(spec.name, spec.url)
+                viewModel.download(added.id)
+            }
+        } else {
+            val currentMap = viewModel.filters.value
+            currentMap?.values?.forEach { filter ->
+                if (filter.isEnabled && !filter.hasDownloaded() && !filter.downloadState.isRunning) {
+                    viewModel.download(filter.id)
+                }
+            }
+        }
+
+        publishFilterMap(viewModel.filters.value)
+        runOnMain {
+            viewModel.filters.observeForever(filtersObserver)
+            viewModel.onDirty.observeForever(dirtyObserver)
+        }
+    }
+
+    private fun publishFilterMap(map: LinkedHashMap<String, Filter>?) {
+        val values = map?.values?.toList().orEmpty()
+        val anyDownloaded = values.any { it.hasDownloaded() }
+        hasAnyDownloadedFilter.set(anyDownloaded)
+
+        val items = values.map { filter ->
+            AdFilterListUi(
+                id = filter.id,
+                name = filter.name.ifBlank { deriveDisplayName(filter.url) },
+                url = filter.url,
+                isEnabled = filter.isEnabled,
+                downloadState = filter.downloadState,
+                updateTimeMs = filter.updateTime,
+                filtersCount = filter.filtersCount,
+                hasDownloaded = filter.hasDownloaded(),
+                isDefault = filter.url in DEFAULT_FILTER_URLS,
+            )
+        }
+
+        _uiState.value = AdFilterUiState(
+            isLibraryInitialized = adFilter != null,
+            hasDownloadedOnce = anyDownloaded,
+            filters = items,
+        )
+    }
+
+    fun setGlobalEnabled(enabled: Boolean) {
+        val filter = adFilter ?: return
+        runOnMain {
+            if (filter.viewModel.isEnabled.value != enabled) {
+                filter.viewModel.isEnabled.value = enabled
+            }
+        }
+    }
+
+    fun setupWebView(webView: WebView) {
+        adFilter?.setupWebView(webView)
+    }
+
+    fun hasDownloadedFilters(): Boolean = adFilter != null && hasAnyDownloadedFilter.get()
+
+    fun shouldBlockRequest(
+        view: WebView?,
+        request: WebResourceRequest,
+        pageUrl: String?,
+        fallbackEngine: AdBlockEngine,
+    ): WebResourceResponse? {
+        if (request.isForMainFrame) return null
+        val requestUrl = request.url?.toString() ?: return null
+        if (!UrlUtils.isHttpOrHttps(requestUrl)) return null
+        if (!fallbackEngine.isEnabledForSite(pageUrl)) return null
+
+        val filter = adFilter
+        if (filter != null && hasAnyDownloadedFilter.get()) {
+            val result = if (view != null) {
+                filter.shouldIntercept(view, request)
+            } else {
+                filter.shouldIntercept(requestUrl, pageUrl.orEmpty(), ResourceType.UNKNOWN)
+            }
+            if (result.shouldBlock) {
+                return result.resourceResponse ?: WebResourceResponse(
+                    "text/plain",
+                    "utf-8",
+                    ByteArrayInputStream(EMPTY_BYTES),
+                )
+            }
+            return null
+        }
+
+        if (fallbackEngine.shouldBlockRequest(pageUrl, requestUrl, request.isForMainFrame)) {
+            return WebResourceResponse(
+                "text/plain",
+                "utf-8",
+                ByteArrayInputStream(EMPTY_BYTES),
+            )
+        }
+        return null
+    }
+
+    fun isRequestBlockedForScan(
+        requestUrl: String,
+        pageUrl: String?,
+        fallbackEngine: AdBlockEngine,
+    ): Boolean {
+        if (!UrlUtils.isHttpOrHttps(requestUrl)) return false
+        if (!fallbackEngine.isEnabledForSite(pageUrl)) return false
+
+        val filter = adFilter
+        if (filter != null && hasAnyDownloadedFilter.get()) {
+            return filter.shouldIntercept(
+                requestUrl,
+                pageUrl.orEmpty(),
+                ResourceType.IMAGE,
+            ).shouldBlock
+        }
+
+        val host = UrlUtils.extractHost(requestUrl)
+        return host.isNotEmpty() && fallbackEngine.isAdHost(host)
+    }
+
+    fun performScript(view: WebView?, pageUrl: String?, fallbackEngine: AdBlockEngine) {
+        if (view == null || pageUrl.isNullOrBlank()) return
+        if (!UrlUtils.isHttpOrHttps(pageUrl)) return
+        if (!fallbackEngine.isEnabledForSite(pageUrl)) return
+        val filter = adFilter ?: return
+        if (!hasAnyDownloadedFilter.get()) return
+        filter.performScript(view, pageUrl)
+    }
+
+    fun setFilterEnabled(filterId: String, enabled: Boolean) {
+        val filter = adFilter ?: return
+        runOnMain {
+            val item = filter.viewModel.filters.value?.get(filterId) ?: return@runOnMain
+            if (enabled && !item.hasDownloaded()) {
+                if (!item.downloadState.isRunning) {
+                    filter.viewModel.download(filterId)
+                }
+            } else {
+                filter.viewModel.setFilterEnabled(filterId, enabled, true)
+            }
+        }
+    }
+
+    fun updateAllFilters() {
+        val filter = adFilter ?: return
+        runOnMain {
+            val current = filter.viewModel.filters.value ?: return@runOnMain
+            current.values.forEach { item ->
+                if (!item.downloadState.isRunning) {
+                    filter.viewModel.download(item.id)
+                }
+            }
+        }
+    }
+
+    fun downloadFilter(filterId: String) {
+        val filter = adFilter ?: return
+        runOnMain {
+            val item = filter.viewModel.filters.value?.get(filterId)
+            if (item == null || !item.downloadState.isRunning) {
+                filter.viewModel.download(filterId)
+            }
+        }
+    }
+
+    fun addFilterByUrl(rawUrl: String): AddFilterResult {
+        val filter = adFilter ?: return AddFilterResult.EngineUnavailable
+        val trimmed = rawUrl.trim()
+        if (!UrlUtils.isHttpOrHttps(trimmed)) return AddFilterResult.InvalidUrl
+
+        val existing = filter.viewModel.filters.value?.values?.firstOrNull {
+            it.url.equals(trimmed, ignoreCase = false)
+        }
+        return if (existing != null) {
+            runOnMain {
+                if (!existing.downloadState.isRunning) {
+                    filter.viewModel.download(existing.id)
+                }
+            }
+            AddFilterResult.AlreadyExistsRefreshed
+        } else {
+            runOnMain {
+                val added = filter.viewModel.addFilter("", trimmed)
+                filter.viewModel.download(added.id)
+            }
+            AddFilterResult.AddedAndDownloading
+        }
+    }
+
+    fun removeFilter(filterId: String) {
+        val filter = adFilter ?: return
+        runOnMain {
+            filter.viewModel.removeFilter(filterId)
+        }
+    }
+
+    private fun runOnMain(block: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            block()
+        } else {
+            mainHandler.post(block)
+        }
+    }
+
+    companion object {
+        private val EMPTY_BYTES = ByteArray(0)
+
+        val DEFAULT_FILTERS = listOf(
+            DefaultFilterSpec(
+                name = "AdGuard Base",
+                url = "https://filters.adtidy.org/extension/chromium/filters/2.txt",
+            ),
+            DefaultFilterSpec(
+                name = "AdGuard Tracking Protection",
+                url = "https://filters.adtidy.org/extension/chromium/filters/3.txt",
+            ),
+            DefaultFilterSpec(
+                name = "AdGuard Annoyances",
+                url = "https://filters.adtidy.org/extension/chromium/filters/14.txt",
+            ),
+            DefaultFilterSpec(
+                name = "EasyList Thailand",
+                url = "https://raw.githubusercontent.com/easylist-thailand/easylist-thailand/master/subscription/easylist-thailand.txt",
+            ),
+        )
+
+        private val DEFAULT_FILTER_URLS = DEFAULT_FILTERS.map { it.url }.toSet()
+
+        @Volatile
+        private var instance: AdFilterController? = null
+
+        fun getInstance(context: Context): AdFilterController {
+            return instance ?: synchronized(this) {
+                instance ?: AdFilterController(context).also { instance = it }
+            }
+        }
+
+        private fun deriveDisplayName(url: String): String {
+            val pathPart = url.substringBefore('?').substringBefore('#')
+                .trimEnd('/')
+                .substringAfterLast('/', "")
+            val host = UrlUtils.displayHostOrUrl(url)
+            return when {
+                pathPart.isNotBlank() && host.isNotBlank() -> "$host / $pathPart"
+                host.isNotBlank() -> host
+                else -> url
+            }
+        }
+    }
+}

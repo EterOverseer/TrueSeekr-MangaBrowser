@@ -57,7 +57,7 @@ import com.example.ui.components.SettingsBottomSheet
 import com.example.ui.components.ShieldDetailsSheet
 import com.example.ui.components.TabsBottomSheet
 import com.example.ui.components.WebContentViewport
-import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.ObsidianBackground
 import com.example.ui.theme.TrueSeekrBrowserTheme
 
 class MainActivity : ComponentActivity() {
@@ -66,8 +66,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(ObsidianSurface.toArgb()),
-            navigationBarStyle = SystemBarStyle.dark(ObsidianSurface.toArgb()),
+            statusBarStyle = SystemBarStyle.dark(ObsidianBackground.toArgb()),
+            navigationBarStyle = SystemBarStyle.dark(ObsidianBackground.toArgb()),
         )
 
         handleViewIntent(intent)
@@ -78,8 +78,8 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(state.settings.darkThemeEnabled) {
                 if (state.settings.darkThemeEnabled) {
                     enableEdgeToEdge(
-                        statusBarStyle = SystemBarStyle.dark(ObsidianSurface.toArgb()),
-                        navigationBarStyle = SystemBarStyle.dark(ObsidianSurface.toArgb()),
+                        statusBarStyle = SystemBarStyle.dark(ObsidianBackground.toArgb()),
+                        navigationBarStyle = SystemBarStyle.dark(ObsidianBackground.toArgb()),
                     )
                 } else {
                     enableEdgeToEdge()
@@ -123,6 +123,7 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
     val mangaTags by viewModel.mangaTags.collectAsStateWithLifecycle()
     val quickConverterState by viewModel.quickConverterState.collectAsStateWithLifecycle()
     val seriesEditState by viewModel.seriesEditState.collectAsStateWithLifecycle()
+    val adFilterState by viewModel.adFilterState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -414,9 +415,15 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
 
         BrowserSheet.SETTINGS -> SettingsBottomSheet(
             settings = state.settings,
+            adFilterState = adFilterState,
             onSaveHomepage = { url -> viewModel.saveHomepage(url) },
             onSelectSearchEngine = { engine -> viewModel.setSearchEngine(engine) },
             onToggleGlobalAdBlock = { enabled -> viewModel.setGlobalAdBlockEnabled(enabled) },
+            onToggleFilterList = { id, enabled -> viewModel.setFilterListEnabled(id, enabled) },
+            onUpdateAllFilters = { viewModel.updateAllFilterLists() },
+            onDownloadFilterList = { id -> viewModel.downloadFilterList(id) },
+            onAddFilterUrl = { url -> viewModel.addFilterListByUrl(url) },
+            onRemoveFilterList = { id -> viewModel.removeFilterList(id) },
             onTogglePopupBlocker = { enabled -> viewModel.setPopupBlockerEnabled(enabled) },
             onToggleDarkTheme = { enabled -> viewModel.setDarkThemeEnabled(enabled) },
             onChooseMangaLibraryFolder = { viewModel.requestSafFolderPicker() },

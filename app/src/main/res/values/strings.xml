@@ -18,10 +18,17 @@
 
     <!-- Start / Home page -->
     <string name="home_tagline">ท่องเว็บอย่างเป็นส่วนตัว ปราศจากสิ่งรบกวน</string>
+    <string name="home_search_hint">ค้นหาหรือป้อนที่อยู่เว็บ...</string>
     <string name="home_search_button">ไป</string>
     <string name="home_bookmarks_section">บุ๊กมาร์กที่บันทึกไว้</string>
     <string name="home_no_bookmarks">ยังไม่มีบุ๊กมาร์ก กดไอคอนดาวบนหน้าเว็บเพื่อบันทึก</string>
+    <string name="home_no_bookmarks_title">ยังไม่มีบุ๊กมาร์ก</string>
+    <string name="home_no_bookmarks_subtitle">กดไอคอนดาวบนหน้าเว็บเพื่อบันทึก</string>
     <string name="home_protection_badge">เปิดระบบป้องกันป๊อปอัปและโฆษณาแล้ว</string>
+    <string name="home_adblock_active_badge">ระบบป้องกันโฆษณาทำงานแล้ว</string>
+    <string name="home_adblock_inactive_badge">ปิดกันโฆษณา</string>
+    <string name="home_quick_convert_title">แปลงด่วน</string>
+    <string name="home_quick_convert_subtitle">Quick Convert</string>
 
     <!-- Tabs -->
     <string name="tabs_title">แท็บ (%1$d)</string>
@@ -112,7 +119,30 @@
     <string name="settings_search_engine">เครื่องมือค้นหา</string>
     <string name="settings_section_privacy">ความเป็นส่วนตัวและการป้องกัน</string>
     <string name="settings_adblock_global">บล็อกโฆษณาเป็นค่าเริ่มต้น</string>
-    <string name="settings_adblock_global_desc">บล็อกสคริปต์และโดเมนโฆษณาด้วยรายการในตัว</string>
+    <string name="settings_adblock_global_desc">บล็อกโฆษณาและซ่อนองค์ประกอบกวนใจด้วยชุดกฎ Adblock</string>
+    <string name="settings_adblock_section">กันโฆษณา (ชุดกฎฟิลเตอร์)</string>
+    <string name="settings_adblock_update_all">อัปเดตทั้งหมด</string>
+    <string name="settings_adblock_updating">กำลังอัปเดต…</string>
+    <string name="settings_adblock_add_url_label">เพิ่มรายการฟิลเตอร์ด้วย URL</string>
+    <string name="settings_adblock_add_url_hint">https://example.com/filter.txt</string>
+    <string name="settings_adblock_add_button">เพิ่มรายการ</string>
+    <string name="settings_adblock_invalid_url">กรุณาป้อน URL แบบ http:// หรือ https://</string>
+    <string name="settings_adblock_added_msg">เพิ่มรายการฟิลเตอร์และเริ่มดาวน์โหลดแล้ว</string>
+    <string name="settings_adblock_refreshed_msg">มีรายการนี้อยู่แล้ว กำลังอัปเดตให้ใหม่</string>
+    <string name="settings_adblock_update_started">เริ่มอัปเดตรายการฟิลเตอร์ทั้งหมดแล้ว</string>
+    <string name="settings_adblock_fallback_notice">กำลังใช้ตัวกรองโฮสต์พื้นฐานชั่วคราวระหว่างรอดาวน์โหลดรายการครั้งแรก</string>
+    <string name="settings_adblock_last_update">อัปเดตล่าสุด: %1$s</string>
+    <string name="settings_adblock_never_updated">ยังไม่เคยดาวน์โหลด</string>
+    <string name="settings_adblock_status_none">รอดาวน์โหลด</string>
+    <string name="settings_adblock_status_enqueued">อยู่ในคิว…</string>
+    <string name="settings_adblock_status_downloading">กำลังดาวน์โหลด…</string>
+    <string name="settings_adblock_status_installing">กำลังติดตั้งกฎ…</string>
+    <string name="settings_adblock_status_ready">พร้อมใช้งาน (%1$d กฎ)</string>
+    <string name="settings_adblock_status_ready_plain">พร้อมใช้งาน</string>
+    <string name="settings_adblock_status_failed">ดาวน์โหลดไม่สำเร็จ</string>
+    <string name="settings_adblock_status_cancelled">ยกเลิกแล้ว</string>
+    <string name="settings_adblock_retry">ลองใหม่</string>
+    <string name="settings_adblock_remove">ลบรายการ</string>
     <string name="settings_popup_block">บล็อกป๊อปอัปและการเปลี่ยนเส้นทางอัตโนมัติ</string>
     <string name="settings_popup_block_desc">บล็อกหน้าต่างใหม่และการเปลี่ยนโดเมนที่ไม่ได้เกิดจากการแตะ</string>
     <string name="settings_dark_theme">ธีมมืด</string>

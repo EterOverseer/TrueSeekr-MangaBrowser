@@ -170,6 +170,7 @@ class MangaCaptureCoordinator(
     private val repository: BrowserRepository,
     private val onNotify: (String) -> Unit,
     private val onRequestSafFolderPicker: () -> Unit,
+    private val isUrlBlockedForPage: (requestUrl: String, pageUrl: String) -> Boolean = { _, _ -> false },
 ) {
     private val _state = MutableStateFlow(MangaCaptureUiState())
     val state: StateFlow<MangaCaptureUiState> = _state.asStateFlow()
@@ -426,7 +427,10 @@ class MangaCaptureCoordinator(
 
     private suspend fun applyRawScanAndProbe(raw: WebScanRawResult, pageUrl: String) {
         val prevByUrl = _state.value.scannedItems.associateBy { it.url }
-        val mergedItems = raw.candidates.map { candidate ->
+        val allowedCandidates = raw.candidates.filter { candidate ->
+            !isUrlBlockedForPage(candidate.url, pageUrl)
+        }
+        val mergedItems = allowedCandidates.map { candidate ->
             val existing = prevByUrl[candidate.url]
             existing ?: ScannedImageItem(
                 id = UUID.randomUUID().toString(),
