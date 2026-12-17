@@ -46,6 +46,7 @@ data class QuickConverterPreviewItem(
     val seriesName: String,
     val chapterNumber: String?,
     val paddedNumber: String?,
+    val titleFromTrailingText: String? = null,
     val coverCacheFile: File?,
     val selected: Boolean = true,
     val scanWarning: String? = null,
@@ -353,6 +354,7 @@ class QuickConverterCoordinator(
                                 val meta = ComicInfoMetadata(
                                     series = item.seriesName,
                                     number = item.paddedNumber.orEmpty(),
+                                    title = item.titleFromTrailingText.orEmpty(),
                                     pageCount = pages.size,
                                 )
                                 val tempCbz = File(itemWorkDir, "temp.cbz")
@@ -555,6 +557,11 @@ class QuickConverterCoordinator(
 
         walkFolder(rootDocId, "")
 
+        val rootFolderFallback = SafLibrarySaver.formatTreeDisplayName(context, rootTreeUri.toString())
+            .substringAfterLast('/')
+            .substringAfterLast(':')
+            .trim()
+
         val sortedZips = foundZips.sortedWith(compareBy(NaturalSortComparator) { it.relativePath })
         val canonicalSeriesByKey = HashMap<String, String>()
         val items = mutableListOf<QuickConverterPreviewItem>()
@@ -563,7 +570,16 @@ class QuickConverterCoordinator(
             coroutineContext.ensureActive()
             onZipVisited(idx + 1, zipEntry.relativePath)
 
-            val parsed = MangaMetadataUtils.parseQuickConverterZipName(zipEntry.displayName)
+            val parentFolderName = if ('/' in zipEntry.relativePath) {
+                zipEntry.relativePath.substringBeforeLast('/').substringAfterLast('/').trim()
+            } else {
+                rootFolderFallback
+            }
+
+            val parsed = MangaMetadataUtils.parseQuickConverterZipName(
+                fileName = zipEntry.displayName,
+                parentFolderName = parentFolderName,
+            )
             val seriesKey = MangaMetadataUtils.normalizeSeriesKey(parsed.seriesName)
             val canonicalSeries = canonicalSeriesByKey.getOrPut(seriesKey) {
                 SafLibrarySaver.findExistingSubfolderDisplayName(
@@ -602,6 +618,7 @@ class QuickConverterCoordinator(
                     seriesName = canonicalSeries,
                     chapterNumber = parsed.chapterNumber,
                     paddedNumber = parsed.paddedNumber,
+                    titleFromTrailingText = parsed.titleFromTrailingText,
                     coverCacheFile = coverFile,
                     selected = warning == null,
                     scanWarning = warning,

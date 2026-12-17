@@ -167,6 +167,14 @@ class AdFilterController private constructor(
         if (!UrlUtils.isHttpOrHttps(requestUrl)) return null
         if (!fallbackEngine.isEnabledForSite(pageUrl)) return null
 
+        if (fallbackEngine.isBlockedByCustomRule(pageUrl, requestUrl)) {
+            return WebResourceResponse(
+                "text/plain",
+                "utf-8",
+                ByteArrayInputStream(EMPTY_BYTES),
+            )
+        }
+
         val filter = adFilter
         if (filter != null && hasAnyDownloadedFilter.get()) {
             val result = if (view != null) {
@@ -201,6 +209,7 @@ class AdFilterController private constructor(
     ): Boolean {
         if (!UrlUtils.isHttpOrHttps(requestUrl)) return false
         if (!fallbackEngine.isEnabledForSite(pageUrl)) return false
+        if (fallbackEngine.isBlockedByCustomRule(pageUrl, requestUrl)) return true
 
         val filter = adFilter
         if (filter != null && hasAnyDownloadedFilter.get()) {

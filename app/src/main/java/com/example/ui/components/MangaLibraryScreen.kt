@@ -27,6 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.AutoAwesomeMotion
+import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -36,6 +37,7 @@ import androidx.compose.material.icons.rounded.LibraryBooks
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -64,6 +66,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.db.ReadingProgressEntity
 import com.example.manga.CbzChapterItem
+import com.example.manga.CbzReformatUiState
 import com.example.manga.LibrarySeriesGroup
 import com.example.manga.MangaLibraryUiState
 import com.example.manga.QuickConverterUiState
@@ -79,12 +82,14 @@ fun MangaLibraryScreen(
     state: MangaLibraryUiState,
     quickConverterState: QuickConverterUiState,
     seriesEditState: SeriesEditUiState,
+    cbzReformatState: CbzReformatUiState,
     onClose: () -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onChooseFolder: () -> Unit,
     onRefresh: () -> Unit,
     onImportZipClick: () -> Unit,
     onQuickConverterClick: () -> Unit,
+    onCbzReformatClick: () -> Unit,
     onReopenSeriesEdit: () -> Unit,
     onEditSeries: (LibrarySeriesGroup) -> Unit,
     onOpenChapter: (CbzChapterItem, List<CbzChapterItem>) -> Unit,
@@ -230,6 +235,33 @@ fun MangaLibraryScreen(
                 }
             }
 
+            Button(
+                onClick = onCbzReformatClick,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError,
+                ),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 4.dp)
+                    .height(48.dp)
+                    .minimumInteractiveComponentSize()
+                    .testTag("library_cbz_reformat_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.CleaningServices,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = stringResource(R.string.cbz_reformat_button),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
             if (quickConverterState.isJobActiveInBackground) {
                 Surface(
                     color = MaterialTheme.colorScheme.secondaryContainer,
@@ -257,6 +289,41 @@ fun MangaLibraryScreen(
                         LinearProgressIndicator(
                             progress = {
                                 (quickConverterState.processedCount.toFloat() / total.toFloat())
+                                    .coerceIn(0f, 1f)
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            }
+
+            if (cbzReformatState.isJobActiveInBackground) {
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onCbzReformatClick)
+                        .testTag("library_cbz_reformat_active_banner"),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = stringResource(
+                                R.string.cbz_reformat_progress,
+                                cbzReformatState.processedCount,
+                                cbzReformatState.totalSelectedCount,
+                            ),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                        val total = cbzReformatState.totalSelectedCount.coerceAtLeast(1)
+                        LinearProgressIndicator(
+                            progress = {
+                                (cbzReformatState.processedCount.toFloat() / total.toFloat())
                                     .coerceIn(0f, 1f)
                             },
                             modifier = Modifier.fillMaxWidth(),

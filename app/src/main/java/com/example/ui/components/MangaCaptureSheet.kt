@@ -258,6 +258,8 @@ fun MangaCaptureDialog(
                         seriesPresets = seriesPresets,
                         suggestedTags = suggestedTags,
                         libraryUriString = libraryUriString,
+                        formErrorMessage = state.formErrorMessage,
+                        editTarget = state.editTarget,
                         onUpdateForm = onUpdateForm,
                         onApplySeriesPreset = onApplySeriesPreset,
                         onToggleSuggestedTag = onToggleSuggestedTag,

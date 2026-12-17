@@ -107,6 +107,9 @@ data class EditCbzTarget(
     val seriesFolder: String,
     val fileName: String,
     val chapterKey: String,
+    val initialFormTitle: String = "",
+    val initialComicTitle: String = "",
+    val initialSeries: String = "",
 )
 
 data class MangaCaptureUiState(
@@ -130,6 +133,7 @@ data class MangaCaptureUiState(
     val onlyNoExtension: Boolean = false,
     val showNarrowImages: Boolean = false,
     val form: MangaFormState = MangaFormState(),
+    val formErrorMessage: String? = null,
     val jobPhase: MangaJobPhase = MangaJobPhase.IDLE,
     val pageTasks: List<PageDownloadTask> = emptyList(),
     val conflictFileName: String? = null,
@@ -339,7 +343,12 @@ class MangaCaptureCoordinator(
         val fallbackSeries = chapter.seriesFolder.ifBlank {
             meta?.series.orEmpty()
         }
+        val initialSeries = meta?.series?.ifBlank { fallbackSeries } ?: fallbackSeries
         val existingNum = chapter.resolvedChapterNumber.orEmpty()
+        val initialComicTitle = meta?.title?.trim().orEmpty()
+        val prefilledTitle = initialComicTitle.ifEmpty {
+            MangaMetadataUtils.stripArchiveExtension(chapter.fileName)
+        }
 
         _state.value = MangaCaptureUiState(
             isSheetOpen = true,
@@ -351,11 +360,14 @@ class MangaCaptureCoordinator(
                 seriesFolder = chapter.seriesFolder,
                 fileName = chapter.fileName,
                 chapterKey = chapter.chapterKey,
+                initialFormTitle = prefilledTitle,
+                initialComicTitle = initialComicTitle,
+                initialSeries = initialSeries,
             ),
             form = MangaFormState(
-                series = meta?.series?.ifBlank { fallbackSeries } ?: fallbackSeries,
+                series = initialSeries,
                 number = meta?.number?.ifBlank { existingNum } ?: existingNum,
-                title = meta?.title.orEmpty(),
+                title = prefilledTitle,
                 tags = meta?.tags.orEmpty(),
                 genre = meta?.genre.orEmpty(),
                 seriesGroup = meta?.seriesGroup.orEmpty(),
@@ -623,12 +635,13 @@ class MangaCaptureCoordinator(
     }
 
     fun updateForm(transform: (MangaFormState) -> MangaFormState) {
-        _state.update { it.copy(form = transform(it.form)) }
+        _state.update { it.copy(form = transform(it.form), formErrorMessage = null) }
     }
 
     fun applySeriesPreset(preset: SeriesPresetEntity) {
         _state.update { cur ->
             cur.copy(
+                formErrorMessage = null,
                 form = cur.form.copy(
                     series = preset.seriesName,
                     tags = preset.tags,
@@ -1116,10 +1129,39 @@ class MangaCaptureCoordinator(
 
         _state.update { it.copy(jobPhase = MangaJobPhase.SAVING_TO_SAF, conflictFileName = null) }
 
+        val titleChangedInEdit = current.mode == MangaCaptureMode.EDIT_CBZ_INFO &&
+            current.editTarget != null &&
+            form.title.trim() != current.editTarget.initialFormTitle
+
         val res = if (current.mode == MangaCaptureMode.EDIT_CBZ_INFO && current.editTarget != null) {
             val target = current.editTarget
             val expectedPages = expectedEditPageCount.coerceAtLeast(1)
             val targetTreeUri = target.sourceTreeUri.ifBlank { libraryUri }
+            val seriesEdited = form.series.trim() != target.initialSeries.trim()
+            val keepTitleFileName = MangaMetadataUtils.doesFileNameEqualTitle(
+                target.fileName,
+                target.initialComicTitle,
+            )
+            val overrideFileName = when {
+                titleChangedInEdit -> {
+                    val sanitizedTitle = MangaMetadataUtils.sanitizeFilename(
+                        form.title.trim(),
+                        fallback = "Untitled",
+                    )
+                    "$sanitizedTitle.cbz"
+                }
+
+                keepTitleFileName -> target.fileName
+                else -> null
+            }
+            val overrideSeriesFolder = if (titleChangedInEdit && !seriesEdited) {
+                target.seriesFolder
+            } else if (!seriesEdited && target.seriesFolder.isEmpty()) {
+                ""
+            } else {
+                null
+            }
+
             SafLibrarySaver.replaceExistingCbzAndVerify(
                 context = context,
                 tempCbzFile = tempFile,
@@ -1133,6 +1175,9 @@ class MangaCaptureCoordinator(
                 expectedPageCount = expectedPages,
                 conflictResolution = conflictResolution,
                 allowEmptyNumber = true,
+                overrideFileName = overrideFileName,
+                overrideSeriesFolder = overrideSeriesFolder,
+                noOverwriteTargetFile = titleChangedInEdit,
             )
         } else {
             SafLibrarySaver.saveTempCbzToLibrary(
@@ -1168,6 +1213,7 @@ class MangaCaptureCoordinator(
                 _state.update {
                     it.copy(
                         jobPhase = MangaJobPhase.SUCCESS,
+                        formErrorMessage = null,
                         savedDisplayPath = res.displayName,
                         savedFileSizeBytes = res.verifiedSizeBytes,
                     )
@@ -1192,11 +1238,28 @@ class MangaCaptureCoordinator(
             }
 
             is SafSaveResult.AlreadyExists -> {
-                _state.update {
-                    it.copy(
-                        jobPhase = MangaJobPhase.CONFLICT_PROMPT,
-                        conflictFileName = res.relativePath,
-                    )
+                if (titleChangedInEdit) {
+                    cleanupJobDir()
+                    activeTempCbzFile = null
+                    activeBackupCbzFile = null
+                    val warnMsg = context.getString(R.string.cbz_edit_title_rename_exists, res.relativePath)
+                    _state.update {
+                        it.copy(
+                            isSheetOpen = true,
+                            stage = MangaFlowStage.FORM,
+                            jobPhase = MangaJobPhase.IDLE,
+                            conflictFileName = null,
+                            formErrorMessage = warnMsg,
+                        )
+                    }
+                    onNotify(warnMsg)
+                } else {
+                    _state.update {
+                        it.copy(
+                            jobPhase = MangaJobPhase.CONFLICT_PROMPT,
+                            conflictFileName = res.relativePath,
+                        )
+                    }
                 }
             }
 
@@ -1229,6 +1292,7 @@ class MangaCaptureCoordinator(
                 stage = MangaFlowStage.SCAN_AND_PICK,
                 editTarget = null,
                 sourceZipName = "",
+                formErrorMessage = null,
                 jobPhase = MangaJobPhase.IDLE,
                 pageTasks = emptyList(),
                 scannedItems = emptyList(),

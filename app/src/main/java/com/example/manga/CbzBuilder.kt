@@ -42,6 +42,7 @@ object CbzBuilder {
                 series = updatedMeta.series,
                 number = updatedMeta.number.takeIf { it.isNotBlank() },
                 pageCount = pages.size,
+                title = updatedMeta.title.takeIf { it.isNotBlank() },
             )
         } else {
             ComicInfoXmlBuilder.buildXml(updatedMeta)

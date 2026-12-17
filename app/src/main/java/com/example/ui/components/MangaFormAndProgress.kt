@@ -56,6 +56,7 @@ import com.example.R
 import com.example.data.db.MangaTagEntity
 import com.example.data.db.SeriesPresetEntity
 import com.example.manga.ConflictResolution
+import com.example.manga.EditCbzTarget
 import com.example.manga.MangaCaptureMode
 import com.example.manga.MangaCaptureUiState
 import com.example.manga.MangaFormState
@@ -75,6 +76,8 @@ fun MangaMetadataFormContent(
     seriesPresets: List<SeriesPresetEntity>,
     suggestedTags: List<MangaTagEntity>,
     libraryUriString: String,
+    formErrorMessage: String? = null,
+    editTarget: EditCbzTarget? = null,
     onUpdateForm: ((MangaFormState) -> MangaFormState) -> Unit,
     onApplySeriesPreset: (SeriesPresetEntity) -> Unit,
     onToggleSuggestedTag: (String) -> Unit,
@@ -89,20 +92,44 @@ fun MangaMetadataFormContent(
         SafLibrarySaver.formatTreeDisplayName(context, libraryUriString)
     }
 
-    val previewFileName = remember(form.series, form.number, mode) {
-        val buildFn: (String, String) -> String = { s, n ->
-            if (mode == MangaCaptureMode.EDIT_CBZ_INFO) {
-                MangaMetadataUtils.buildOptionalChapterFileName(s, n)
+    val previewFileName = remember(form.series, form.number, form.title, mode, editTarget) {
+        if (mode == MangaCaptureMode.EDIT_CBZ_INFO && editTarget != null) {
+            val titleChanged = form.title.trim() != editTarget.initialFormTitle
+            val seriesChanged = form.series.trim() != editTarget.initialSeries.trim()
+            val folder = if (titleChanged && !seriesChanged) {
+                editTarget.seriesFolder
+            } else if (!seriesChanged && editTarget.seriesFolder.isEmpty()) {
+                ""
+            } else if (form.series.isBlank()) {
+                "Series"
             } else {
-                MangaMetadataUtils.buildChapterFileName(s, n)
+                MangaMetadataUtils.sanitizeFilename(form.series, "Manga")
             }
-        }
-        if (form.series.isBlank()) {
-            buildFn("Series", form.number)
+            val file = when {
+                titleChanged -> "${MangaMetadataUtils.sanitizeFilename(form.title.trim(), "Untitled")}.cbz"
+                MangaMetadataUtils.doesFileNameEqualTitle(editTarget.fileName, editTarget.initialComicTitle) ->
+                    editTarget.fileName
+                else -> MangaMetadataUtils.buildOptionalChapterFileName(
+                    form.series.ifBlank { "Series" },
+                    form.number,
+                )
+            }
+            if (folder.isBlank()) file else "$folder/$file"
         } else {
-            val seriesClean = MangaMetadataUtils.sanitizeFilename(form.series, "Manga")
-            val file = buildFn(form.series, form.number)
-            "$seriesClean/$file"
+            val buildFn: (String, String) -> String = { s, n ->
+                if (mode == MangaCaptureMode.EDIT_CBZ_INFO) {
+                    MangaMetadataUtils.buildOptionalChapterFileName(s, n)
+                } else {
+                    MangaMetadataUtils.buildChapterFileName(s, n)
+                }
+            }
+            if (form.series.isBlank()) {
+                buildFn("Series", form.number)
+            } else {
+                val seriesClean = MangaMetadataUtils.sanitizeFilename(form.series, "Manga")
+                val file = buildFn(form.series, form.number)
+                "$seriesClean/$file"
+            }
         }
     }
 
@@ -114,6 +141,23 @@ fun MangaMetadataFormContent(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            if (!formErrorMessage.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("manga_form_error_banner"),
+                ) {
+                    Text(
+                        text = formErrorMessage,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.padding(12.dp),
+                    )
+                }
+            }
+
             if (seriesPresets.isNotEmpty()) {
                 Text(
                     text = stringResource(R.string.manga_form_saved_series),

@@ -5,6 +5,7 @@ import android.net.Uri
 import android.webkit.CookieManager
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
+import android.webkit.WebSettings
 import android.webkit.WebStorage
 import android.webkit.WebView
 import androidx.lifecycle.AndroidViewModel
@@ -26,11 +27,15 @@ import com.example.browser.PopupRedirectGuard
 import com.example.browser.SearchEngine
 import com.example.browser.SslFailureInfo
 import com.example.browser.TabRuntime
+import com.example.browser.UrlSchemeKind
 import com.example.browser.UrlUtils
+import com.example.browser.WebLongPressMenuSpec
+import com.example.browser.WebLongPressTarget
 import com.example.browser.WebViewCallbacks
 import com.example.browser.WebViewStateCodec
 import com.example.data.db.BookmarkEntity
 import com.example.data.db.BrowserDatabase
+import com.example.data.db.CustomBlockRuleEntity
 import com.example.data.db.DownloadEntity
 import com.example.data.db.HistoryEntity
 import com.example.data.db.MangaTagEntity
@@ -40,9 +45,13 @@ import com.example.data.prefs.BrowserPreferences
 import com.example.data.prefs.BrowserSettingsState
 import com.example.data.repository.BrowserRepository
 import com.example.manga.CbzChapterItem
+import com.example.manga.CbzReformatCoordinator
+import com.example.manga.CbzReformatUiState
+import com.example.manga.ImageInspector
 import com.example.manga.LibrarySeriesGroup
 import com.example.manga.MangaCaptureCoordinator
 import com.example.manga.MangaCaptureUiState
+import com.example.manga.MangaImageDownloader
 import com.example.manga.MangaLibraryCoordinator
 import com.example.manga.MangaLibraryUiState
 import com.example.manga.MangaReaderUiState
@@ -68,6 +77,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.Locale
 
 enum class BrowserSheet {
     NONE,
@@ -108,8 +119,12 @@ data class BrowserUiState(
 )
 
 sealed interface BrowserUiEvent {
-    data class ShowMessage(val message: String, val openDownloadsAction: Boolean = false) :
-        BrowserUiEvent
+    data class ShowMessage(
+        val message: String,
+        val openDownloadsAction: Boolean = false,
+        val switchTabId: Long? = null,
+        val undoBlockRuleId: Long? = null,
+    ) : BrowserUiEvent
 
     data class LaunchFileChooser(
         val callback: ValueCallback<Array<Uri>>,
@@ -125,6 +140,7 @@ private enum class SafPickPurpose {
     MANGA_LIBRARY,
     CONVERTER_OUTPUT,
     QUICK_CONVERTER_SOURCE,
+    CBZ_REFORMAT_OUTPUT,
 }
 
 class BrowserViewModel(application: Application) : AndroidViewModel(application), WebViewCallbacks {
@@ -199,6 +215,27 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     )
 
     val seriesEditState: StateFlow<SeriesEditUiState> = seriesEditCoordinator.state
+
+    val cbzReformatCoordinator = CbzReformatCoordinator(
+        context = appContext,
+        scope = viewModelScope,
+        repository = repository,
+        onNotify = { msg -> _events.tryEmit(BrowserUiEvent.ShowMessage(msg)) },
+        onRequestOutputFolderPicker = { requestCbzReformatOutputFolderPicker() },
+        onReformatCompleted = {
+            if (libraryState.value.isLibraryOpen) {
+                libraryCoordinator.refreshLibrary()
+            }
+        },
+    )
+
+    val cbzReformatState: StateFlow<CbzReformatUiState> = cbzReformatCoordinator.state
+
+    private val _longPressTarget = MutableStateFlow<WebLongPressTarget?>(null)
+    val longPressTarget: StateFlow<WebLongPressTarget?> = _longPressTarget.asStateFlow()
+
+    val customBlockRules: StateFlow<List<CustomBlockRuleEntity>> = repository.customBlockRules
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private var pendingSafPurpose: SafPickPurpose = SafPickPurpose.MANGA_LIBRARY
 
@@ -276,6 +313,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             adFilterController.setGlobalEnabled(initialSettings.globalAdBlockEnabled)
             popupRedirectGuard.enabled = initialSettings.popupBlockerEnabled
             adBlockEngine.updateSiteOverrides(repository.getSiteOverridesOnce())
+            adBlockEngine.updateCustomBlockRules(repository.getCustomBlockRulesOnce())
 
             // Restore tabs or create default home tab
             val existingTabs = repository.getTabsOnce()
@@ -315,6 +353,12 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             repository.siteAdBlockOverrides.collect { overrides ->
                 adBlockEngine.updateSiteOverrides(overrides)
+            }
+        }
+
+        viewModelScope.launch {
+            repository.customBlockRules.collect { rules ->
+                adBlockEngine.updateCustomBlockRules(rules)
             }
         }
 
@@ -1005,6 +1049,230 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         _events.tryEmit(BrowserUiEvent.ClearAddressBarFocus)
     }
 
+    override fun onWebLongPress(target: WebLongPressTarget) {
+        _longPressTarget.value = target
+    }
+
+    override fun onApplyPageCustomHideRules(tabId: Long, webView: WebView, pageUrl: String) {
+        if (!adBlockEngine.isEnabledForSite(pageUrl)) return
+        val rules = adBlockEngine.getCustomRulesForSite(pageUrl)
+        if (rules.isEmpty()) return
+        val js = WebLongPressMenuSpec.buildHideBlockedAssetsJs(rules)
+        if (js.isNotBlank()) {
+            webView.evaluateJavascript(js, null)
+        }
+    }
+
+    fun dismissLongPressMenu() {
+        _longPressTarget.value = null
+    }
+
+    fun openUrlInForegroundNewTab(url: String) {
+        if (!UrlUtils.isHttpOrHttps(url)) return
+        _longPressTarget.value = null
+        openNewTab(initialUrl = url)
+    }
+
+    fun openUrlInBackgroundNewTab(url: String) {
+        if (!UrlUtils.isHttpOrHttps(url)) return
+        _longPressTarget.value = null
+        viewModelScope.launch {
+            val currentTabs = uiState.value.tabs
+            val nextPosition = (currentTabs.maxOfOrNull { it.position } ?: -1) + 1
+            val maxExistingId = currentTabs.maxOfOrNull { it.id } ?: 0L
+            val newId = maxOf(System.currentTimeMillis() + nextPosition, maxExistingId + 1L)
+            val newTab = TabEntity(
+                id = newId,
+                url = url,
+                title = UrlUtils.displayHostOrUrl(url),
+                position = nextPosition,
+            )
+            val runtime = TabRuntime(tabId = newTab.id, initialUrl = url).apply {
+                markExplicitNavigation()
+            }
+            runtimes[newTab.id] = runtime
+            repository.upsertTab(newTab)
+            // Keep activeTabId unchanged and start loading in background WebView immediately
+            getOrCreateWebView(newTab)
+            _events.tryEmit(
+                BrowserUiEvent.ShowMessage(
+                    message = appContext.getString(R.string.long_press_opened_bg_tab),
+                    switchTabId = newTab.id,
+                ),
+            )
+        }
+    }
+
+    fun bookmarkLongPressedLink(url: String, title: String?) {
+        if (!UrlUtils.isHttpOrHttps(url)) return
+        viewModelScope.launch {
+            val added = repository.addBookmarkIfMissing(url, title.orEmpty())
+            val msgRes = if (added) {
+                R.string.bookmarks_added
+            } else {
+                R.string.long_press_already_bookmarked
+            }
+            _events.tryEmit(BrowserUiEvent.ShowMessage(appContext.getString(msgRes)))
+        }
+    }
+
+    fun openMangaCaptureFromLongPress() {
+        _longPressTarget.value = null
+        openMangaCapture()
+    }
+
+    fun downloadLongPressedImage(imageUrl: String, pageUrl: String) {
+        val activeTabId = uiState.value.activeTabId
+        val userAgent = webViews[activeTabId]?.settings?.userAgentString
+            ?.takeIf { it.isNotBlank() }
+            ?: runtimes[activeTabId]?.defaultMobileUserAgent
+                ?.takeIf { it.isNotBlank() }
+            ?: WebSettings.getDefaultUserAgent(appContext)
+
+        viewModelScope.launch {
+            val scheme = WebLongPressMenuSpec.classifyScheme(imageUrl)
+            var tempFile: File? = null
+            try {
+                val (bytes, detectedType) = withContext(Dispatchers.IO) {
+                    when (scheme) {
+                        UrlSchemeKind.DATA -> {
+                            val raw = WebLongPressMenuSpec.decodeDataUriImageBytes(imageUrl)
+                                ?: throw IllegalStateException("Invalid data image")
+                            raw to ImageInspector.detectType(raw)
+                        }
+
+                        UrlSchemeKind.HTTP_HTTPS -> {
+                            val dir = File(appContext.cacheDir, "long_press_img").apply { mkdirs() }
+                            val tmp = File(dir, "dl_${System.currentTimeMillis()}.tmp")
+                            tempFile = tmp
+                            val fetched = MangaImageDownloader.fetchImage(
+                                imageUrl = imageUrl,
+                                pageRefererUrl = pageUrl,
+                                userAgent = userAgent,
+                                targetFile = tmp,
+                            )
+                            val raw = fetched.file.readBytes()
+                            raw to fetched.type
+                        }
+
+                        else -> throw IllegalStateException("Unsupported scheme")
+                    }
+                }
+
+                if (!detectedType.isValidImage) {
+                    _events.tryEmit(
+                        BrowserUiEvent.ShowMessage(
+                            appContext.getString(R.string.long_press_image_save_invalid),
+                        ),
+                    )
+                    return@launch
+                }
+
+                val fileName = WebLongPressMenuSpec.buildDownloadFileName(imageUrl, detectedType)
+                val mime = WebLongPressMenuSpec.mimeTypeForImageType(detectedType)
+                val saved = withContext(Dispatchers.IO) {
+                    WebLongPressMenuSpec.saveDownloadedImageBytesToDownloads(
+                        context = appContext,
+                        bytes = bytes,
+                        fileName = fileName,
+                        mimeType = mime,
+                    )
+                }
+                if (saved) {
+                    _events.tryEmit(
+                        BrowserUiEvent.ShowMessage(
+                            appContext.getString(R.string.long_press_image_saved, fileName),
+                        ),
+                    )
+                } else {
+                    _events.tryEmit(
+                        BrowserUiEvent.ShowMessage(
+                            appContext.getString(R.string.long_press_image_save_failed),
+                        ),
+                    )
+                }
+            } catch (_: Throwable) {
+                _events.tryEmit(
+                    BrowserUiEvent.ShowMessage(
+                        appContext.getString(R.string.long_press_image_save_failed),
+                    ),
+                )
+            } finally {
+                tempFile?.delete()
+            }
+        }
+    }
+
+    fun blockLongPressedImage(imageUrl: String, pageUrl: String, blockEntireHost: Boolean) {
+        val siteHost = AdBlockEngine.normalizeSiteKey(pageUrl)
+        if (siteHost.isEmpty()) return
+        val pattern = if (blockEntireHost) {
+            UrlUtils.extractHost(imageUrl).lowercase(Locale.ROOT).trimEnd('.')
+        } else {
+            AdBlockEngine.normalizeExactUrl(imageUrl)
+        }
+        if (pattern.isEmpty()) return
+
+        val activeTabId = uiState.value.activeTabId
+        viewModelScope.launch {
+            val ruleId = repository.addCustomBlockRule(
+                siteHost = siteHost,
+                pattern = pattern,
+                isHostRule = blockEntireHost,
+            )
+            if (ruleId <= 0L) return@launch
+
+            val updatedRules = repository.getCustomBlockRulesOnce()
+            adBlockEngine.updateCustomBlockRules(updatedRules)
+
+            val createdRule = CustomBlockRuleEntity(
+                id = ruleId,
+                siteHost = siteHost,
+                pattern = pattern,
+                isHostRule = blockEntireHost,
+            )
+            val hideJs = WebLongPressMenuSpec.buildHideBlockedAssetsJs(listOf(createdRule))
+            webViews[activeTabId]?.let { wv ->
+                wv.clearCache(false)
+                if (hideJs.isNotBlank()) {
+                    wv.evaluateJavascript(hideJs, null)
+                }
+            }
+
+            _events.tryEmit(
+                BrowserUiEvent.ShowMessage(
+                    message = appContext.getString(R.string.long_press_blocked_msg),
+                    undoBlockRuleId = ruleId,
+                ),
+            )
+        }
+    }
+
+    fun removeCustomBlockRule(ruleId: Long, fromUndo: Boolean = false) {
+        val activeTabId = uiState.value.activeTabId
+        viewModelScope.launch {
+            repository.removeCustomBlockRule(ruleId)
+            val updatedRules = repository.getCustomBlockRulesOnce()
+            adBlockEngine.updateCustomBlockRules(updatedRules)
+
+            val unhideJs = WebLongPressMenuSpec.buildUnhideRuleJs(ruleId)
+            webViews.values.forEach { wv ->
+                wv.clearCache(false)
+                if (unhideJs.isNotBlank()) {
+                    wv.evaluateJavascript(unhideJs, null)
+                }
+            }
+            if (fromUndo) {
+                webViews[activeTabId]?.reload()
+                _events.tryEmit(
+                    BrowserUiEvent.ShowMessage(
+                        appContext.getString(R.string.long_press_unblocked_msg),
+                    ),
+                )
+            }
+        }
+    }
+
     fun openMangaCapture() {
         val active = uiState.value.activeTab ?: return
         if (!UrlUtils.isHttpOrHttps(active.url) && !mangaState.value.isJobActiveInBackground) return
@@ -1101,12 +1369,29 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         seriesEditCoordinator.openForSeries(group)
     }
 
+    fun openCbzReformat() {
+        cbzReformatCoordinator.reopenOrStart()
+    }
+
+    fun requestCbzReformatOutputFolderPicker() {
+        pendingSafPurpose = SafPickPurpose.CBZ_REFORMAT_OUTPUT
+        _events.tryEmit(BrowserUiEvent.LaunchSafFolderPicker)
+    }
+
     fun onSafTreePicked(treeUri: Uri) {
         val purpose = pendingSafPurpose
         pendingSafPurpose = SafPickPurpose.MANGA_LIBRARY
         when (purpose) {
             SafPickPurpose.QUICK_CONVERTER_SOURCE -> {
                 quickConverterCoordinator.startFromSourceTree(treeUri)
+            }
+
+            SafPickPurpose.CBZ_REFORMAT_OUTPUT -> {
+                cbzReformatCoordinator.startFromOutputTree(treeUri)
+                quickConverterCoordinator.refreshOutputFolderDisplay()
+                if (libraryState.value.isLibraryOpen) {
+                    libraryCoordinator.refreshLibrary()
+                }
             }
 
             SafPickPurpose.CONVERTER_OUTPUT -> {
@@ -1145,6 +1430,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             SafPickPurpose.MANGA_LIBRARY -> mangaCoordinator.onSafPickerCancelled()
             SafPickPurpose.CONVERTER_OUTPUT -> quickConverterCoordinator.onOutputFolderPickCancelled()
             SafPickPurpose.QUICK_CONVERTER_SOURCE -> Unit
+            SafPickPurpose.CBZ_REFORMAT_OUTPUT -> Unit
         }
     }
 
@@ -1153,6 +1439,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         mangaCoordinator.cleanupAllTemp()
         quickConverterCoordinator.cleanupAllTemp()
         seriesEditCoordinator.cleanupAllTemp()
+        cbzReformatCoordinator.cleanupAllTemp()
         libraryCoordinator.cleanupReaderTemp()
         webViews.values.forEach {
             it.stopLoading()

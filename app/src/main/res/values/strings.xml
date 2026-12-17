@@ -341,6 +341,70 @@
     <string name="series_edit_reason_conflict">มีไฟล์ชื่อเดียวกันในโฟลเดอร์ปลายทางแล้ว (ไม่เขียนทับ)</string>
     <string name="series_edit_summary_toast">แก้ทั้งเรื่อง: อัปเดต %1$d, ข้าม %2$d, ล้มเหลว %3$d</string>
 
+    <!-- Title Rename Warning -->
+    <string name="cbz_edit_title_rename_exists">มีไฟล์ \"%1$s\" อยู่แล้ว ระบบจึงไม่ได้เขียนทับ กรุณาเปลี่ยน Title อื่น</string>
+
+    <!-- CBZ Re-Formatted -->
+    <string name="cbz_reformat_button">CBZ Re-Formatted</string>
+    <string name="cbz_reformat_title">CBZ Re-Formatted</string>
+    <string name="cbz_reformat_pick_folder_prompt">กรุณาเลือกโฟลเดอร์ที่ต้องการจัดระเบียบ .cbz</string>
+    <string name="cbz_reformat_scanning_dirs">กำลังค้นหาไฟล์ .cbz และโฟลเดอร์ย่อย…</string>
+    <string name="cbz_reformat_scanning_progress">กำลังอ่านข้อมูล ComicInfo (%1$d / %2$d ไฟล์)…</string>
+    <string name="cbz_reformat_folder_label">โฟลเดอร์: %1$s</string>
+    <string name="cbz_reformat_none_found">ไม่พบไฟล์ .cbz ในโฟลเดอร์ที่เลือก</string>
+    <string name="cbz_reformat_already_organized">ไฟล์ .cbz ทั้งหมด %1$d ไฟล์ถูกจัดระเบียบเรียบร้อยแล้ว</string>
+    <string name="cbz_reformat_preview_count">เลือกแล้ว %1$d จาก %2$d ไฟล์ที่ต้องจัดระเบียบ</string>
+    <string name="cbz_reformat_start_button">จัดระเบียบ (%1$d ไฟล์)</string>
+    <string name="cbz_reformat_badge_other">ย้ายไป Other (ไม่แก้ไฟล์)</string>
+    <string name="cbz_reformat_badge_organize">จัดระเบียบ &amp; อัปเดตข้อมูล</string>
+    <string name="cbz_reformat_second_confirm_title">ยืนยันอีกครั้ง</string>
+    <string name="cbz_reformat_second_confirm_msg">ยืนยันการจัดระเบียบไฟล์ .cbz จำนวน %1$d ไฟล์ที่เลือกหรือไม่? ระบบจะตรวจสอบไฟล์ใหม่ให้สมบูรณ์ก่อนลบไฟล์ต้นฉบับ และจะไม่เขียนทับไฟล์ที่มีอยู่แล้ว</string>
+    <string name="cbz_reformat_progress">กำลังดำเนินการ %1$d / %2$d ไฟล์…</string>
+    <string name="cbz_reformat_stop_after_current">หยุดหลังจบไฟล์นี้</string>
+    <string name="cbz_reformat_stopping_after_current">จะหยุดหลังจบไฟล์ปัจจุบัน…</string>
+    <string name="cbz_reformat_done_title">จัดระเบียบไฟล์เสร็จสิ้น</string>
+    <string name="cbz_reformat_stopped_title">หยุดการทำงานหลังจบไฟล์ปัจจุบันแล้ว</string>
+    <string name="cbz_reformat_report_counts">ย้าย/จัดระเบียบ %1$d • ข้าม %2$d • ล้มเหลว %3$d</string>
+    <string name="cbz_reformat_deleted_folders">ลบโฟลเดอร์ว่างที่เกิดจากการย้ายแล้ว %1$d โฟลเดอร์</string>
+    <string name="cbz_reformat_section_moved">ย้ายและจัดระเบียบแล้ว (%1$d)</string>
+    <string name="cbz_reformat_section_skipped">ข้ามแล้ว (%1$d)</string>
+    <string name="cbz_reformat_section_failed">ล้มเหลว (%1$d)</string>
+    <string name="cbz_reformat_reason_conflict">มีไฟล์ปลายทางอยู่แล้ว (ไม่เขียนทับ)</string>
+    <string name="cbz_reformat_reason_stopped">หยุดงานตามคำสั่งก่อนถึงไฟล์นี้</string>
+    <string name="cbz_reformat_summary_toast">CBZ Re-Formatted: สำเร็จ %1$d, ข้าม %2$d, ล้มเหลว %3$d</string>
+
+    <!-- WebView Long-Press Context Menu & Site-Scoped Blocking -->
+    <string name="long_press_section_link">ลิงก์</string>
+    <string name="long_press_section_image">รูปภาพ</string>
+    <string name="long_press_image_url_subline">รูปภาพ: %1$s</string>
+    <string name="long_press_open_new_tab">เปิดในแท็บใหม่</string>
+    <string name="long_press_open_bg_tab">เปิดในแท็บใหม่เบื้องหลัง</string>
+    <string name="long_press_copy_link">คัดลอกลิงก์</string>
+    <string name="long_press_share_link">แชร์ลิงก์</string>
+    <string name="long_press_save_bookmark">บันทึกบุ๊กมาร์ก</string>
+    <string name="long_press_open_image_new_tab">เปิดรูปในแท็บใหม่</string>
+    <string name="long_press_download_image">ดาวน์โหลดรูป</string>
+    <string name="long_press_copy_image_link">คัดลอกลิงก์รูป</string>
+    <string name="long_press_capture_manga">เก็บมังงะ</string>
+    <string name="long_press_block_this_image">บล็อกรูปนี้</string>
+    <string name="long_press_block_dialog_title">เลือกรูปแบบการบล็อก (เฉพาะเว็บนี้)</string>
+    <string name="long_press_block_host_warning">การบล็อกนี้จะมีผลเฉพาะกับเว็บไซต์นี้เท่านั้น คำเตือน: รูปหน้ามังงะอาจมาจากโฮสต์เดียวกัน หากบล็อกทั้งโฮสต์อาจทำให้รูปมังงะหายไปด้วย</string>
+    <string name="long_press_block_exact_image">เฉพาะรูปนี้</string>
+    <string name="long_press_block_entire_host">ทุกอย่างจาก %1$s</string>
+    <string name="long_press_opened_bg_tab">เปิดในแท็บเบื้องหลังแล้ว</string>
+    <string name="long_press_switch_tab">สลับ</string>
+    <string name="long_press_copied_msg">คัดลอกลิงก์แล้ว</string>
+    <string name="long_press_already_bookmarked">หน้านี้ถูกบันทึกในบุ๊กมาร์กแล้ว</string>
+    <string name="long_press_image_saved">บันทึกรูปภาพแล้ว: %1$s</string>
+    <string name="long_press_image_save_invalid">ไฟล์ที่โหลดไม่ใช่รูปภาพที่รองรับ</string>
+    <string name="long_press_image_save_failed">ไม่สามารถดาวน์โหลดรูปภาพนี้ได้</string>
+    <string name="long_press_blocked_msg">ซ่อนและบล็อกรูปภาพบนเว็บนี้แล้ว</string>
+    <string name="long_press_undo">เลิกทำ</string>
+    <string name="long_press_unblocked_msg">ยกเลิกการบล็อกแล้ว</string>
+    <string name="settings_adblock_custom_rules_title">กฎบล็อกรูปเฉพาะเว็บไซต์ (%1$d)</string>
+    <string name="settings_adblock_custom_rule_host">ทุกอย่างจากโฮสต์: %1$s</string>
+    <string name="settings_adblock_custom_rule_site">ใช้เฉพาะบนเว็บ: %1$s</string>
+
     <!-- General -->
     <string name="action_cancel">ยกเลิก</string>
     <string name="action_confirm">ยืนยัน</string>

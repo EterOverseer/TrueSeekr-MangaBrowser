@@ -5,6 +5,7 @@ import com.example.browser.SearchEngine
 import com.example.browser.UrlUtils
 import com.example.data.db.BookmarkEntity
 import com.example.data.db.BrowserDatabase
+import com.example.data.db.CustomBlockRuleEntity
 import com.example.data.db.DownloadEntity
 import com.example.data.db.HistoryEntity
 import com.example.data.db.MangaTagEntity
@@ -29,6 +30,7 @@ class BrowserRepository(
     private val seriesPresetDao = database.seriesPresetDao()
     private val mangaTagDao = database.mangaTagDao()
     private val readingProgressDao = database.readingProgressDao()
+    private val customBlockRuleDao = database.customBlockRuleDao()
 
     val tabs: Flow<List<TabEntity>> = tabDao.observeAll()
     val bookmarks: Flow<List<BookmarkEntity>> = bookmarkDao.observeAll()
@@ -38,6 +40,7 @@ class BrowserRepository(
     val mangaTags: Flow<List<MangaTagEntity>> = mangaTagDao.observeRecent()
     val readingProgressMap: Flow<Map<String, ReadingProgressEntity>> =
         readingProgressDao.observeAll().map { list -> list.associateBy { it.chapterKey } }
+    val customBlockRules: Flow<List<CustomBlockRuleEntity>> = customBlockRuleDao.observeAll()
     val activeTabId: Flow<Long> = preferences.activeTabId
     val settings: Flow<BrowserSettingsState> = preferences.settings
 
@@ -87,6 +90,18 @@ class BrowserRepository(
             )
             true
         }
+    }
+
+    suspend fun addBookmarkIfMissing(url: String, title: String): Boolean {
+        if (!UrlUtils.isHttpOrHttps(url)) return false
+        if (bookmarkDao.findByUrl(url) != null) return false
+        bookmarkDao.insert(
+            BookmarkEntity(
+                title = title.ifBlank { UrlUtils.displayHostOrUrl(url) },
+                url = url,
+            ),
+        )
+        return true
     }
 
     suspend fun deleteBookmark(id: Long) = bookmarkDao.deleteById(id)
@@ -184,4 +199,32 @@ class BrowserRepository(
     suspend fun setMangaLibraryUri(uri: String) = preferences.setMangaLibraryUri(uri)
 
     suspend fun setConverterOutputUri(uri: String) = preferences.setConverterOutputUri(uri)
+
+    suspend fun getCustomBlockRulesOnce(): List<CustomBlockRuleEntity> =
+        customBlockRuleDao.getAllOnce()
+
+    suspend fun addCustomBlockRule(
+        siteHost: String,
+        pattern: String,
+        isHostRule: Boolean,
+    ): Long {
+        val cleanSite = AdBlockEngine.normalizeSiteKey(siteHost)
+        val cleanPattern = if (isHostRule) {
+            AdBlockEngine.normalizeSiteKey(pattern)
+        } else {
+            pattern.trim()
+        }
+        if (cleanSite.isEmpty() || cleanPattern.isEmpty()) return -1L
+        val existing = customBlockRuleDao.findExact(cleanSite, cleanPattern, isHostRule)
+        if (existing != null) return existing.id
+        return customBlockRuleDao.insert(
+            CustomBlockRuleEntity(
+                siteHost = cleanSite,
+                pattern = cleanPattern,
+                isHostRule = isHostRule,
+            ),
+        )
+    }
+
+    suspend fun removeCustomBlockRule(id: Long) = customBlockRuleDao.deleteById(id)
 }

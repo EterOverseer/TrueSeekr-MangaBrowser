@@ -101,6 +101,8 @@ interface WebViewCallbacks {
         mimeType: String?,
     )
     fun onWebViewTouched()
+    fun onWebLongPress(target: WebLongPressTarget)
+    fun onApplyPageCustomHideRules(tabId: Long, webView: WebView, pageUrl: String)
 }
 
 object BrowserWebViewFactory {
@@ -165,6 +167,66 @@ object BrowserWebViewFactory {
                 runtime.lastUserTouchElapsedMs = SystemClock.uptimeMillis()
             }
             false
+        }
+
+        webView.setOnLongClickListener { view ->
+            val targetView = (view as? WebView) ?: webView
+            val hitResult = targetView.hitTestResult
+            val hitType = hitResult.type
+            val hitExtra = hitResult.extra
+            val isSupportedTarget = hitType == WebView.HitTestResult.SRC_ANCHOR_TYPE ||
+                hitType == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE ||
+                hitType == WebView.HitTestResult.IMAGE_TYPE ||
+                hitType == WebView.HitTestResult.ANCHOR_TYPE
+            if (!isSupportedTarget) {
+                // Return false so WebView plain-text selection & copy handles continue working normally
+                return@setOnLongClickListener false
+            }
+
+            val pageUrl = targetView.url?.takeIf { it.isNotBlank() && it != "about:blank" }
+                ?: runtime.currentPageUrl
+            var dispatched = false
+            val hrefHandler = Handler(Looper.getMainLooper()) { msg ->
+                if (dispatched) return@Handler true
+                dispatched = true
+                val bundle = msg.data
+                val nodeUrl = bundle?.getString("url")?.trim()?.takeIf { it.isNotEmpty() }
+                val nodeSrc = bundle?.getString("src")?.trim()?.takeIf { it.isNotEmpty() }
+                val nodeTitle = bundle?.getString("title")?.trim()?.takeIf { it.isNotEmpty() }
+
+                val (resolvedLink, resolvedImage) = when (hitType) {
+                    WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE -> {
+                        nodeUrl to (nodeSrc ?: hitExtra)
+                    }
+
+                    WebView.HitTestResult.IMAGE_TYPE -> {
+                        nodeUrl to (nodeSrc ?: hitExtra)
+                    }
+
+                    WebView.HitTestResult.SRC_ANCHOR_TYPE,
+                    WebView.HitTestResult.ANCHOR_TYPE -> {
+                        (nodeUrl ?: hitExtra) to nodeSrc
+                    }
+
+                    else -> null to null
+                }
+
+                if (!resolvedLink.isNullOrBlank() || !resolvedImage.isNullOrBlank()) {
+                    callbacks.onWebLongPress(
+                        WebLongPressTarget(
+                            pageUrl = pageUrl,
+                            linkUrl = resolvedLink,
+                            imageUrl = resolvedImage,
+                            linkTitle = nodeTitle,
+                        ),
+                    )
+                }
+                true
+            }
+
+            val focusMsg = Message.obtain(hrefHandler)
+            targetView.requestFocusNodeHref(focusMsg)
+            true
         }
 
         webView.setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
@@ -276,6 +338,9 @@ object BrowserWebViewFactory {
                 runtime.currentPageUrl = resolvedUrl
                 val title = view?.title?.trim().orEmpty()
                 val stateBlob = view?.let { WebViewStateCodec.saveToBytes(it) }
+                if (view != null && resolvedUrl.isNotBlank() && resolvedUrl != "about:blank") {
+                    callbacks.onApplyPageCustomHideRules(runtime.tabId, view, resolvedUrl)
+                }
                 callbacks.onNavigationFinished(
                     tabId = runtime.tabId,
                     url = resolvedUrl,

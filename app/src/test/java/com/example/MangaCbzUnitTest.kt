@@ -2,6 +2,7 @@ package com.example
 
 import com.example.manga.CbzBuilder
 import com.example.manga.CbzPageInput
+import com.example.manga.CbzReformatPlanInput
 import com.example.manga.ComicInfoMetadata
 import com.example.manga.ComicInfoXmlBuilder
 import com.example.manga.DetectedImageType
@@ -329,13 +330,141 @@ class MangaCbzUnitTest {
         assertNull(innerDigits.chapterNumber)
         assertFalse(innerDigits.isChapter)
 
-        val leadingUnderscore = MangaMetadataUtils.parseQuickConverterZipName("_5.zip")
-        assertEquals("_5", leadingUnderscore.seriesName)
-        assertNull(leadingUnderscore.chapterNumber)
+        val leadingUnderscore = MangaMetadataUtils.parseQuickConverterZipName("_5.zip", parentFolderName = "ParentManga")
+        assertEquals("ParentManga", leadingUnderscore.seriesName)
+        assertEquals("5", leadingUnderscore.chapterNumber)
+        assertEquals("005", leadingUnderscore.paddedNumber)
 
         val trailingEmpty = MangaMetadataUtils.parseQuickConverterZipName("Manga_.zip")
         assertEquals("Manga_", trailingEmpty.seriesName)
         assertNull(trailingEmpty.chapterNumber)
+    }
+
+    @Test
+    fun `shared parseChapterName handles markers, decimals, rightmost priority, parent fallback, and trailing text`() {
+        val thaiCh = MangaMetadataUtils.parseChapterName("Solo Leveling ตอนที่ 12.5")
+        assertEquals("Solo Leveling", thaiCh.seriesName)
+        assertEquals("12.5", thaiCh.chapterNumber)
+        assertEquals("012.5", thaiCh.paddedNumber)
+        assertNull(thaiCh.titleFromTrailingText)
+
+        val jojoCh = MangaMetadataUtils.parseChapterName("JoJo Part 5 Ch 3")
+        assertEquals("JoJo Part 5", jojoCh.seriesName)
+        assertEquals("3", jojoCh.chapterNumber)
+        assertEquals("003", jojoCh.paddedNumber)
+
+        val jojoUnderscore = MangaMetadataUtils.parseChapterName("JoJo Part 5_3")
+        assertEquals("JoJo Part 5", jojoUnderscore.seriesName)
+        assertEquals("3", jojoUnderscore.chapterNumber)
+
+        val matchWord = MangaMetadataUtils.parseChapterName("Match 3 Special")
+        assertEquals("Match 3 Special", matchWord.seriesName)
+        assertNull(matchWord.chapterNumber)
+
+        val dotAndUnderscore = MangaMetadataUtils.parseChapterName("One Piece chapter.10.5")
+        assertEquals("One Piece", dotAndUnderscore.seriesName)
+        assertEquals("10.5", dotAndUnderscore.chapterNumber)
+        assertEquals("010.5", dotAndUnderscore.paddedNumber)
+
+        val parentFallback = MangaMetadataUtils.parseChapterName("ตอนที่ 5", parentFolderName = "Berserk")
+        assertEquals("Berserk", parentFallback.seriesName)
+        assertEquals("5", parentFallback.chapterNumber)
+        assertTrue(parentFallback.usedParentFolderFallback)
+
+        val trailingText = MangaMetadataUtils.parseChapterName("ตอนที่ 5 จบ", parentFolderName = "Berserk")
+        assertEquals("Berserk", trailingText.seriesName)
+        assertEquals("5", trailingText.chapterNumber)
+        assertEquals("ตอนที่ 5 จบ", trailingText.titleFromTrailingText)
+
+        assertTrue(MangaMetadataUtils.doesFileNameEqualTitle("Special Side Story.cbz", "Special Side Story"))
+        assertTrue(MangaMetadataUtils.doesFileNameEqualTitle("Part 1 Final.cbz", "Part 1: Final"))
+        assertFalse(MangaMetadataUtils.doesFileNameEqualTitle("Berserk - 005.cbz", "Special"))
+    }
+
+    @Test
+    fun `planCbzReformat separates empty Series to Other unmodified, fixes markers, preserves Title filenames, and sorts numerically`() {
+        val noXml = CbzReformatPlanInput(
+            id = "1",
+            relativePath = "random/no_xml.cbz",
+            fileName = "no_xml.cbz",
+            parentFolderName = "random",
+            comicInfo = null,
+            pageCount = 10,
+        )
+        val emptySeries = CbzReformatPlanInput(
+            id = "2",
+            relativePath = "empty_series.cbz",
+            fileName = "empty_series.cbz",
+            parentFolderName = "",
+            comicInfo = ComicInfoMetadata(series = "   ", number = "1", title = "T1"),
+            pageCount = 8,
+        )
+        val markerInSeriesCh10 = CbzReformatPlanInput(
+            id = "3",
+            relativePath = "dump/Berserk ตอนที่ 10.5.cbz",
+            fileName = "Berserk ตอนที่ 10.5.cbz",
+            parentFolderName = "dump",
+            comicInfo = ComicInfoMetadata(series = "Berserk ตอนที่ 10.5", number = ""),
+            pageCount = 20,
+        )
+        val markerInSeriesCh2 = CbzReformatPlanInput(
+            id = "4",
+            relativePath = "dump/berserk ch.2.cbz",
+            fileName = "berserk ch.2.cbz",
+            parentFolderName = "dump",
+            comicInfo = ComicInfoMetadata(series = "berserk ch.2", number = ""),
+            pageCount = 18,
+        )
+        val titleMatchedFile = CbzReformatPlanInput(
+            id = "5",
+            relativePath = "dump/My Custom Title.cbz",
+            fileName = "My Custom Title.cbz",
+            parentFolderName = "dump",
+            comicInfo = ComicInfoMetadata(
+                series = "Berserk",
+                number = "003",
+                title = "My Custom Title",
+            ),
+            pageCount = 15,
+        )
+        val numberAlreadySetLeavesSeries = CbzReformatPlanInput(
+            id = "6",
+            relativePath = "dump/room13.cbz",
+            fileName = "room13.cbz",
+            parentFolderName = "dump",
+            comicInfo = ComicInfoMetadata(series = "Room Part 13", number = "4"),
+            pageCount = 12,
+        )
+
+        val plan = MangaMetadataUtils.planCbzReformat(
+            inputs = listOf(noXml, emptySeries, markerInSeriesCh10, markerInSeriesCh2, titleMatchedFile, numberAlreadySetLeavesSeries),
+            existingRootSubfoldersByKey = mapOf("berserk" to "Berserk"),
+        )
+
+        val byId = plan.associateBy { it.input.id }
+        assertTrue(byId["1"]!!.isMoveToOtherUnmodified)
+        assertEquals("Other/no_xml.cbz", byId["1"]!!.targetRelativePath)
+        assertTrue(byId["2"]!!.isMoveToOtherUnmodified)
+        assertEquals("Other/empty_series.cbz", byId["2"]!!.targetRelativePath)
+
+        // Case-insensitive series matched existing "Berserk" folder, extracted number, sorted ch 2 before 3 before 10.5
+        assertFalse(byId["4"]!!.isMoveToOtherUnmodified)
+        assertEquals("Berserk/Berserk - 002.cbz", byId["4"]!!.targetRelativePath)
+        assertEquals("002", byId["4"]!!.updatedMetadata!!.number)
+
+        assertEquals("Berserk/Berserk - 010.5.cbz", byId["3"]!!.targetRelativePath)
+        assertEquals("010.5", byId["3"]!!.updatedMetadata!!.number)
+
+        // Preserves filename equal to Title
+        assertEquals("Berserk/My Custom Title.cbz", byId["5"]!!.targetRelativePath)
+
+        // Existing Number kept Series untouched ("Room Part 13")
+        assertEquals("Room Part 13", byId["6"]!!.updatedMetadata!!.series)
+        assertEquals("Room Part 13/Room Part 13 - 004.cbz", byId["6"]!!.targetRelativePath)
+
+        // Verify numeric order inside Berserk (2 -> 3 -> 10.5)
+        val berserkPlanOrder = plan.filter { it.targetSeriesFolder == "Berserk" }.map { it.sortChapterNumber }
+        assertEquals(listOf("2", "3", "10.5"), berserkPlanOrder)
     }
 
     @Test

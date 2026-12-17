@@ -6,8 +6,13 @@ import com.example.browser.NavigationDecision
 import com.example.browser.PopupRedirectGuard
 import com.example.browser.SearchEngine
 import com.example.browser.UrlUtils
+import com.example.browser.WebLongPressMenuSpec
+import com.example.browser.WebLongPressTarget
+import com.example.data.db.CustomBlockRuleEntity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -84,6 +89,127 @@ class BrowserCoreUnitTest {
                 isForMainFrame = false,
             ),
         )
+    }
+
+    @Test
+    fun `custom block rules apply strictly to target site and support exact image or host rules`() {
+        val engine = AdBlockEngine.fromLines(emptySequence())
+        engine.updateCustomBlockRules(
+            listOf(
+                CustomBlockRuleEntity(
+                    id = 1L,
+                    siteHost = "manga-site.com",
+                    pattern = "https://cdn.other.net/banner.jpg",
+                    isHostRule = false,
+                ),
+                CustomBlockRuleEntity(
+                    id = 2L,
+                    siteHost = "manga-site.com",
+                    pattern = "ads-cdn.example.net",
+                    isHostRule = true,
+                ),
+            ),
+        )
+
+        // Exact image blocked only on manga-site.com
+        assertTrue(
+            engine.isBlockedByCustomRule(
+                pageUrl = "https://www.manga-site.com/chapter/1",
+                requestUrl = "https://cdn.other.net/banner.jpg",
+            ),
+        )
+        assertFalse(
+            engine.isBlockedByCustomRule(
+                pageUrl = "https://www.manga-site.com/chapter/1",
+                requestUrl = "https://cdn.other.net/page_001.jpg",
+            ),
+        )
+        assertFalse(
+            engine.isBlockedByCustomRule(
+                pageUrl = "https://another-site.org/read",
+                requestUrl = "https://cdn.other.net/banner.jpg",
+            ),
+        )
+
+        // Host rule blocks subdomains on manga-site.com only
+        assertTrue(
+            engine.isBlockedByCustomRule(
+                pageUrl = "https://manga-site.com/home",
+                requestUrl = "https://img2.ads-cdn.example.net/promo.png",
+            ),
+        )
+        assertFalse(
+            engine.isBlockedByCustomRule(
+                pageUrl = "https://other-site.com/home",
+                requestUrl = "https://img2.ads-cdn.example.net/promo.png",
+            ),
+        )
+
+        // Turning off adblock for manga-site.com disables custom rules there too
+        engine.setSiteOverride("manga-site.com", enabled = false)
+        assertFalse(
+            engine.isBlockedByCustomRule(
+                pageUrl = "https://manga-site.com/home",
+                requestUrl = "https://img2.ads-cdn.example.net/promo.png",
+            ),
+        )
+    }
+
+    @Test
+    fun `WebLongPressMenuSpec builds accurate options for link, image, image link, data, blob, and javascript`() {
+        val imageAndLink = WebLongPressMenuSpec.buildMenuModel(
+            WebLongPressTarget(
+                pageUrl = "https://manga.example/list",
+                linkUrl = "https://manga.example/ch/1",
+                imageUrl = "https://cdn.example/thumb.jpg",
+            ),
+        )
+        assertTrue(imageAndLink.showSectionHeadings)
+        assertNotNull(imageAndLink.linkOptions)
+        assertNotNull(imageAndLink.imageOptions)
+        assertTrue(imageAndLink.linkOptions!!.canOpenInNewTab)
+        assertTrue(imageAndLink.linkOptions!!.canOpenInBackgroundTab)
+        assertTrue(imageAndLink.imageOptions!!.canDownloadImage)
+        assertTrue(imageAndLink.imageOptions!!.canBlockEntireHost)
+        assertEquals("cdn.example", imageAndLink.imageOptions!!.imageHost)
+
+        val jsLink = WebLongPressMenuSpec.buildMenuModel(
+            WebLongPressTarget(
+                pageUrl = "https://manga.example/list",
+                linkUrl = "javascript:openNext()",
+            ),
+        )
+        assertFalse(jsLink.showSectionHeadings)
+        assertNull(jsLink.imageOptions)
+        assertFalse(jsLink.linkOptions!!.canOpenInNewTab)
+        assertFalse(jsLink.linkOptions!!.canOpenInBackgroundTab)
+        assertFalse(jsLink.linkOptions!!.canBookmark)
+        assertTrue(jsLink.linkOptions!!.canCopyLink)
+
+        val blobImg = WebLongPressMenuSpec.buildMenuModel(
+            WebLongPressTarget(
+                pageUrl = "https://manga.example/view",
+                imageUrl = "blob:https://manga.example/abc-123",
+            ),
+        )
+        assertFalse(blobImg.imageOptions!!.canOpenImageInNewTab)
+        assertFalse(blobImg.imageOptions!!.canDownloadImage)
+        assertFalse(blobImg.imageOptions!!.canBlockEntireHost)
+        assertTrue(blobImg.imageOptions!!.canBlockImage)
+        assertTrue(blobImg.imageOptions!!.canCaptureManga)
+        assertNotNull(blobImg.imageOptions!!.limitationNote)
+
+        val dataImg = WebLongPressMenuSpec.buildMenuModel(
+            WebLongPressTarget(
+                pageUrl = "https://manga.example/view",
+                imageUrl = "data:image/png;base64,iVBORw0KGgo=",
+            ),
+        )
+        assertFalse(dataImg.imageOptions!!.canOpenImageInNewTab)
+        assertTrue(dataImg.imageOptions!!.canDownloadImage)
+        assertFalse(dataImg.imageOptions!!.canBlockEntireHost)
+        assertTrue(dataImg.imageOptions!!.canBlockImage)
+        assertNotNull(dataImg.imageOptions!!.limitationNote)
     }
 
     @Test

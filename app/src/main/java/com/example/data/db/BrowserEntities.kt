@@ -103,3 +103,16 @@ data class ReadingProgressEntity(
     val updatedAt: Long = System.currentTimeMillis(),
 )
 
+@Entity(
+    tableName = "custom_block_rules",
+    indices = [Index(value = ["siteHost"])],
+)
+data class CustomBlockRuleEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val siteHost: String,
+    val pattern: String,
+    val isHostRule: Boolean,
+    val createdAt: Long = System.currentTimeMillis(),
+)
+
+

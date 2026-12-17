@@ -78,6 +78,7 @@ object ComicInfoXmlBuilder {
         series: String,
         number: String?,
         pageCount: Int,
+        title: String? = null,
     ): String {
         val docFactory = DocumentBuilderFactory.newInstance()
         val docBuilder = docFactory.newDocumentBuilder()
@@ -95,6 +96,7 @@ object ComicInfoXmlBuilder {
             }
         }
 
+        appendIfNotBlank("Title", title)
         appendIfNotBlank("Series", series)
         appendIfNotBlank("Number", number)
         if (pageCount > 0) {

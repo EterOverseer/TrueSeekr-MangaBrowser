@@ -17,8 +17,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         SeriesPresetEntity::class,
         MangaTagEntity::class,
         ReadingProgressEntity::class,
+        CustomBlockRuleEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = false,
 )
 abstract class BrowserDatabase : RoomDatabase() {
@@ -30,6 +31,7 @@ abstract class BrowserDatabase : RoomDatabase() {
     abstract fun seriesPresetDao(): SeriesPresetDao
     abstract fun mangaTagDao(): MangaTagDao
     abstract fun readingProgressDao(): ReadingProgressDao
+    abstract fun customBlockRuleDao(): CustomBlockRuleDao
 
     companion object {
         @Volatile
@@ -51,13 +53,32 @@ abstract class BrowserDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `custom_block_rules` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `siteHost` TEXT NOT NULL,
+                        `pattern` TEXT NOT NULL,
+                        `isHostRule` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_custom_block_rules_siteHost` ON `custom_block_rules` (`siteHost`)",
+                )
+            }
+        }
+
         fun getInstance(context: Context): BrowserDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
                     context.applicationContext,
                     BrowserDatabase::class.java,
                     "trueseekr_browser.db",
-                ).addMigrations(MIGRATION_2_3)
+                ).addMigrations(MIGRATION_2_3, MIGRATION_3_4)
                     .fallbackToDestructiveMigration(dropAllTables = false)
                     .build()
                     .also { instance = it }

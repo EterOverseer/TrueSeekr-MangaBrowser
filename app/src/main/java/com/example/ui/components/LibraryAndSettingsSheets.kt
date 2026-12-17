@@ -67,6 +67,7 @@ import com.example.browser.DownloadStatus
 import com.example.browser.SearchEngine
 import com.example.browser.UrlUtils
 import com.example.data.db.BookmarkEntity
+import com.example.data.db.CustomBlockRuleEntity
 import com.example.data.db.HistoryEntity
 import com.example.data.prefs.BrowserSettingsState
 import com.example.manga.SafLibrarySaver
@@ -519,6 +520,7 @@ fun DownloadsBottomSheet(
 fun SettingsBottomSheet(
     settings: BrowserSettingsState,
     adFilterState: AdFilterUiState = AdFilterUiState(),
+    customBlockRules: List<CustomBlockRuleEntity> = emptyList(),
     onSaveHomepage: (String) -> Unit,
     onSelectSearchEngine: (SearchEngine) -> Unit,
     onToggleGlobalAdBlock: (Boolean) -> Unit,
@@ -527,6 +529,7 @@ fun SettingsBottomSheet(
     onDownloadFilterList: (String) -> Unit = {},
     onAddFilterUrl: (String) -> Boolean = { false },
     onRemoveFilterList: (String) -> Unit = {},
+    onRemoveCustomBlockRule: (Long) -> Unit = {},
     onTogglePopupBlocker: (Boolean) -> Unit,
     onToggleDarkTheme: (Boolean) -> Unit,
     onChooseMangaLibraryFolder: () -> Unit,
@@ -769,6 +772,73 @@ fun SettingsBottomSheet(
                 modifier = Modifier.testTag("settings_adblock_add_button"),
             ) {
                 Text(stringResource(R.string.settings_adblock_add_button))
+            }
+
+            if (customBlockRules.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(14.dp))
+                Text(
+                    text = stringResource(R.string.settings_adblock_custom_rules_title, customBlockRules.size),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    customBlockRules.forEach { rule ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("custom_block_rule_${rule.id}"),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (rule.isHostRule) {
+                                            stringResource(
+                                                R.string.settings_adblock_custom_rule_host,
+                                                rule.pattern,
+                                            )
+                                        } else {
+                                            rule.pattern
+                                        },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = stringResource(
+                                            R.string.settings_adblock_custom_rule_site,
+                                            rule.siteHost,
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onRemoveCustomBlockRule(rule.id) },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("custom_block_rule_delete_${rule.id}"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DeleteOutline,
+                                        contentDescription = stringResource(R.string.settings_adblock_remove),
+                                        tint = MaterialTheme.colorScheme.error,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))

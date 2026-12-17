@@ -1,6 +1,8 @@
 package com.example
 
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -28,15 +30,16 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.browser.UrlUtils
-import com.example.manga.MangaJobPhase
 import com.example.manga.PageTaskStatus
 import com.example.ui.BrowserSheet
 import com.example.ui.BrowserUiEvent
@@ -45,6 +48,7 @@ import com.example.ui.components.BookmarksBottomSheet
 import com.example.ui.components.BrowserBottomBar
 import com.example.ui.components.BrowserMenuSheet
 import com.example.ui.components.BrowserTopBar
+import com.example.ui.components.CbzReformatDialog
 import com.example.ui.components.DownloadsBottomSheet
 import com.example.ui.components.HistoryBottomSheet
 import com.example.ui.components.MangaCaptureDialog
@@ -57,8 +61,10 @@ import com.example.ui.components.SettingsBottomSheet
 import com.example.ui.components.ShieldDetailsSheet
 import com.example.ui.components.TabsBottomSheet
 import com.example.ui.components.WebContentViewport
+import com.example.ui.components.WebLongPressSheet
 import com.example.ui.theme.ObsidianBackground
 import com.example.ui.theme.TrueSeekrBrowserTheme
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val viewModel: BrowserViewModel by viewModels()
@@ -123,8 +129,13 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
     val mangaTags by viewModel.mangaTags.collectAsStateWithLifecycle()
     val quickConverterState by viewModel.quickConverterState.collectAsStateWithLifecycle()
     val seriesEditState by viewModel.seriesEditState.collectAsStateWithLifecycle()
+    val cbzReformatState by viewModel.cbzReformatState.collectAsStateWithLifecycle()
     val adFilterState by viewModel.adFilterState.collectAsStateWithLifecycle()
+    val customBlockRules by viewModel.customBlockRules.collectAsStateWithLifecycle()
+    val longPressTarget by viewModel.longPressTarget.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    val coroutineScope = rememberCoroutineScope()
+    val context = LocalContext.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     var isEditingAddress by remember { mutableStateOf(false) }
@@ -180,18 +191,34 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
     }
 
     val downloadsActionLabel = androidx.compose.ui.res.stringResource(R.string.downloads_view)
+    val switchTabActionLabel = androidx.compose.ui.res.stringResource(R.string.long_press_switch_tab)
+    val undoBlockActionLabel = androidx.compose.ui.res.stringResource(R.string.long_press_undo)
+    val copiedLinkMsg = androidx.compose.ui.res.stringResource(R.string.long_press_copied_msg)
 
     LaunchedEffect(viewModel) {
         viewModel.events.collect { event ->
             when (event) {
                 is BrowserUiEvent.ShowMessage -> {
+                    val actionLabel = when {
+                        event.openDownloadsAction -> downloadsActionLabel
+                        event.switchTabId != null -> switchTabActionLabel
+                        event.undoBlockRuleId != null -> undoBlockActionLabel
+                        else -> null
+                    }
                     val result = snackbarHostState.showSnackbar(
                         message = event.message,
-                        actionLabel = if (event.openDownloadsAction) downloadsActionLabel else null,
+                        actionLabel = actionLabel,
                         duration = SnackbarDuration.Short,
                     )
-                    if (result == SnackbarResult.ActionPerformed && event.openDownloadsAction) {
-                        viewModel.openSheet(BrowserSheet.DOWNLOADS)
+                    if (result == SnackbarResult.ActionPerformed) {
+                        when {
+                            event.openDownloadsAction -> viewModel.openSheet(BrowserSheet.DOWNLOADS)
+                            event.switchTabId != null -> viewModel.switchTab(event.switchTabId)
+                            event.undoBlockRuleId != null -> viewModel.removeCustomBlockRule(
+                                ruleId = event.undoBlockRuleId,
+                                fromUndo = true,
+                            )
+                        }
                     }
                 }
 
@@ -416,6 +443,7 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
         BrowserSheet.SETTINGS -> SettingsBottomSheet(
             settings = state.settings,
             adFilterState = adFilterState,
+            customBlockRules = customBlockRules,
             onSaveHomepage = { url -> viewModel.saveHomepage(url) },
             onSelectSearchEngine = { engine -> viewModel.setSearchEngine(engine) },
             onToggleGlobalAdBlock = { enabled -> viewModel.setGlobalAdBlockEnabled(enabled) },
@@ -424,6 +452,7 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
             onDownloadFilterList = { id -> viewModel.downloadFilterList(id) },
             onAddFilterUrl = { url -> viewModel.addFilterListByUrl(url) },
             onRemoveFilterList = { id -> viewModel.removeFilterList(id) },
+            onRemoveCustomBlockRule = { ruleId -> viewModel.removeCustomBlockRule(ruleId) },
             onTogglePopupBlocker = { enabled -> viewModel.setPopupBlockerEnabled(enabled) },
             onToggleDarkTheme = { enabled -> viewModel.setDarkThemeEnabled(enabled) },
             onChooseMangaLibraryFolder = { viewModel.requestSafFolderPicker() },
@@ -442,12 +471,14 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
             state = libraryState,
             quickConverterState = quickConverterState,
             seriesEditState = seriesEditState,
+            cbzReformatState = cbzReformatState,
             onClose = { viewModel.libraryCoordinator.closeLibrary() },
             onSearchQueryChange = { q -> viewModel.libraryCoordinator.updateSearchQuery(q) },
             onChooseFolder = { viewModel.requestSafFolderPicker() },
             onRefresh = { viewModel.libraryCoordinator.refreshLibrary() },
             onImportZipClick = { viewModel.requestZipPicker() },
             onQuickConverterClick = { viewModel.openQuickConverter() },
+            onCbzReformatClick = { viewModel.openCbzReformat() },
             onReopenSeriesEdit = { viewModel.seriesEditCoordinator.reopenSheet() },
             onEditSeries = { group -> viewModel.openEditSeries(group) },
             onOpenChapter = { chapter, seriesChapters ->
@@ -537,6 +568,57 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
             onRequestApply = { viewModel.seriesEditCoordinator.requestConfirmApply() },
             onConfirmApply = { viewModel.seriesEditCoordinator.confirmAndApply() },
             onDismissConfirm = { viewModel.seriesEditCoordinator.dismissConfirmDialog() },
+        )
+    }
+
+    if (cbzReformatState.isSheetOpen) {
+        CbzReformatDialog(
+            state = cbzReformatState,
+            onDismiss = { viewModel.cbzReformatCoordinator.closeOrMinimizeSheet() },
+            onToggleItem = { id -> viewModel.cbzReformatCoordinator.toggleItemSelected(id) },
+            onSelectAll = { all -> viewModel.cbzReformatCoordinator.setAllSelected(all) },
+            onChangeFolder = { viewModel.requestCbzReformatOutputFolderPicker() },
+            onRequestSecondConfirm = { viewModel.cbzReformatCoordinator.requestSecondConfirmation() },
+            onConfirmStart = { viewModel.cbzReformatCoordinator.confirmAndStartReformat() },
+            onDismissSecondConfirm = { viewModel.cbzReformatCoordinator.dismissSecondConfirmation() },
+            onStopAfterCurrent = { viewModel.cbzReformatCoordinator.requestStopAfterCurrentFile() },
+        )
+    }
+
+    longPressTarget?.let { target ->
+        WebLongPressSheet(
+            target = target,
+            onDismiss = { viewModel.dismissLongPressMenu() },
+            onOpenInNewTab = { url -> viewModel.openUrlInForegroundNewTab(url) },
+            onOpenInBackgroundTab = { url -> viewModel.openUrlInBackgroundNewTab(url) },
+            onCopyUrl = { url ->
+                val cm = context.getSystemService(ClipboardManager::class.java)
+                cm?.setPrimaryClip(ClipData.newPlainText("url", url))
+                coroutineScope.launch {
+                    snackbarHostState.showSnackbar(
+                        message = copiedLinkMsg,
+                        duration = SnackbarDuration.Short,
+                    )
+                }
+            },
+            onShareUrl = { url ->
+                try {
+                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, url)
+                    }
+                    context.startActivity(Intent.createChooser(shareIntent, null))
+                } catch (_: Exception) {
+                }
+            },
+            onBookmarkUrl = { url, title -> viewModel.bookmarkLongPressedLink(url, title) },
+            onDownloadImage = { imgUrl, pageUrl ->
+                viewModel.downloadLongPressedImage(imgUrl, pageUrl)
+            },
+            onCaptureManga = { viewModel.openMangaCaptureFromLongPress() },
+            onBlockImage = { imgUrl, pageUrl, blockHost ->
+                viewModel.blockLongPressedImage(imgUrl, pageUrl, blockHost)
+            },
         )
     }
 }

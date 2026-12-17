@@ -141,3 +141,22 @@ interface ReadingProgressDao {
     suspend fun deleteByKey(key: String)
 }
 
+@Dao
+interface CustomBlockRuleDao {
+    @Query("SELECT * FROM custom_block_rules ORDER BY createdAt DESC")
+    fun observeAll(): Flow<List<CustomBlockRuleEntity>>
+
+    @Query("SELECT * FROM custom_block_rules ORDER BY createdAt DESC")
+    suspend fun getAllOnce(): List<CustomBlockRuleEntity>
+
+    @Query("SELECT * FROM custom_block_rules WHERE siteHost = :siteHost AND pattern = :pattern AND isHostRule = :isHostRule LIMIT 1")
+    suspend fun findExact(siteHost: String, pattern: String, isHostRule: Boolean): CustomBlockRuleEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(rule: CustomBlockRuleEntity): Long
+
+    @Query("DELETE FROM custom_block_rules WHERE id = :id")
+    suspend fun deleteById(id: Long)
+}
+
+

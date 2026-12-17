@@ -1,6 +1,7 @@
 package com.example.browser
 
 import android.content.Context
+import com.example.data.db.CustomBlockRuleEntity
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
@@ -12,12 +13,54 @@ class AdBlockEngine private constructor(
 
     private val siteOverrides = ConcurrentHashMap<String, Boolean>()
 
+    @Volatile
+    private var customRulesBySite: Map<String, List<CustomBlockRuleEntity>> = emptyMap()
+
     fun updateSiteOverrides(overrides: Map<String, Boolean>) {
         siteOverrides.clear()
         overrides.forEach { (host, enabled) ->
             val normalized = normalizeSiteKey(host)
             if (normalized.isNotEmpty()) {
                 siteOverrides[normalized] = enabled
+            }
+        }
+    }
+
+    fun updateCustomBlockRules(rules: List<CustomBlockRuleEntity>) {
+        customRulesBySite = rules
+            .filter { it.siteHost.isNotBlank() && it.pattern.isNotBlank() }
+            .groupBy { normalizeSiteKey(it.siteHost) }
+            .filterKeys { it.isNotEmpty() }
+    }
+
+    fun getCustomRulesForSite(pageUrl: String?): List<CustomBlockRuleEntity> {
+        val siteKey = normalizeSiteKey(pageUrl)
+        if (siteKey.isEmpty()) return emptyList()
+        return customRulesBySite[siteKey].orEmpty()
+    }
+
+    fun isBlockedByCustomRule(pageUrl: String?, requestUrl: String?): Boolean {
+        if (requestUrl.isNullOrBlank()) return false
+        if (!isEnabledForSite(pageUrl)) return false
+        val siteRules = getCustomRulesForSite(pageUrl)
+        if (siteRules.isEmpty()) return false
+
+        val normalizedRequestUrl = normalizeExactUrl(requestUrl)
+        val rawRequestHost = UrlUtils.extractHost(requestUrl).lowercase(Locale.ROOT).trimEnd('.')
+        val normRequestHost = normalizeSiteKey(requestUrl)
+
+        return siteRules.any { rule ->
+            if (rule.isHostRule) {
+                val rawPatternHost = rule.pattern.lowercase(Locale.ROOT).trimEnd('.')
+                val normPatternHost = normalizeSiteKey(rawPatternHost)
+                val matchRaw = rawPatternHost.isNotEmpty() &&
+                    (rawRequestHost == rawPatternHost || rawRequestHost.endsWith(".$rawPatternHost"))
+                val matchNorm = normPatternHost.isNotEmpty() &&
+                    (normRequestHost == normPatternHost || normRequestHost.endsWith(".$normPatternHost"))
+                matchRaw || matchNorm
+            } else {
+                val normalizedRuleUrl = normalizeExactUrl(rule.pattern)
+                normalizedRuleUrl.isNotEmpty() && normalizedRequestUrl == normalizedRuleUrl
             }
         }
     }
@@ -59,8 +102,9 @@ class AdBlockEngine private constructor(
         isForMainFrame: Boolean,
     ): Boolean {
         if (isForMainFrame) return false
-        if (!UrlUtils.isHttpOrHttps(requestUrl)) return false
         if (!isEnabledForSite(pageUrl)) return false
+        if (isBlockedByCustomRule(pageUrl, requestUrl)) return true
+        if (!UrlUtils.isHttpOrHttps(requestUrl)) return false
 
         val requestHost = UrlUtils.extractHost(requestUrl)
         if (requestHost.isEmpty()) return false
@@ -78,6 +122,11 @@ class AdBlockEngine private constructor(
                 hostOrUrl.lowercase(Locale.ROOT).trimEnd('.')
             }
             return host.removePrefix("www.")
+        }
+
+        fun normalizeExactUrl(url: String?): String {
+            if (url.isNullOrBlank()) return ""
+            return url.trim().substringBefore('#')
         }
 
         fun fromLines(lines: Sequence<String>): AdBlockEngine {

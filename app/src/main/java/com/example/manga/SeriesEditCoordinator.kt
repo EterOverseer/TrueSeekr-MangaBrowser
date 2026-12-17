@@ -344,11 +344,19 @@ class SeriesEditCoordinator(
                     val cleanTargetSeries = patch.series?.let {
                         MangaMetadataUtils.sanitizeFilename(it, fallback = "Manga")
                     }
+                    val keepTitleFileName = MangaMetadataUtils.doesFileNameEqualTitle(
+                        ch.fileName,
+                        ch.comicInfo?.title,
+                    )
                     val targetRelativePreview = if (renameAndMove && cleanTargetSeries != null) {
-                        val fileName = MangaMetadataUtils.buildOptionalChapterFileName(
-                            patch.series!!,
-                            chapterNumForFile,
-                        )
+                        val fileName = if (keepTitleFileName) {
+                            ch.fileName
+                        } else {
+                            MangaMetadataUtils.buildOptionalChapterFileName(
+                                patch.series!!,
+                                chapterNumForFile,
+                            )
+                        }
                         "$cleanTargetSeries/$fileName"
                     } else {
                         ch.chapterKey
@@ -364,6 +372,10 @@ class SeriesEditCoordinator(
                         }
 
                         val oldMeta = extracted.comicInfo ?: ch.comicInfo
+                        val actualKeepTitleFileName = MangaMetadataUtils.doesFileNameEqualTitle(
+                            ch.fileName,
+                            oldMeta?.title,
+                        )
                         val fallbackForChapter = ch.seriesFolder.ifBlank { groupFallbackSeries }
                         val updatedMeta = MangaMetadataUtils.mergeSeriesEditMetadata(
                             existing = oldMeta,
@@ -394,6 +406,7 @@ class SeriesEditCoordinator(
                             chapterNumber = chapterNumForFile,
                             renameAndMove = renameAndMove,
                             expectedPageCount = extracted.pages.size,
+                            overrideFileName = if (actualKeepTitleFileName) ch.fileName else null,
                         )
 
                         when (saveResult) {
