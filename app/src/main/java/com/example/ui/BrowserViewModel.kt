@@ -24,6 +24,7 @@ import com.example.browser.BrowserWebViewFactory
 import com.example.browser.DownloadController
 import com.example.browser.DownloadItemUi
 import com.example.browser.EnqueueDownloadResult
+import com.example.browser.MenuAnimationSpeed
 import com.example.browser.MenuStyle
 import com.example.browser.NavigationDecision
 import com.example.browser.PageErrorInfo
@@ -57,7 +58,11 @@ import com.example.data.repository.BrowserRepository
 import com.example.manga.CbzChapterItem
 import com.example.manga.CbzReformatCoordinator
 import com.example.manga.CbzReformatUiState
+import com.example.manga.DefaultDirectoryKind
+import com.example.manga.DirectoryMutationResult
 import com.example.manga.ImageInspector
+import com.example.manga.LibraryDirectoryEntry
+import com.example.manga.LibraryDirectoryManager
 import com.example.manga.LibrarySeriesGroup
 import com.example.manga.MangaCaptureCoordinator
 import com.example.manga.MangaCaptureUiState
@@ -151,11 +156,33 @@ sealed interface BrowserUiEvent {
     data object ClearAddressBarFocus : BrowserUiEvent
 }
 
-private enum class SafPickPurpose {
-    MANGA_LIBRARY,
-    CONVERTER_OUTPUT,
-    QUICK_CONVERTER_SOURCE,
-    CBZ_REFORMAT_OUTPUT,
+sealed interface LibraryDirectoryDialogState {
+    data class AddName(
+        val treeUri: String,
+        val displayName: String,
+    ) : LibraryDirectoryDialogState
+
+    data class Edit(
+        val entryId: String,
+        val displayName: String,
+        val pendingTreeUri: String?,
+        val hasChangedLocation: Boolean = false,
+    ) : LibraryDirectoryDialogState
+
+    data class RemoveConfirm(
+        val entry: LibraryDirectoryEntry,
+    ) : LibraryDirectoryDialogState
+}
+
+private sealed interface PendingSafRequest {
+    data object MangaLibrary : PendingSafRequest
+    data object ConverterOutput : PendingSafRequest
+    data object QuickConverterSource : PendingSafRequest
+    data object QuickConverterExplicitOutput : PendingSafRequest
+    data object CbzReformatOutput : PendingSafRequest
+    data object AddDirectory : PendingSafRequest
+    data class EditDirectoryLocation(val entryId: String) : PendingSafRequest
+    data class AssignSelectedDirectory(val entryId: String) : PendingSafRequest
 }
 
 class BrowserViewModel(application: Application) : AndroidViewModel(application), WebViewCallbacks {
@@ -249,10 +276,14 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private val _longPressTarget = MutableStateFlow<WebLongPressTarget?>(null)
     val longPressTarget: StateFlow<WebLongPressTarget?> = _longPressTarget.asStateFlow()
 
+    private val _directoryDialogState = MutableStateFlow<LibraryDirectoryDialogState?>(null)
+    val directoryDialogState: StateFlow<LibraryDirectoryDialogState?> =
+        _directoryDialogState.asStateFlow()
+
     val customBlockRules: StateFlow<List<CustomBlockRuleEntity>> = repository.customBlockRules
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    private var pendingSafPurpose: SafPickPurpose = SafPickPurpose.MANGA_LIBRARY
+    private var pendingSafRequest: PendingSafRequest = PendingSafRequest.MangaLibrary
 
     val seriesPresets: StateFlow<List<SeriesPresetEntity>> = repository.seriesPresets
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -905,6 +936,14 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { repository.setMenuStyle(style) }
     }
 
+    fun setMenuAnimationEnabled(enabled: Boolean) {
+        viewModelScope.launch { repository.setMenuAnimationEnabled(enabled) }
+    }
+
+    fun setMenuAnimationSpeed(speed: MenuAnimationSpeed) {
+        viewModelScope.launch { repository.setMenuAnimationSpeed(speed) }
+    }
+
     fun saveCustomLayoutConfig(config: BrowserCustomLayoutConfig) {
         viewModelScope.launch {
             repository.setCustomLayoutConfig(BrowserCustomLayoutManager().sanitize(config))
@@ -1467,18 +1506,231 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun requestSafFolderPicker() {
-        pendingSafPurpose = SafPickPurpose.MANGA_LIBRARY
+        pendingSafRequest = PendingSafRequest.MangaLibrary
         _events.tryEmit(BrowserUiEvent.LaunchSafFolderPicker)
     }
 
+    fun requestFolderForSelectedDirectory() {
+        val selectedId = libraryState.value.selectedDirectoryId
+        pendingSafRequest = if (!selectedId.isNullOrBlank()) {
+            PendingSafRequest.AssignSelectedDirectory(selectedId)
+        } else {
+            PendingSafRequest.MangaLibrary
+        }
+        _events.tryEmit(BrowserUiEvent.LaunchSafFolderPicker)
+    }
+
+    fun requestAddLibraryDirectory() {
+        pendingSafRequest = PendingSafRequest.AddDirectory
+        _events.tryEmit(BrowserUiEvent.LaunchSafFolderPicker)
+    }
+
+    fun updateAddDirectoryName(name: String) {
+        _directoryDialogState.update { cur ->
+            if (cur is LibraryDirectoryDialogState.AddName) cur.copy(displayName = name) else cur
+        }
+    }
+
+    fun confirmAddLibraryDirectory() {
+        val dialog = _directoryDialogState.value as? LibraryDirectoryDialogState.AddName ?: return
+        viewModelScope.launch {
+            val settings = repository.settings.first()
+            val synced = LibraryDirectoryManager.initializeOrSync(
+                config = settings.libraryDirectoriesConfig,
+                legacyMangaLibraryUri = settings.mangaLibraryUri,
+                legacyConverterOutputUri = settings.converterOutputUri,
+            )
+            when (val res = LibraryDirectoryManager.addDirectory(
+                config = synced,
+                displayName = dialog.displayName,
+                treeUri = dialog.treeUri,
+            )) {
+                is DirectoryMutationResult.Success -> {
+                    repository.setLibraryDirectoriesConfig(res.config)
+                    _directoryDialogState.value = null
+                    libraryCoordinator.refreshLibrary(preferredSelectionId = res.affectedEntry.id)
+                    _events.tryEmit(
+                        BrowserUiEvent.ShowMessage(
+                            appContext.getString(
+                                R.string.library_dir_added_msg,
+                                res.affectedEntry.displayName,
+                            ),
+                        ),
+                    )
+                }
+
+                DirectoryMutationResult.DuplicateUri -> {
+                    _events.tryEmit(
+                        BrowserUiEvent.ShowMessage(
+                            appContext.getString(R.string.library_dir_duplicate_error),
+                        ),
+                    )
+                }
+
+                DirectoryMutationResult.InvalidName -> {
+                    _events.tryEmit(
+                        BrowserUiEvent.ShowMessage(
+                            appContext.getString(R.string.library_dir_invalid_name),
+                        ),
+                    )
+                }
+
+                DirectoryMutationResult.InvalidUri,
+                DirectoryMutationResult.NotFound -> {
+                    _events.tryEmit(
+                        BrowserUiEvent.ShowMessage(
+                            appContext.getString(R.string.library_directory_inaccessible),
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    fun openEditDirectoryDialog(entry: LibraryDirectoryEntry) {
+        _directoryDialogState.value = LibraryDirectoryDialogState.Edit(
+            entryId = entry.id,
+            displayName = entry.displayName,
+            pendingTreeUri = entry.treeUri.ifBlank { null },
+            hasChangedLocation = false,
+        )
+    }
+
+    fun updateEditDirectoryName(name: String) {
+        _directoryDialogState.update { cur ->
+            if (cur is LibraryDirectoryDialogState.Edit) cur.copy(displayName = name) else cur
+        }
+    }
+
+    fun requestPickFolderForEditDirectory(entryId: String) {
+        pendingSafRequest = PendingSafRequest.EditDirectoryLocation(entryId)
+        _events.tryEmit(BrowserUiEvent.LaunchSafFolderPicker)
+    }
+
+    fun saveEditedDirectory() {
+        val dialog = _directoryDialogState.value as? LibraryDirectoryDialogState.Edit ?: return
+        viewModelScope.launch {
+            val settings = repository.settings.first()
+            val synced = LibraryDirectoryManager.initializeOrSync(
+                config = settings.libraryDirectoriesConfig,
+                legacyMangaLibraryUri = settings.mangaLibraryUri,
+                legacyConverterOutputUri = settings.converterOutputUri,
+            )
+            val newTreeOrNull = if (dialog.hasChangedLocation) dialog.pendingTreeUri else null
+            when (val res = LibraryDirectoryManager.editDirectory(
+                config = synced,
+                entryId = dialog.entryId,
+                newDisplayName = dialog.displayName,
+                newTreeUri = newTreeOrNull,
+            )) {
+                is DirectoryMutationResult.Success -> {
+                    repository.setLibraryDirectoriesConfig(res.config)
+                    if (dialog.hasChangedLocation) {
+                        when (res.affectedEntry.defaultKind) {
+                            DefaultDirectoryKind.MANGA_LIBRARY ->
+                                repository.setMangaLibraryUri(res.affectedEntry.treeUri)
+
+                            DefaultDirectoryKind.DESTINATION ->
+                                repository.setConverterOutputUri(res.affectedEntry.treeUri)
+
+                            null -> Unit
+                        }
+                    }
+                    _directoryDialogState.value = null
+                    quickConverterCoordinator.refreshOutputFolderDisplay()
+                    libraryCoordinator.refreshLibrary(preferredSelectionId = res.affectedEntry.id)
+                    _events.tryEmit(
+                        BrowserUiEvent.ShowMessage(
+                            appContext.getString(R.string.library_dir_updated_msg),
+                        ),
+                    )
+                }
+
+                DirectoryMutationResult.DuplicateUri -> {
+                    _events.tryEmit(
+                        BrowserUiEvent.ShowMessage(
+                            appContext.getString(R.string.library_dir_duplicate_error),
+                        ),
+                    )
+                }
+
+                DirectoryMutationResult.InvalidName -> {
+                    _events.tryEmit(
+                        BrowserUiEvent.ShowMessage(
+                            appContext.getString(R.string.library_dir_invalid_name),
+                        ),
+                    )
+                }
+
+                DirectoryMutationResult.InvalidUri,
+                DirectoryMutationResult.NotFound -> {
+                    _events.tryEmit(
+                        BrowserUiEvent.ShowMessage(
+                            appContext.getString(R.string.library_directory_inaccessible),
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    fun requestRemoveDirectory(entry: LibraryDirectoryEntry) {
+        _directoryDialogState.value = LibraryDirectoryDialogState.RemoveConfirm(entry)
+    }
+
+    fun confirmRemoveDirectory(entryId: String) {
+        viewModelScope.launch {
+            val settings = repository.settings.first()
+            val synced = LibraryDirectoryManager.initializeOrSync(
+                config = settings.libraryDirectoriesConfig,
+                legacyMangaLibraryUri = settings.mangaLibraryUri,
+                legacyConverterOutputUri = settings.converterOutputUri,
+            )
+            val removed = synced.entries.firstOrNull { it.id == entryId }
+            val (nextConfig, fallbackId) = LibraryDirectoryManager.removeDirectory(synced, entryId)
+            repository.setLibraryDirectoriesConfig(nextConfig)
+            _directoryDialogState.value = null
+            libraryCoordinator.refreshLibrary(preferredSelectionId = fallbackId)
+            if (removed != null) {
+                _events.tryEmit(
+                    BrowserUiEvent.ShowMessage(
+                        appContext.getString(R.string.library_dir_removed_msg, removed.displayName),
+                    ),
+                )
+            }
+        }
+    }
+
+    fun dismissDirectoryDialog() {
+        _directoryDialogState.value = null
+    }
+
     fun requestConverterOutputFolderPicker() {
-        pendingSafPurpose = SafPickPurpose.CONVERTER_OUTPUT
+        pendingSafRequest = if (libraryState.value.isLibraryOpen &&
+            quickConverterState.value.isSheetOpen
+        ) {
+            PendingSafRequest.QuickConverterExplicitOutput
+        } else {
+            PendingSafRequest.ConverterOutput
+        }
         _events.tryEmit(BrowserUiEvent.LaunchSafFolderPicker)
     }
 
     fun resetConverterOutputFolder() {
         viewModelScope.launch {
             repository.setConverterOutputUri("")
+            val settings = repository.settings.first()
+            val synced = LibraryDirectoryManager.initializeOrSync(
+                config = settings.libraryDirectoriesConfig,
+                legacyMangaLibraryUri = settings.mangaLibraryUri,
+                legacyConverterOutputUri = "",
+            )
+            val updated = LibraryDirectoryManager.syncDefaultUriFromSettings(
+                config = synced,
+                kind = DefaultDirectoryKind.DESTINATION,
+                newUri = "",
+            )
+            repository.setLibraryDirectoriesConfig(updated)
             quickConverterCoordinator.refreshOutputFolderDisplay()
             if (libraryState.value.isLibraryOpen) {
                 libraryCoordinator.refreshLibrary()
@@ -1500,7 +1752,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun requestQuickConverterSourcePicker() {
-        pendingSafPurpose = SafPickPurpose.QUICK_CONVERTER_SOURCE
+        pendingSafRequest = PendingSafRequest.QuickConverterSource
         _events.tryEmit(BrowserUiEvent.LaunchSafFolderPicker)
     }
 
@@ -1509,7 +1761,15 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun onZipFilePicked(zipUri: Uri) {
-        mangaCoordinator.openForZipImport(zipUri) {
+        val targetOverride = if (libraryState.value.isLibraryOpen) {
+            libraryCoordinator.activeSelectedTreeUri()
+        } else {
+            ""
+        }
+        mangaCoordinator.openForZipImport(
+            zipUri = zipUri,
+            targetTreeUriOverride = targetOverride,
+        ) {
             if (libraryState.value.isLibraryOpen) {
                 libraryCoordinator.refreshLibrary()
             }
@@ -1535,50 +1795,252 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun openCbzReformat() {
-        cbzReformatCoordinator.reopenOrStart()
+        val preferredUri = if (libraryState.value.isLibraryOpen) {
+            libraryCoordinator.activeSelectedTreeUri()
+        } else {
+            ""
+        }
+        cbzReformatCoordinator.reopenOrStart(preferredTreeUri = preferredUri)
     }
 
     fun requestCbzReformatOutputFolderPicker() {
-        pendingSafPurpose = SafPickPurpose.CBZ_REFORMAT_OUTPUT
+        pendingSafRequest = PendingSafRequest.CbzReformatOutput
         _events.tryEmit(BrowserUiEvent.LaunchSafFolderPicker)
     }
 
     fun onSafTreePicked(treeUri: Uri) {
-        val purpose = pendingSafPurpose
-        pendingSafPurpose = SafPickPurpose.MANGA_LIBRARY
-        when (purpose) {
-            SafPickPurpose.QUICK_CONVERTER_SOURCE -> {
-                quickConverterCoordinator.startFromSourceTree(treeUri)
+        val request = pendingSafRequest
+        pendingSafRequest = PendingSafRequest.MangaLibrary
+        when (request) {
+            PendingSafRequest.QuickConverterSource -> {
+                val preferredOutput = if (libraryState.value.isLibraryOpen) {
+                    libraryCoordinator.activeSelectedTreeUri()
+                } else {
+                    ""
+                }
+                quickConverterCoordinator.startFromSourceTree(
+                    sourceTreeUri = treeUri,
+                    preferredOutputTreeUri = preferredOutput,
+                )
             }
 
-            SafPickPurpose.CBZ_REFORMAT_OUTPUT -> {
+            PendingSafRequest.QuickConverterExplicitOutput -> {
+                if (!SafLibrarySaver.persistTreePermission(appContext, treeUri)) {
+                    _events.tryEmit(
+                        BrowserUiEvent.ShowMessage(
+                            appContext.getString(R.string.quick_converter_reason_permission),
+                        ),
+                    )
+                    return
+                }
+                quickConverterCoordinator.setExplicitOutputTreeUri(treeUri.toString())
+            }
+
+            PendingSafRequest.CbzReformatOutput -> {
                 cbzReformatCoordinator.startFromOutputTree(treeUri)
-                quickConverterCoordinator.refreshOutputFolderDisplay()
                 if (libraryState.value.isLibraryOpen) {
                     libraryCoordinator.refreshLibrary()
                 }
             }
 
-            SafPickPurpose.CONVERTER_OUTPUT -> {
-                if (SafLibrarySaver.persistTreePermission(appContext, treeUri)) {
-                    viewModelScope.launch {
-                        repository.setConverterOutputUri(treeUri.toString())
-                        quickConverterCoordinator.refreshOutputFolderDisplay()
-                        if (libraryState.value.isLibraryOpen) {
-                            libraryCoordinator.refreshLibrary()
-                        }
+            PendingSafRequest.AddDirectory -> {
+                if (!SafLibrarySaver.persistTreePermission(appContext, treeUri) &&
+                    !SafLibrarySaver.persistReadTreePermission(appContext, treeUri)
+                ) {
+                    _events.tryEmit(
+                        BrowserUiEvent.ShowMessage(
+                            appContext.getString(R.string.library_directory_inaccessible),
+                        ),
+                    )
+                    return
+                }
+                viewModelScope.launch {
+                    val settings = repository.settings.first()
+                    val synced = LibraryDirectoryManager.initializeOrSync(
+                        config = settings.libraryDirectoriesConfig,
+                        legacyMangaLibraryUri = settings.mangaLibraryUri,
+                        legacyConverterOutputUri = settings.converterOutputUri,
+                    )
+                    if (LibraryDirectoryManager.hasDuplicateUri(synced, treeUri.toString())) {
                         _events.tryEmit(
                             BrowserUiEvent.ShowMessage(
-                                appContext.getString(R.string.settings_converter_output_saved),
+                                appContext.getString(R.string.library_dir_duplicate_error),
                             ),
+                        )
+                    } else {
+                        val suggested = SafLibrarySaver.suggestFolderDisplayName(appContext, treeUri)
+                        _directoryDialogState.value = LibraryDirectoryDialogState.AddName(
+                            treeUri = treeUri.toString(),
+                            displayName = suggested,
                         )
                     }
                 }
             }
 
-            SafPickPurpose.MANGA_LIBRARY -> {
-                if (SafLibrarySaver.persistTreePermission(appContext, treeUri)) {
-                    mangaCoordinator.onSafFolderPicked(treeUri.toString())
+            is PendingSafRequest.EditDirectoryLocation -> {
+                if (!SafLibrarySaver.persistTreePermission(appContext, treeUri) &&
+                    !SafLibrarySaver.persistReadTreePermission(appContext, treeUri)
+                ) {
+                    _events.tryEmit(
+                        BrowserUiEvent.ShowMessage(
+                            appContext.getString(R.string.library_directory_inaccessible),
+                        ),
+                    )
+                    return
+                }
+                viewModelScope.launch {
+                    val settings = repository.settings.first()
+                    val synced = LibraryDirectoryManager.initializeOrSync(
+                        config = settings.libraryDirectoriesConfig,
+                        legacyMangaLibraryUri = settings.mangaLibraryUri,
+                        legacyConverterOutputUri = settings.converterOutputUri,
+                    )
+                    if (LibraryDirectoryManager.hasDuplicateUri(
+                            synced,
+                            treeUri.toString(),
+                            excludeEntryId = request.entryId,
+                        )
+                    ) {
+                        _events.tryEmit(
+                            BrowserUiEvent.ShowMessage(
+                                appContext.getString(R.string.library_dir_duplicate_error),
+                            ),
+                        )
+                    } else {
+                        _directoryDialogState.update { cur ->
+                            if (cur is LibraryDirectoryDialogState.Edit && cur.entryId == request.entryId) {
+                                cur.copy(
+                                    pendingTreeUri = treeUri.toString(),
+                                    hasChangedLocation = true,
+                                )
+                            } else {
+                                cur
+                            }
+                        }
+                    }
+                }
+            }
+
+            is PendingSafRequest.AssignSelectedDirectory -> {
+                if (!SafLibrarySaver.persistTreePermission(appContext, treeUri)) {
+                    _events.tryEmit(
+                        BrowserUiEvent.ShowMessage(
+                            appContext.getString(R.string.library_directory_inaccessible),
+                        ),
+                    )
+                    return
+                }
+                viewModelScope.launch {
+                    val settings = repository.settings.first()
+                    val synced = LibraryDirectoryManager.initializeOrSync(
+                        config = settings.libraryDirectoriesConfig,
+                        legacyMangaLibraryUri = settings.mangaLibraryUri,
+                        legacyConverterOutputUri = settings.converterOutputUri,
+                    )
+                    when (val res = LibraryDirectoryManager.assignTreeUriToEntry(
+                        config = synced,
+                        entryId = request.entryId,
+                        newTreeUri = treeUri.toString(),
+                    )) {
+                        is DirectoryMutationResult.Success -> {
+                            repository.setLibraryDirectoriesConfig(res.config)
+                            when (res.affectedEntry.defaultKind) {
+                                DefaultDirectoryKind.MANGA_LIBRARY ->
+                                    repository.setMangaLibraryUri(res.affectedEntry.treeUri)
+
+                                DefaultDirectoryKind.DESTINATION ->
+                                    repository.setConverterOutputUri(res.affectedEntry.treeUri)
+
+                                null -> Unit
+                            }
+                            quickConverterCoordinator.refreshOutputFolderDisplay()
+                            libraryCoordinator.refreshLibrary(preferredSelectionId = res.affectedEntry.id)
+                            _events.tryEmit(
+                                BrowserUiEvent.ShowMessage(
+                                    appContext.getString(R.string.settings_manga_folder_saved),
+                                ),
+                            )
+                        }
+
+                        DirectoryMutationResult.DuplicateUri -> {
+                            _events.tryEmit(
+                                BrowserUiEvent.ShowMessage(
+                                    appContext.getString(R.string.library_dir_duplicate_error),
+                                ),
+                            )
+                        }
+
+                        else -> {
+                            _events.tryEmit(
+                                BrowserUiEvent.ShowMessage(
+                                    appContext.getString(R.string.library_directory_inaccessible),
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+
+            PendingSafRequest.ConverterOutput -> {
+                if (!SafLibrarySaver.persistTreePermission(appContext, treeUri)) {
+                    _events.tryEmit(
+                        BrowserUiEvent.ShowMessage(
+                            appContext.getString(R.string.quick_converter_reason_permission),
+                        ),
+                    )
+                    return
+                }
+                viewModelScope.launch {
+                    val uriStr = treeUri.toString()
+                    repository.setConverterOutputUri(uriStr)
+                    val settings = repository.settings.first()
+                    val synced = LibraryDirectoryManager.initializeOrSync(
+                        config = settings.libraryDirectoriesConfig,
+                        legacyMangaLibraryUri = settings.mangaLibraryUri,
+                        legacyConverterOutputUri = uriStr,
+                    )
+                    val updated = LibraryDirectoryManager.syncDefaultUriFromSettings(
+                        config = synced,
+                        kind = DefaultDirectoryKind.DESTINATION,
+                        newUri = uriStr,
+                    )
+                    repository.setLibraryDirectoriesConfig(updated)
+                    quickConverterCoordinator.refreshOutputFolderDisplay()
+                    if (libraryState.value.isLibraryOpen) {
+                        libraryCoordinator.refreshLibrary()
+                    }
+                    _events.tryEmit(
+                        BrowserUiEvent.ShowMessage(
+                            appContext.getString(R.string.settings_converter_output_saved),
+                        ),
+                    )
+                }
+            }
+
+            PendingSafRequest.MangaLibrary -> {
+                if (!SafLibrarySaver.persistTreePermission(appContext, treeUri)) {
+                    _events.tryEmit(
+                        BrowserUiEvent.ShowMessage(
+                            appContext.getString(R.string.library_directory_inaccessible),
+                        ),
+                    )
+                    return
+                }
+                val uriStr = treeUri.toString()
+                mangaCoordinator.onSafFolderPicked(uriStr)
+                viewModelScope.launch {
+                    val settings = repository.settings.first()
+                    val synced = LibraryDirectoryManager.initializeOrSync(
+                        config = settings.libraryDirectoriesConfig,
+                        legacyMangaLibraryUri = uriStr,
+                        legacyConverterOutputUri = settings.converterOutputUri,
+                    )
+                    val updated = LibraryDirectoryManager.syncDefaultUriFromSettings(
+                        config = synced,
+                        kind = DefaultDirectoryKind.MANGA_LIBRARY,
+                        newUri = uriStr,
+                    )
+                    repository.setLibraryDirectoriesConfig(updated)
                     quickConverterCoordinator.refreshOutputFolderDisplay()
                     if (libraryState.value.isLibraryOpen) {
                         libraryCoordinator.refreshLibrary()
@@ -1589,13 +2051,19 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun onSafPickerCancelled() {
-        val purpose = pendingSafPurpose
-        pendingSafPurpose = SafPickPurpose.MANGA_LIBRARY
-        when (purpose) {
-            SafPickPurpose.MANGA_LIBRARY -> mangaCoordinator.onSafPickerCancelled()
-            SafPickPurpose.CONVERTER_OUTPUT -> quickConverterCoordinator.onOutputFolderPickCancelled()
-            SafPickPurpose.QUICK_CONVERTER_SOURCE -> Unit
-            SafPickPurpose.CBZ_REFORMAT_OUTPUT -> Unit
+        val request = pendingSafRequest
+        pendingSafRequest = PendingSafRequest.MangaLibrary
+        when (request) {
+            PendingSafRequest.MangaLibrary -> mangaCoordinator.onSafPickerCancelled()
+            PendingSafRequest.ConverterOutput,
+            PendingSafRequest.QuickConverterExplicitOutput ->
+                quickConverterCoordinator.onOutputFolderPickCancelled()
+
+            PendingSafRequest.QuickConverterSource,
+            PendingSafRequest.CbzReformatOutput,
+            PendingSafRequest.AddDirectory,
+            is PendingSafRequest.EditDirectoryLocation,
+            is PendingSafRequest.AssignSelectedDirectory -> Unit
         }
     }
 

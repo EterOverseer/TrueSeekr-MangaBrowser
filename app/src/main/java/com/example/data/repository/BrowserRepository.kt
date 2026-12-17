@@ -3,10 +3,12 @@ package com.example.data.repository
 import com.example.browser.AdBlockEngine
 import com.example.browser.BrowserBarDesignConfig
 import com.example.browser.BrowserCustomLayoutConfig
+import com.example.browser.MenuAnimationSpeed
 import com.example.browser.MenuStyle
 import com.example.browser.SearchEngine
 import com.example.browser.TabWorkspaceState
 import com.example.browser.UrlUtils
+import com.example.manga.LibraryDirectoryConfig
 import com.example.data.db.BookmarkEntity
 import com.example.data.db.BrowserDatabase
 import com.example.data.db.CustomBlockRuleEntity
@@ -226,7 +228,16 @@ class BrowserRepository(
 
     suspend fun setConverterOutputUri(uri: String) = preferences.setConverterOutputUri(uri)
 
+    suspend fun setLibraryDirectoriesConfig(config: LibraryDirectoryConfig) =
+        preferences.setLibraryDirectoriesConfig(config)
+
     suspend fun setMenuStyle(style: MenuStyle) = preferences.setMenuStyle(style)
+
+    suspend fun setMenuAnimationEnabled(enabled: Boolean) =
+        preferences.setMenuAnimationEnabled(enabled)
+
+    suspend fun setMenuAnimationSpeed(speed: MenuAnimationSpeed) =
+        preferences.setMenuAnimationSpeed(speed)
 
     suspend fun setCustomLayoutConfig(config: BrowserCustomLayoutConfig) =
         preferences.setCustomLayoutConfig(config)

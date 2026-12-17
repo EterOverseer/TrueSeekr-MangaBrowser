@@ -10,8 +10,10 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.browser.BrowserBarDesignConfig
 import com.example.browser.BrowserCustomLayoutConfig
+import com.example.browser.MenuAnimationSpeed
 import com.example.browser.MenuStyle
 import com.example.browser.SearchEngine
+import com.example.manga.LibraryDirectoryConfig
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -27,7 +29,10 @@ data class BrowserSettingsState(
     val darkThemeEnabled: Boolean = true,
     val mangaLibraryUri: String = "",
     val converterOutputUri: String = "",
+    val libraryDirectoriesConfig: LibraryDirectoryConfig = LibraryDirectoryConfig(),
     val menuStyle: MenuStyle = MenuStyle.CARD,
+    val menuAnimationEnabled: Boolean = true,
+    val menuAnimationSpeed: MenuAnimationSpeed = MenuAnimationSpeed.NORMAL,
     val customLayoutConfig: BrowserCustomLayoutConfig = BrowserCustomLayoutConfig.decode(null),
     val barDesignConfig: BrowserBarDesignConfig = BrowserBarDesignConfig.defaultConfig(),
     val libraryGridView: Boolean = false,
@@ -44,7 +49,10 @@ class BrowserPreferences(private val context: Context) {
         val DARK_THEME = booleanPreferencesKey("dark_theme_enabled")
         val MANGA_LIBRARY_URI = stringPreferencesKey("manga_library_uri")
         val CONVERTER_OUTPUT_URI = stringPreferencesKey("converter_output_uri")
+        val LIBRARY_DIRECTORIES_CONFIG = stringPreferencesKey("library_directories_config")
         val MENU_STYLE = stringPreferencesKey("menu_style")
+        val MENU_ANIMATION_ENABLED = booleanPreferencesKey("menu_animation_enabled")
+        val MENU_ANIMATION_SPEED = stringPreferencesKey("menu_animation_speed")
         val CUSTOM_LAYOUT_CONFIG = stringPreferencesKey("custom_layout_config")
         val BAR_DESIGN_CONFIG = stringPreferencesKey("bar_design_config")
         val LIBRARY_GRID_VIEW = booleanPreferencesKey("library_grid_view")
@@ -63,7 +71,10 @@ class BrowserPreferences(private val context: Context) {
             darkThemeEnabled = prefs[Keys.DARK_THEME] ?: true,
             mangaLibraryUri = prefs[Keys.MANGA_LIBRARY_URI].orEmpty(),
             converterOutputUri = prefs[Keys.CONVERTER_OUTPUT_URI].orEmpty(),
+            libraryDirectoriesConfig = LibraryDirectoryConfig.decode(prefs[Keys.LIBRARY_DIRECTORIES_CONFIG]),
             menuStyle = MenuStyle.fromId(prefs[Keys.MENU_STYLE]),
+            menuAnimationEnabled = prefs[Keys.MENU_ANIMATION_ENABLED] ?: true,
+            menuAnimationSpeed = MenuAnimationSpeed.fromId(prefs[Keys.MENU_ANIMATION_SPEED]),
             customLayoutConfig = BrowserCustomLayoutConfig.decode(prefs[Keys.CUSTOM_LAYOUT_CONFIG]),
             barDesignConfig = BrowserBarDesignConfig.decode(prefs[Keys.BAR_DESIGN_CONFIG]),
             libraryGridView = prefs[Keys.LIBRARY_GRID_VIEW] ?: false,
@@ -102,8 +113,20 @@ class BrowserPreferences(private val context: Context) {
         context.browserDataStore.edit { it[Keys.CONVERTER_OUTPUT_URI] = uri }
     }
 
+    suspend fun setLibraryDirectoriesConfig(config: LibraryDirectoryConfig) {
+        context.browserDataStore.edit { it[Keys.LIBRARY_DIRECTORIES_CONFIG] = config.encode() }
+    }
+
     suspend fun setMenuStyle(style: MenuStyle) {
         context.browserDataStore.edit { it[Keys.MENU_STYLE] = style.id }
+    }
+
+    suspend fun setMenuAnimationEnabled(enabled: Boolean) {
+        context.browserDataStore.edit { it[Keys.MENU_ANIMATION_ENABLED] = enabled }
+    }
+
+    suspend fun setMenuAnimationSpeed(speed: MenuAnimationSpeed) {
+        context.browserDataStore.edit { it[Keys.MENU_ANIMATION_SPEED] = speed.id }
     }
 
     suspend fun setCustomLayoutConfig(config: BrowserCustomLayoutConfig) {

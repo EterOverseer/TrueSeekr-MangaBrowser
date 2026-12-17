@@ -86,7 +86,7 @@ class CbzReformatCoordinator(
     @Volatile
     private var stopAfterCurrentFlag = false
 
-    fun reopenOrStart() {
+    fun reopenOrStart(preferredTreeUri: String = "") {
         val cur = _state.value
         if (cur.isJobActiveInBackground) {
             _state.update { it.copy(isSheetOpen = true) }
@@ -94,7 +94,9 @@ class CbzReformatCoordinator(
         }
         scope.launch {
             val settings = repository.settings.first()
-            val targetTreeUri = settings.converterOutputUri.ifBlank { settings.mangaLibraryUri }
+            val targetTreeUri = preferredTreeUri.trim().ifBlank {
+                settings.converterOutputUri.ifBlank { settings.mangaLibraryUri }
+            }
             if (!SafLibrarySaver.hasValidTreePermission(context, targetTreeUri)) {
                 onNotify(context.getString(R.string.cbz_reformat_pick_folder_prompt))
                 onRequestOutputFolderPicker()
@@ -110,7 +112,6 @@ class CbzReformatCoordinator(
                 onNotify(context.getString(R.string.quick_converter_reason_permission))
                 return@launch
             }
-            repository.setConverterOutputUri(treeUri.toString())
             startScan(treeUri.toString())
         }
     }

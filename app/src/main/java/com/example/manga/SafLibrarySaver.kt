@@ -68,9 +68,14 @@ object SafLibrarySaver {
                 Intent.FLAG_GRANT_READ_URI_PERMISSION,
             )
             true
-        } catch (_: Exception) {
-            // Transient read grant may still work during the current session
-            true
+        } catch (_: Throwable) {
+            try {
+                context.contentResolver.persistedUriPermissions.any {
+                    it.uri == treeUri && it.isReadPermission
+                }
+            } catch (_: Throwable) {
+                false
+            }
         }
     }
 
@@ -96,8 +101,53 @@ object SafLibrarySaver {
             )?.use { cursor ->
                 cursor.moveToFirst()
             } ?: false
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             false
+        }
+    }
+
+    fun hasReadTreePermission(context: Context, uriString: String): Boolean {
+        if (uriString.isBlank()) return false
+        return try {
+            val treeUri = Uri.parse(uriString)
+            val persisted = context.contentResolver.persistedUriPermissions
+            val hasRead = persisted.any { it.uri == treeUri && it.isReadPermission }
+            if (!hasRead) return false
+            val docUri = DocumentsContract.buildDocumentUriUsingTree(
+                treeUri,
+                DocumentsContract.getTreeDocumentId(treeUri),
+            )
+            context.contentResolver.query(
+                docUri,
+                arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                cursor.moveToFirst()
+            } ?: false
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    fun suggestFolderDisplayName(context: Context, treeUri: Uri): String {
+        return try {
+            val docUri = DocumentsContract.buildDocumentUriUsingTree(
+                treeUri,
+                DocumentsContract.getTreeDocumentId(treeUri),
+            )
+            val queried = queryDocumentDisplayName(context, docUri).trim()
+            if (queried.isNotEmpty()) return queried
+            val docId = DocumentsContract.getTreeDocumentId(treeUri)
+            val leaf = docId.substringAfter(':', docId)
+                .trimEnd('/')
+                .substringAfterLast('/')
+                .trim()
+            leaf.ifBlank { treeUri.lastPathSegment?.substringAfterLast('/')?.trim().orEmpty() }
+                .ifBlank { "โฟลเดอร์ใหม่" }
+        } catch (_: Throwable) {
+            "โฟลเดอร์ใหม่"
         }
     }
 
@@ -107,7 +157,7 @@ object SafLibrarySaver {
             val treeUri = Uri.parse(uriString)
             val docId = DocumentsContract.getTreeDocumentId(treeUri)
             docId.substringAfter(':', docId).ifBlank { treeUri.lastPathSegment.orEmpty() }
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             uriString
         }
     }

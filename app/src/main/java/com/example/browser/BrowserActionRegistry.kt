@@ -31,6 +31,32 @@ enum class MenuStyle(val id: String) {
     }
 }
 
+enum class MenuAnimationSpeed(val id: String, val durationMillis: Int) {
+    SLOW("slow", 450),
+    NORMAL("normal", 240),
+    FAST("fast", 100),
+    ;
+
+    companion object {
+        fun fromId(id: String?): MenuAnimationSpeed =
+            entries.firstOrNull { it.id == id } ?: NORMAL
+    }
+}
+
+data class MenuAnimationConfig(
+    val enabled: Boolean = true,
+    val speed: MenuAnimationSpeed = MenuAnimationSpeed.NORMAL,
+) {
+    val effectiveDurationMillis: Int
+        get() = if (enabled) speed.durationMillis else 0
+}
+
+data class FilterRulesSectionState(
+    val isExpanded: Boolean = false,
+) {
+    fun toggled(): FilterRulesSectionState = copy(isExpanded = !isExpanded)
+}
+
 enum class BrowserActionId(val id: String) {
     BACK("back"),
     FORWARD("forward"),

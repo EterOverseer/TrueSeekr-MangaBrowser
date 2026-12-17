@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -23,6 +24,8 @@ import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
@@ -64,6 +67,8 @@ import com.example.browser.AdFilterListUi
 import com.example.browser.AdFilterUiState
 import com.example.browser.DownloadItemUi
 import com.example.browser.DownloadStatus
+import com.example.browser.FilterRulesSectionState
+import com.example.browser.MenuAnimationSpeed
 import com.example.browser.MenuStyle
 import com.example.browser.SearchEngine
 import com.example.browser.UrlUtils
@@ -534,6 +539,8 @@ fun SettingsBottomSheet(
     onTogglePopupBlocker: (Boolean) -> Unit,
     onToggleDarkTheme: (Boolean) -> Unit,
     onSelectMenuStyle: (MenuStyle) -> Unit = {},
+    onToggleMenuAnimation: (Boolean) -> Unit = {},
+    onSelectMenuAnimationSpeed: (MenuAnimationSpeed) -> Unit = {},
     onOpenCustomLayout: () -> Unit = {},
     onOpenCustomDesign: () -> Unit = {},
     onChooseMangaLibraryFolder: () -> Unit,
@@ -548,6 +555,7 @@ fun SettingsBottomSheet(
     val context = LocalContext.current
     var homepageText by remember(settings.homepageUrl) { mutableStateOf(settings.homepageUrl) }
     var customFilterUrl by remember { mutableStateOf("") }
+    var filterRulesSectionState by remember { mutableStateOf(FilterRulesSectionState(isExpanded = false)) }
     var confirmClearAll by remember { mutableStateOf(false) }
     val filterDateFormatter = remember { SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -696,6 +704,60 @@ fun SettingsBottomSheet(
                 }
             }
 
+            Spacer(modifier = Modifier.height(6.dp))
+            SettingsSwitchItem(
+                title = stringResource(R.string.settings_menu_animation_enable),
+                subtitle = stringResource(R.string.settings_menu_animation_enable_desc),
+                checked = settings.menuAnimationEnabled,
+                onCheckedChange = onToggleMenuAnimation,
+                testTag = "settings_menu_animation_switch",
+            )
+
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = stringResource(R.string.settings_menu_animation_speed),
+                style = MaterialTheme.typography.bodyLarge,
+                color = if (settings.menuAnimationEnabled) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+            )
+            MenuAnimationSpeed.entries.forEach { speed ->
+                val speedLabel = when (speed) {
+                    MenuAnimationSpeed.SLOW -> stringResource(R.string.settings_menu_animation_slow)
+                    MenuAnimationSpeed.NORMAL -> stringResource(R.string.settings_menu_animation_normal)
+                    MenuAnimationSpeed.FAST -> stringResource(R.string.settings_menu_animation_fast)
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .clickable(enabled = settings.menuAnimationEnabled) {
+                            onSelectMenuAnimationSpeed(speed)
+                        }
+                        .padding(vertical = 2.dp)
+                        .testTag("settings_menu_animation_speed_${speed.id}"),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RadioButton(
+                        selected = settings.menuAnimationSpeed == speed,
+                        onClick = { onSelectMenuAnimationSpeed(speed) },
+                        enabled = settings.menuAnimationEnabled,
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = speedLabel,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = if (settings.menuAnimationEnabled) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                }
+            }
+
             Spacer(modifier = Modifier.height(8.dp))
             OutlinedButton(
                 onClick = onOpenCustomLayout,
@@ -757,99 +819,148 @@ fun SettingsBottomSheet(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = stringResource(R.string.settings_adblock_section),
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f),
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                FilledTonalButton(
-                    onClick = onUpdateAllFilters,
-                    enabled = adFilterState.isLibraryInitialized && !adFilterState.isUpdatingAny,
-                    modifier = Modifier.testTag("settings_adblock_update_all"),
-                ) {
-                    if (adFilterState.isUpdatingAny) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(14.dp),
-                            strokeWidth = 2.dp,
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(stringResource(R.string.settings_adblock_updating))
-                    } else {
-                        Icon(
-                            imageVector = Icons.Rounded.Refresh,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(stringResource(R.string.settings_adblock_update_all))
-                    }
-                }
+            val enabledFilterCount = remember(adFilterState.filters) {
+                adFilterState.filters.count { it.isEnabled }
             }
-
-            if (adFilterState.isLibraryInitialized &&
-                !adFilterState.hasDownloadedOnce &&
-                settings.globalAdBlockEnabled
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .clickable { filterRulesSectionState = filterRulesSectionState.toggled() }
+                    .testTag("settings_adblock_filter_rules_header"),
             ) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    modifier = Modifier.fillMaxWidth(),
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = stringResource(R.string.settings_adblock_fallback_notice),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.settings_adblock_section),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        if (adFilterState.filters.isNotEmpty()) {
+                            Text(
+                                text = stringResource(
+                                    R.string.settings_adblock_filter_summary,
+                                    enabledFilterCount,
+                                    adFilterState.filters.size,
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    Icon(
+                        imageVector = if (filterRulesSectionState.isExpanded) {
+                            Icons.Rounded.ExpandLess
+                        } else {
+                            Icons.Rounded.ExpandMore
+                        },
+                        contentDescription = stringResource(R.string.settings_adblock_expand_cd),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
 
-            if (adFilterState.filters.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    adFilterState.filters.forEach { filterItem ->
-                        FilterListSettingsCard(
-                            item = filterItem,
-                            dateFormatter = filterDateFormatter,
-                            onToggle = { enabled -> onToggleFilterList(filterItem.id, enabled) },
-                            onDownload = { onDownloadFilterList(filterItem.id) },
-                            onRemove = { onRemoveFilterList(filterItem.id) },
-                        )
+            AnimatedVisibility(visible = filterRulesSectionState.isExpanded) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        FilledTonalButton(
+                            onClick = onUpdateAllFilters,
+                            enabled = adFilterState.isLibraryInitialized && !adFilterState.isUpdatingAny,
+                            modifier = Modifier.testTag("settings_adblock_update_all"),
+                        ) {
+                            if (adFilterState.isUpdatingAny) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 2.dp,
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(stringResource(R.string.settings_adblock_updating))
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(stringResource(R.string.settings_adblock_update_all))
+                            }
+                        }
+                    }
+
+                    if (adFilterState.isLibraryInitialized &&
+                        !adFilterState.hasDownloadedOnce &&
+                        settings.globalAdBlockEnabled
+                    ) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.settings_adblock_fallback_notice),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            )
+                        }
+                    }
+
+                    if (adFilterState.filters.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            adFilterState.filters.forEach { filterItem ->
+                                FilterListSettingsCard(
+                                    item = filterItem,
+                                    dateFormatter = filterDateFormatter,
+                                    onToggle = { enabled -> onToggleFilterList(filterItem.id, enabled) },
+                                    onDownload = { onDownloadFilterList(filterItem.id) },
+                                    onRemove = { onRemoveFilterList(filterItem.id) },
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = customFilterUrl,
+                        onValueChange = { customFilterUrl = it },
+                        label = { Text(stringResource(R.string.settings_adblock_add_url_label)) },
+                        placeholder = { Text(stringResource(R.string.settings_adblock_add_url_hint)) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_adblock_url_input"),
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = {
+                            if (onAddFilterUrl(customFilterUrl)) {
+                                customFilterUrl = ""
+                            }
+                        },
+                        enabled = customFilterUrl.isNotBlank() && adFilterState.isLibraryInitialized,
+                        modifier = Modifier.testTag("settings_adblock_add_button"),
+                    ) {
+                        Text(stringResource(R.string.settings_adblock_add_button))
                     }
                 }
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-            OutlinedTextField(
-                value = customFilterUrl,
-                onValueChange = { customFilterUrl = it },
-                label = { Text(stringResource(R.string.settings_adblock_add_url_label)) },
-                placeholder = { Text(stringResource(R.string.settings_adblock_add_url_hint)) },
-                singleLine = true,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("settings_adblock_url_input"),
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            OutlinedButton(
-                onClick = {
-                    if (onAddFilterUrl(customFilterUrl)) {
-                        customFilterUrl = ""
-                    }
-                },
-                enabled = customFilterUrl.isNotBlank() && adFilterState.isLibraryInitialized,
-                modifier = Modifier.testTag("settings_adblock_add_button"),
-            ) {
-                Text(stringResource(R.string.settings_adblock_add_button))
             }
 
             if (customBlockRules.isNotEmpty()) {

@@ -466,4 +466,37 @@
 
     <string name="library_view_grid">มุมมองการ์ด (Grid)</string>
     <string name="library_view_list">มุมมองรายการ (List)</string>
+
+    <!-- Manga Library Directory Selector & Management -->
+    <string name="library_dir_selector_label">โฟลเดอร์ที่แสดง</string>
+    <string name="library_dir_none_selected">ยังไม่มีโฟลเดอร์</string>
+    <string name="library_dir_add">เพิ่มโฟลเดอร์</string>
+    <string name="library_dir_edit">แก้ไขโฟลเดอร์</string>
+    <string name="library_dir_remove">นำโฟลเดอร์ออก</string>
+    <string name="library_dir_add_dialog_title">ตั้งชื่อโฟลเดอร์ใหม่</string>
+    <string name="library_dir_edit_dialog_title">แก้ไขโฟลเดอร์</string>
+    <string name="library_dir_name_label">ชื่อที่แสดง</string>
+    <string name="library_dir_name_hint">เช่น มังงะดิบ, โฟลเดอร์สำรอง</string>
+    <string name="library_dir_change_location">เปลี่ยนตำแหน่งโฟลเดอร์</string>
+    <string name="library_dir_location_updated">เลือกตำแหน่งโฟลเดอร์ใหม่แล้ว</string>
+    <string name="library_dir_remove_confirm_title">นำโฟลเดอร์ออกจากรายการ?</string>
+    <string name="library_dir_remove_confirm_msg">ต้องการนำ \"%1$s\" ออกจากรายการโฟลเดอร์ในแอปหรือไม่? ไฟล์และโฟลเดอร์จริงในเครื่องจะไม่ถูกลบ</string>
+    <string name="library_dir_added_msg">เพิ่มโฟลเดอร์ \"%1$s\" แล้ว</string>
+    <string name="library_dir_updated_msg">บันทึกการแก้ไขโฟลเดอร์แล้ว</string>
+    <string name="library_dir_removed_msg">นำ \"%1$s\" ออกจากรายการแล้ว (ไฟล์ในเครื่องยังคงอยู่)</string>
+    <string name="library_dir_duplicate_error">โฟลเดอร์นี้มีอยู่ในรายการแล้ว</string>
+    <string name="library_dir_invalid_name">กรุณาระบุชื่อที่แสดง</string>
+    <string name="library_directory_inaccessible">ไม่สามารถเข้าถึงโฟลเดอร์นี้ได้หรือสิทธิ์ถูกเพิกถอน กรุณาเลือกโฟลเดอร์ใหม่</string>
+    <string name="library_dir_save">บันทึก</string>
+    <string name="library_dir_remove_action">นำออก</string>
+
+    <!-- Menu Animation Settings & Collapsible Filter Rules -->
+    <string name="settings_menu_animation_enable">แอนิเมชันเปิด/ปิดเมนู</string>
+    <string name="settings_menu_animation_enable_desc">แสดงแอนิเมชันเมื่อเปิดหรือปิดเมนูปุ่มขวาล่าง</string>
+    <string name="settings_menu_animation_speed">ความเร็วแอนิเมชันเมนู</string>
+    <string name="settings_menu_animation_slow">ช้า (Slow)</string>
+    <string name="settings_menu_animation_normal">ปกติ (Normal)</string>
+    <string name="settings_menu_animation_fast">เร็ว (Fast)</string>
+    <string name="settings_adblock_filter_summary">เปิดใช้ %1$d จาก %2$d ชุดกฎ</string>
+    <string name="settings_adblock_expand_cd">ขยายหรือยุบชุดกฎฟิลเตอร์</string>
 </resources>

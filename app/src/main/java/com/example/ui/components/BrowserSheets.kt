@@ -1,13 +1,24 @@
 package com.example.ui.components
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -15,6 +26,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -35,6 +47,7 @@ import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -51,12 +64,14 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -71,6 +86,8 @@ import com.example.browser.BrowserActionRegistry
 import com.example.browser.BrowserActionSpec
 import com.example.browser.BrowserCustomLayoutConfig
 import com.example.browser.BrowserCustomLayoutManager
+import com.example.browser.MenuAnimationConfig
+import com.example.browser.MenuAnimationSpeed
 import com.example.browser.MenuStyle
 import com.example.browser.TabSheetEntry
 import com.example.browser.UrlUtils
@@ -398,7 +415,10 @@ private fun TabSheetRowCard(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BrowserMenuSheet(
+    visible: Boolean = true,
     menuStyle: MenuStyle,
+    menuAnimationEnabled: Boolean = true,
+    menuAnimationSpeed: MenuAnimationSpeed = MenuAnimationSpeed.NORMAL,
     menuActionIds: List<String>,
     currentUrl: String,
     isBookmarked: Boolean,
@@ -417,8 +437,31 @@ fun BrowserMenuSheet(
 ) {
     val isWebPage = UrlUtils.isHttpOrHttps(currentUrl)
     val hostKey = AdBlockEngine.normalizeSiteKey(currentUrl)
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var adblockExpanded by remember { mutableStateOf(false) }
+
+    val animDurationMillis = MenuAnimationConfig(
+        enabled = menuAnimationEnabled,
+        speed = menuAnimationSpeed,
+    ).effectiveDurationMillis
+
+    val transitionState = remember { MutableTransitionState(visible) }
+    LaunchedEffect(visible, menuAnimationEnabled) {
+        if (visible) {
+            adblockExpanded = false
+        }
+        transitionState.targetState = visible
+    }
+
+    val shouldRender = if (menuAnimationEnabled) {
+        visible || transitionState.currentState || transitionState.targetState
+    } else {
+        visible
+    }
+    if (!shouldRender) return
+
+    BackHandler(enabled = visible) {
+        onDismiss()
+    }
 
     val orderedSpecs = remember(menuActionIds) {
         BrowserCustomLayoutManager()
@@ -432,75 +475,98 @@ fun BrowserMenuSheet(
             .mapNotNull { BrowserActionRegistry.find(it) }
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface,
-    ) {
-        Column(
+    val sheetContent: @Composable () -> Unit = {
+        Surface(
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 2.dp,
+            shadowElevation = 12.dp,
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .widthIn(max = 640.dp)
+                .heightIn(max = 620.dp)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                ) {}
+                .testTag("browser_menu_sheet"),
         ) {
-            Text(
-                text = stringResource(R.string.menu_title),
-                style = MaterialTheme.typography.titleLarge,
-                modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
-            )
-            Spacer(modifier = Modifier.height(10.dp))
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding(),
+            ) {
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    BottomSheetDefaults.DragHandle()
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.menu_title),
+                        style = MaterialTheme.typography.titleLarge,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
 
-            if (menuStyle == MenuStyle.CARD) {
-                val rows = orderedSpecs.chunked(2)
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    rows.forEach { pair ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            pair.forEach { spec ->
-                                Box(modifier = Modifier.weight(1f)) {
-                                    MenuCardTile(
-                                        spec = spec,
-                                        isWebPage = isWebPage,
-                                        isBookmarked = isBookmarked,
-                                        isDesktopMode = isDesktopMode,
-                                        isGlobalAdBlockEnabled = isGlobalAdBlockEnabled,
-                                        isSiteAdBlockEnabled = isSiteAdBlockEnabled,
-                                        adblockExpanded = adblockExpanded,
-                                        mangaJobActive = mangaJobActive,
-                                        onToggleAdBlockExpand = {
-                                            adblockExpanded = !adblockExpanded
-                                        },
-                                        onAddBookmark = {
-                                            onAddCurrentBookmark()
-                                        },
-                                        onTrigger = { onExecuteAction(spec.id) },
-                                    )
+                    if (menuStyle == MenuStyle.CARD) {
+                        val rows = orderedSpecs.chunked(2)
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            rows.forEach { pair ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    pair.forEach { spec ->
+                                        Box(modifier = Modifier.weight(1f)) {
+                                            MenuCardTile(
+                                                spec = spec,
+                                                isWebPage = isWebPage,
+                                                isBookmarked = isBookmarked,
+                                                isDesktopMode = isDesktopMode,
+                                                isGlobalAdBlockEnabled = isGlobalAdBlockEnabled,
+                                                isSiteAdBlockEnabled = isSiteAdBlockEnabled,
+                                                adblockExpanded = adblockExpanded,
+                                                mangaJobActive = mangaJobActive,
+                                                onToggleAdBlockExpand = {
+                                                    adblockExpanded = !adblockExpanded
+                                                },
+                                                onAddBookmark = {
+                                                    onAddCurrentBookmark()
+                                                },
+                                                onTrigger = { onExecuteAction(spec.id) },
+                                            )
+                                        }
+                                    }
+                                    if (pair.size == 1) {
+                                        Spacer(modifier = Modifier.weight(1f))
+                                    }
+                                }
+
+                                if (pair.any { it.id == BrowserActionId.ADBLOCK.id }) {
+                                    AnimatedVisibility(visible = adblockExpanded) {
+                                        AdBlockExpandedPanel(
+                                            isWebPage = isWebPage,
+                                            hostKey = hostKey,
+                                            isGlobalAdBlockEnabled = isGlobalAdBlockEnabled,
+                                            isSiteAdBlockEnabled = isSiteAdBlockEnabled,
+                                            blockedAdsCount = blockedAdsCount,
+                                            blockedPopupsCount = blockedPopupsCount,
+                                            onToggleGlobalAdBlock = onToggleGlobalAdBlock,
+                                            onToggleSiteAdBlock = onToggleSiteAdBlock,
+                                            onOpenShieldDetails = onOpenShieldDetails,
+                                        )
+                                    }
                                 }
                             }
-                            if (pair.size == 1) {
-                                Spacer(modifier = Modifier.weight(1f))
-                            }
                         }
-
-                        if (adblockExpanded && pair.any { it.id == BrowserActionId.ADBLOCK.id }) {
-                            AdBlockExpandedPanel(
-                                isWebPage = isWebPage,
-                                hostKey = hostKey,
-                                isGlobalAdBlockEnabled = isGlobalAdBlockEnabled,
-                                isSiteAdBlockEnabled = isSiteAdBlockEnabled,
-                                blockedAdsCount = blockedAdsCount,
-                                blockedPopupsCount = blockedPopupsCount,
-                                onToggleGlobalAdBlock = onToggleGlobalAdBlock,
-                                onToggleSiteAdBlock = onToggleSiteAdBlock,
-                                onOpenShieldDetails = onOpenShieldDetails,
-                            )
-                        }
-                    }
-                }
-            } else {
+                    } else {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     orderedSpecs.forEach { spec ->
                         when (BrowserActionId.fromId(spec.id)) {
@@ -652,6 +718,66 @@ fun BrowserMenuSheet(
             }
 
             Spacer(modifier = Modifier.height(14.dp))
+                }
+            }
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        if (menuAnimationEnabled) {
+            AnimatedVisibility(
+                visibleState = transitionState,
+                enter = fadeIn(animationSpec = tween(durationMillis = animDurationMillis)),
+                exit = fadeOut(animationSpec = tween(durationMillis = animDurationMillis)),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.52f))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                        ) { onDismiss() }
+                        .testTag("browser_menu_scrim"),
+                )
+            }
+
+            AnimatedVisibility(
+                visibleState = transitionState,
+                enter = slideInVertically(
+                    animationSpec = tween(
+                        durationMillis = animDurationMillis,
+                        easing = FastOutSlowInEasing,
+                    ),
+                ) { fullHeight -> fullHeight } + fadeIn(
+                    animationSpec = tween(durationMillis = animDurationMillis),
+                ),
+                exit = slideOutVertically(
+                    animationSpec = tween(
+                        durationMillis = animDurationMillis,
+                        easing = FastOutSlowInEasing,
+                    ),
+                ) { fullHeight -> fullHeight } + fadeOut(
+                    animationSpec = tween(durationMillis = animDurationMillis),
+                ),
+                modifier = Modifier.align(Alignment.BottomCenter),
+            ) {
+                sheetContent()
+            }
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.52f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) { onDismiss() }
+                    .testTag("browser_menu_scrim"),
+            )
+            Box(modifier = Modifier.align(Alignment.BottomCenter)) {
+                sheetContent()
+            }
         }
     }
 }
@@ -746,6 +872,21 @@ private fun MenuCardTile(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center,
+                )
+            }
+
+            if (actionId == BrowserActionId.ADBLOCK) {
+                Icon(
+                    imageVector = if (adblockExpanded) {
+                        Icons.Rounded.ExpandLess
+                    } else {
+                        Icons.Rounded.ExpandMore
+                    },
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .size(18.dp),
                 )
             }
 

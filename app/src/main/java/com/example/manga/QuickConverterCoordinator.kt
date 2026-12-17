@@ -106,6 +106,7 @@ class QuickConverterCoordinator(
     private var convertJob: Job? = null
     private var cancelRequested = false
     private var pendingConvertAfterOutputPick = false
+    private var explicitOutputTreeUri: String = ""
 
     fun reopenSheet() {
         _state.update { it.copy(isSheetOpen = true) }
@@ -124,7 +125,7 @@ class QuickConverterCoordinator(
         }
     }
 
-    fun startFromSourceTree(sourceTreeUri: Uri) {
+    fun startFromSourceTree(sourceTreeUri: Uri, preferredOutputTreeUri: String = "") {
         val current = _state.value
         if (current.isJobActiveInBackground) {
             reopenSheet()
@@ -135,6 +136,7 @@ class QuickConverterCoordinator(
         scanJob?.cancel()
         cleanupCoverCache()
         pendingConvertAfterOutputPick = false
+        explicitOutputTreeUri = preferredOutputTreeUri.trim()
 
         val sourceDisplay = SafLibrarySaver.formatTreeDisplayName(context, sourceTreeUri.toString())
 
@@ -146,7 +148,9 @@ class QuickConverterCoordinator(
 
         scanJob = scope.launch {
             val settings = repository.settings.first()
-            val effectiveOutputUri = settings.converterOutputUri.ifBlank { settings.mangaLibraryUri }
+            val effectiveOutputUri = explicitOutputTreeUri.ifBlank {
+                settings.converterOutputUri.ifBlank { settings.mangaLibraryUri }
+            }
             val outputDisplay = SafLibrarySaver.formatTreeDisplayName(context, effectiveOutputUri)
             val coverDir = File(context.cacheDir, "quick_converter_covers").apply { mkdirs() }
             try {
@@ -206,9 +210,18 @@ class QuickConverterCoordinator(
         }
     }
 
+    fun setExplicitOutputTreeUri(uriString: String) {
+        explicitOutputTreeUri = uriString.trim()
+        refreshOutputFolderDisplay()
+    }
+
     fun refreshOutputFolderDisplay() {
         scope.launch {
-            val outputDisplay = resolveOutputFolderDisplay()
+            val outputDisplay = if (explicitOutputTreeUri.isNotBlank()) {
+                SafLibrarySaver.formatTreeDisplayName(context, explicitOutputTreeUri)
+            } else {
+                resolveOutputFolderDisplay()
+            }
             _state.update { it.copy(outputFolderDisplay = outputDisplay) }
             if (pendingConvertAfterOutputPick) {
                 pendingConvertAfterOutputPick = false
@@ -229,7 +242,9 @@ class QuickConverterCoordinator(
 
         scope.launch {
             val settings = repository.settings.first()
-            val outputTreeUri = settings.converterOutputUri.ifBlank { settings.mangaLibraryUri }
+            val outputTreeUri = explicitOutputTreeUri.ifBlank {
+                settings.converterOutputUri.ifBlank { settings.mangaLibraryUri }
+            }
             if (!SafLibrarySaver.hasValidTreePermission(context, outputTreeUri)) {
                 pendingConvertAfterOutputPick = true
                 onRequestOutputFolderPicker()

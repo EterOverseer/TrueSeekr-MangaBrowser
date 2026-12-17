@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesomeMotion
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Edit
@@ -42,10 +43,14 @@ import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.LibraryBooks
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.ViewAgenda
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -57,6 +62,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -80,11 +86,13 @@ import com.example.R
 import com.example.data.db.ReadingProgressEntity
 import com.example.manga.CbzChapterItem
 import com.example.manga.CbzReformatUiState
+import com.example.manga.LibraryDirectoryEntry
 import com.example.manga.LibrarySeriesGroup
 import com.example.manga.MangaLibraryUiState
 import com.example.manga.QuickConverterUiState
 import com.example.manga.SeriesEditUiState
 import com.example.manga.formatBytes
+import com.example.ui.LibraryDirectoryDialogState
 import com.example.ui.theme.SeriesYellowBorder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -134,8 +142,20 @@ fun MangaLibraryScreen(
     quickConverterState: QuickConverterUiState,
     seriesEditState: SeriesEditUiState,
     cbzReformatState: CbzReformatUiState,
+    directoryDialogState: LibraryDirectoryDialogState? = null,
     onClose: () -> Unit,
     onSearchQueryChange: (String) -> Unit,
+    onSelectDirectory: (String) -> Unit = {},
+    onAddDirectoryClick: () -> Unit = {},
+    onEditDirectoryClick: (LibraryDirectoryEntry) -> Unit = {},
+    onRemoveDirectoryClick: (LibraryDirectoryEntry) -> Unit = {},
+    onUpdateAddDirectoryName: (String) -> Unit = {},
+    onConfirmAddDirectory: () -> Unit = {},
+    onUpdateEditDirectoryName: (String) -> Unit = {},
+    onPickEditDirectoryFolder: (String) -> Unit = {},
+    onSaveEditedDirectory: () -> Unit = {},
+    onConfirmRemoveDirectory: (String) -> Unit = {},
+    onDismissDirectoryDialog: () -> Unit = {},
     onChooseFolder: () -> Unit,
     onRefresh: () -> Unit,
     onImportZipClick: () -> Unit,
@@ -152,6 +172,11 @@ fun MangaLibraryScreen(
 
     val expandedSeries = remember { mutableStateMapOf<String, Boolean>() }
     var selectedGridSeriesFolder by remember { mutableStateOf<String?>(null) }
+    var directoryDropdownExpanded by remember { mutableStateOf(false) }
+    val selectedDirectory = remember(state.directories, state.selectedDirectoryId) {
+        state.directories.firstOrNull { it.id == state.selectedDirectoryId }
+            ?: state.directories.firstOrNull()
+    }
     val filteredGroups = remember(state.seriesGroups, state.searchQuery) {
         val q = state.searchQuery.trim()
         if (q.isEmpty()) {
@@ -447,43 +472,163 @@ fun MangaLibraryScreen(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
             }
 
-            // Library folder info pill + search bar
-            if (state.hasValidPermission) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+            // Directory Selector Dropdown (+ Add / Edit / - Remove) + Search & Counts
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    val folderLabel = when {
-                        state.isConverterDistinct &&
-                            state.libraryFolderDisplay.isNotBlank() &&
-                            state.converterFolderDisplay.isNotBlank() ->
-                            "${state.libraryFolderDisplay} + ${state.converterFolderDisplay}"
+                    Box(modifier = Modifier.weight(1f)) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .minimumInteractiveComponentSize()
+                                .clickable(enabled = state.directories.isNotEmpty()) {
+                                    directoryDropdownExpanded = !directoryDropdownExpanded
+                                }
+                                .testTag("library_directory_dropdown"),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.FolderOpen,
+                                    contentDescription = stringResource(R.string.library_dir_selector_label),
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = selectedDirectory?.displayName
+                                        ?: stringResource(R.string.library_dir_none_selected),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Icon(
+                                    imageVector = if (directoryDropdownExpanded) {
+                                        Icons.Rounded.ExpandLess
+                                    } else {
+                                        Icons.Rounded.ExpandMore
+                                    },
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
 
-                        state.libraryFolderDisplay.isNotBlank() -> state.libraryFolderDisplay
-                        state.converterFolderDisplay.isNotBlank() -> state.converterFolderDisplay
-                        else -> stringResource(R.string.settings_manga_folder)
+                        DropdownMenu(
+                            expanded = directoryDropdownExpanded,
+                            onDismissRequest = { directoryDropdownExpanded = false },
+                        ) {
+                            state.directories.forEach { entry ->
+                                val isSelected = entry.id == selectedDirectory?.id
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = entry.displayName,
+                                            color = if (isSelected) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurface
+                                            },
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.FolderOpen,
+                                            contentDescription = null,
+                                            tint = if (isSelected) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                        )
+                                    },
+                                    onClick = {
+                                        directoryDropdownExpanded = false
+                                        onSelectDirectory(entry.id)
+                                    },
+                                    modifier = Modifier.testTag("library_directory_option_${entry.id}"),
+                                )
+                            }
+                        }
                     }
+
+                    IconButton(
+                        onClick = onAddDirectoryClick,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("library_directory_add_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = stringResource(R.string.library_dir_add),
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+
+                    IconButton(
+                        onClick = {
+                            selectedDirectory?.let(onEditDirectoryClick)
+                        },
+                        enabled = selectedDirectory != null,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("library_directory_edit_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Edit,
+                            contentDescription = stringResource(R.string.library_dir_edit),
+                        )
+                    }
+
+                    IconButton(
+                        onClick = {
+                            selectedDirectory?.let(onRemoveDirectoryClick)
+                        },
+                        enabled = selectedDirectory != null,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("library_directory_remove_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Remove,
+                            contentDescription = stringResource(R.string.library_dir_remove),
+                            tint = if (selectedDirectory != null) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                            },
+                        )
+                    }
+                }
+
+                if (state.hasValidPermission) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.End,
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.FolderOpen,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = folderLabel,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
                         val totalChapters = state.seriesGroups.sumOf { it.chapters.size }
                         Text(
                             text = stringResource(
@@ -515,10 +660,24 @@ fun MangaLibraryScreen(
             }
 
             when {
+                state.directories.isEmpty() && !state.isScanning -> {
+                    LibraryEmptyStateCard(
+                        icon = Icons.Rounded.FolderOpen,
+                        title = stringResource(R.string.library_dir_none_selected),
+                        subtitle = stringResource(R.string.library_no_folder_desc),
+                        primaryButtonText = stringResource(R.string.library_dir_add),
+                        onPrimaryClick = onAddDirectoryClick,
+                        secondaryButtonText = stringResource(R.string.library_import_zip_full),
+                        onSecondaryClick = onImportZipClick,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+
                 !state.hasValidPermission && !state.isScanning -> {
                     LibraryEmptyStateCard(
                         icon = Icons.Rounded.FolderOpen,
-                        title = stringResource(R.string.library_no_folder_title),
+                        title = state.directoryErrorMessage
+                            ?: stringResource(R.string.library_no_folder_title),
                         subtitle = stringResource(R.string.library_no_folder_desc),
                         primaryButtonText = stringResource(R.string.settings_manga_folder_choose),
                         onPrimaryClick = onChooseFolder,
@@ -694,6 +853,134 @@ fun MangaLibraryScreen(
                 Spacer(modifier = Modifier.height(12.dp))
             }
         }
+    }
+
+    when (directoryDialogState) {
+        is LibraryDirectoryDialogState.AddName -> {
+            AlertDialog(
+                onDismissRequest = onDismissDirectoryDialog,
+                title = { Text(stringResource(R.string.library_dir_add_dialog_title)) },
+                text = {
+                    OutlinedTextField(
+                        value = directoryDialogState.displayName,
+                        onValueChange = onUpdateAddDirectoryName,
+                        label = { Text(stringResource(R.string.library_dir_name_label)) },
+                        placeholder = { Text(stringResource(R.string.library_dir_name_hint)) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("library_dir_add_name_input"),
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = onConfirmAddDirectory,
+                        enabled = directoryDialogState.displayName.isNotBlank(),
+                        modifier = Modifier.testTag("library_dir_add_confirm_button"),
+                    ) {
+                        Text(stringResource(R.string.library_dir_save))
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = onDismissDirectoryDialog) {
+                        Text(stringResource(R.string.action_cancel))
+                    }
+                },
+            )
+        }
+
+        is LibraryDirectoryDialogState.Edit -> {
+            AlertDialog(
+                onDismissRequest = onDismissDirectoryDialog,
+                title = { Text(stringResource(R.string.library_dir_edit_dialog_title)) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(
+                            value = directoryDialogState.displayName,
+                            onValueChange = onUpdateEditDirectoryName,
+                            label = { Text(stringResource(R.string.library_dir_name_label)) },
+                            placeholder = { Text(stringResource(R.string.library_dir_name_hint)) },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("library_dir_edit_name_input"),
+                        )
+                        OutlinedButton(
+                            onClick = { onPickEditDirectoryFolder(directoryDialogState.entryId) },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .minimumInteractiveComponentSize()
+                                .testTag("library_dir_edit_location_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.FolderOpen,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(stringResource(R.string.library_dir_change_location))
+                        }
+                        if (directoryDialogState.hasChangedLocation) {
+                            Text(
+                                text = stringResource(R.string.library_dir_location_updated),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.secondary,
+                            )
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = onSaveEditedDirectory,
+                        enabled = directoryDialogState.displayName.isNotBlank(),
+                        modifier = Modifier.testTag("library_dir_edit_save_button"),
+                    ) {
+                        Text(stringResource(R.string.library_dir_save))
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = onDismissDirectoryDialog) {
+                        Text(stringResource(R.string.action_cancel))
+                    }
+                },
+            )
+        }
+
+        is LibraryDirectoryDialogState.RemoveConfirm -> {
+            AlertDialog(
+                onDismissRequest = onDismissDirectoryDialog,
+                title = { Text(stringResource(R.string.library_dir_remove_confirm_title)) },
+                text = {
+                    Text(
+                        stringResource(
+                            R.string.library_dir_remove_confirm_msg,
+                            directoryDialogState.entry.displayName,
+                        ),
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = { onConfirmRemoveDirectory(directoryDialogState.entry.id) },
+                        modifier = Modifier.testTag("library_dir_remove_confirm_button"),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.library_dir_remove_action),
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = onDismissDirectoryDialog) {
+                        Text(stringResource(R.string.action_cancel))
+                    }
+                },
+            )
+        }
+
+        null -> Unit
     }
 }
 

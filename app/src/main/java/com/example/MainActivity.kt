@@ -149,6 +149,7 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
     val adFilterState by viewModel.adFilterState.collectAsStateWithLifecycle()
     val customBlockRules by viewModel.customBlockRules.collectAsStateWithLifecycle()
     val longPressTarget by viewModel.longPressTarget.collectAsStateWithLifecycle()
+    val directoryDialogState by viewModel.directoryDialogState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -522,24 +523,7 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
             onDismiss = { viewModel.closeSheet() },
         )
 
-        BrowserSheet.MENU -> BrowserMenuSheet(
-            menuStyle = state.settings.menuStyle,
-            menuActionIds = customLayout.menuIds,
-            currentUrl = activeUrl,
-            isBookmarked = state.isCurrentPageBookmarked,
-            isDesktopMode = activeTab?.isDesktopMode ?: false,
-            isGlobalAdBlockEnabled = state.settings.globalAdBlockEnabled,
-            isSiteAdBlockEnabled = state.isAdBlockEnabledForCurrentSite,
-            blockedAdsCount = state.activeLiveState.blockedAdCount,
-            blockedPopupsCount = state.activeLiveState.blockedPopupCount,
-            mangaJobActive = mangaState.isJobActiveInBackground,
-            onExecuteAction = executeBrowserAction,
-            onAddCurrentBookmark = { viewModel.addBookmarkForCurrentPage() },
-            onToggleGlobalAdBlock = { enabled -> viewModel.setGlobalAdBlockEnabled(enabled) },
-            onToggleSiteAdBlock = { enabled -> viewModel.toggleSiteAdBlock(enabled) },
-            onOpenShieldDetails = { viewModel.openSheet(BrowserSheet.SHIELD) },
-            onDismiss = { viewModel.closeSheet() },
-        )
+        BrowserSheet.MENU -> Unit
 
         BrowserSheet.SHIELD -> ShieldDetailsSheet(
             currentUrl = activeUrl,
@@ -594,6 +578,8 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
             onTogglePopupBlocker = { enabled -> viewModel.setPopupBlockerEnabled(enabled) },
             onToggleDarkTheme = { enabled -> viewModel.setDarkThemeEnabled(enabled) },
             onSelectMenuStyle = { style -> viewModel.setMenuStyle(style) },
+            onToggleMenuAnimation = { enabled -> viewModel.setMenuAnimationEnabled(enabled) },
+            onSelectMenuAnimationSpeed = { speed -> viewModel.setMenuAnimationSpeed(speed) },
             onOpenCustomLayout = { viewModel.openSheet(BrowserSheet.CUSTOM_LAYOUT) },
             onOpenCustomDesign = { viewModel.openSheet(BrowserSheet.CUSTOM_DESIGN) },
             onChooseMangaLibraryFolder = { viewModel.requestSafFolderPicker() },
@@ -623,6 +609,28 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
         )
     }
 
+    BrowserMenuSheet(
+        visible = state.activeSheet == BrowserSheet.MENU,
+        menuStyle = state.settings.menuStyle,
+        menuAnimationEnabled = state.settings.menuAnimationEnabled,
+        menuAnimationSpeed = state.settings.menuAnimationSpeed,
+        menuActionIds = customLayout.menuIds,
+        currentUrl = activeUrl,
+        isBookmarked = state.isCurrentPageBookmarked,
+        isDesktopMode = activeTab?.isDesktopMode ?: false,
+        isGlobalAdBlockEnabled = state.settings.globalAdBlockEnabled,
+        isSiteAdBlockEnabled = state.isAdBlockEnabledForCurrentSite,
+        blockedAdsCount = state.activeLiveState.blockedAdCount,
+        blockedPopupsCount = state.activeLiveState.blockedPopupCount,
+        mangaJobActive = mangaState.isJobActiveInBackground,
+        onExecuteAction = executeBrowserAction,
+        onAddCurrentBookmark = { viewModel.addBookmarkForCurrentPage() },
+        onToggleGlobalAdBlock = { enabled -> viewModel.setGlobalAdBlockEnabled(enabled) },
+        onToggleSiteAdBlock = { enabled -> viewModel.toggleSiteAdBlock(enabled) },
+        onOpenShieldDetails = { viewModel.openSheet(BrowserSheet.SHIELD) },
+        onDismiss = { viewModel.closeSheet() },
+    )
+
     if (libraryState.isLibraryOpen && !readerState.isOpen) {
         MangaLibraryScreen(
             state = libraryState,
@@ -631,9 +639,21 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
             quickConverterState = quickConverterState,
             seriesEditState = seriesEditState,
             cbzReformatState = cbzReformatState,
+            directoryDialogState = directoryDialogState,
             onClose = { viewModel.libraryCoordinator.closeLibrary() },
             onSearchQueryChange = { q -> viewModel.libraryCoordinator.updateSearchQuery(q) },
-            onChooseFolder = { viewModel.requestSafFolderPicker() },
+            onSelectDirectory = { entryId -> viewModel.libraryCoordinator.selectDirectory(entryId) },
+            onAddDirectoryClick = { viewModel.requestAddLibraryDirectory() },
+            onEditDirectoryClick = { entry -> viewModel.openEditDirectoryDialog(entry) },
+            onRemoveDirectoryClick = { entry -> viewModel.requestRemoveDirectory(entry) },
+            onUpdateAddDirectoryName = { name -> viewModel.updateAddDirectoryName(name) },
+            onConfirmAddDirectory = { viewModel.confirmAddLibraryDirectory() },
+            onUpdateEditDirectoryName = { name -> viewModel.updateEditDirectoryName(name) },
+            onPickEditDirectoryFolder = { entryId -> viewModel.requestPickFolderForEditDirectory(entryId) },
+            onSaveEditedDirectory = { viewModel.saveEditedDirectory() },
+            onConfirmRemoveDirectory = { entryId -> viewModel.confirmRemoveDirectory(entryId) },
+            onDismissDirectoryDialog = { viewModel.dismissDirectoryDialog() },
+            onChooseFolder = { viewModel.requestFolderForSelectedDirectory() },
             onRefresh = { viewModel.libraryCoordinator.refreshLibrary() },
             onImportZipClick = { viewModel.requestZipPicker() },
             onQuickConverterClick = { viewModel.openQuickConverter() },

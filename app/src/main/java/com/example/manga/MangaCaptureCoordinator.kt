@@ -121,6 +121,7 @@ data class MangaCaptureUiState(
     val sourceUserAgent: String = "",
     val sourceZipName: String = "",
     val isImportingZip: Boolean = false,
+    val targetTreeUriOverride: String = "",
     val editTarget: EditCbzTarget? = null,
     val isScrollingScan: Boolean = false,
     val scrollStep: Int = 0,
@@ -236,7 +237,11 @@ class MangaCaptureCoordinator(
         }
     }
 
-    fun openForZipImport(zipUri: Uri, onCompleted: (Uri?) -> Unit = {}) {
+    fun openForZipImport(
+        zipUri: Uri,
+        targetTreeUriOverride: String = "",
+        onCompleted: (Uri?) -> Unit = {},
+    ) {
         val current = _state.value
         if (current.isJobActiveInBackground) {
             onNotify(context.getString(R.string.manga_job_busy_wait))
@@ -257,6 +262,7 @@ class MangaCaptureCoordinator(
             stage = MangaFlowStage.SCAN_AND_PICK,
             sourceZipName = zipDisplayName,
             isImportingZip = true,
+            targetTreeUriOverride = targetTreeUriOverride.trim(),
             showNarrowImages = true,
             form = MangaFormState(
                 number = guessedNum,
@@ -681,11 +687,16 @@ class MangaCaptureCoordinator(
 
         scope.launch {
             val settings = repository.settings.first()
-            val targetTreeUri = if (current.mode == MangaCaptureMode.EDIT_CBZ_INFO) {
-                current.editTarget?.sourceTreeUri?.ifBlank { settings.mangaLibraryUri }
-                    ?: settings.mangaLibraryUri
-            } else {
-                settings.mangaLibraryUri
+            val targetTreeUri = when (current.mode) {
+                MangaCaptureMode.EDIT_CBZ_INFO ->
+                    current.editTarget?.sourceTreeUri?.ifBlank { settings.mangaLibraryUri }
+                        ?: settings.mangaLibraryUri
+
+                MangaCaptureMode.ZIP_IMPORT ->
+                    current.targetTreeUriOverride.ifBlank { settings.mangaLibraryUri }
+
+                MangaCaptureMode.WEB_CAPTURE ->
+                    settings.mangaLibraryUri
             }
             if (!SafLibrarySaver.hasValidTreePermission(context, targetTreeUri)) {
                 pendingSaveAfterSafPick = true
@@ -725,7 +736,12 @@ class MangaCaptureCoordinator(
 
     fun onSafFolderPicked(uriString: String) {
         scope.launch {
-            repository.setMangaLibraryUri(uriString)
+            val current = _state.value
+            if (current.mode == MangaCaptureMode.ZIP_IMPORT && current.targetTreeUriOverride.isNotBlank()) {
+                _state.update { it.copy(targetTreeUriOverride = uriString) }
+            } else {
+                repository.setMangaLibraryUri(uriString)
+            }
             onNotify(context.getString(R.string.settings_manga_folder_saved))
             if (pendingSaveAfterSafPick) {
                 pendingSaveAfterSafPick = false
@@ -1180,10 +1196,15 @@ class MangaCaptureCoordinator(
                 noOverwriteTargetFile = titleChangedInEdit,
             )
         } else {
+            val targetSaveUri = if (current.mode == MangaCaptureMode.ZIP_IMPORT) {
+                current.targetTreeUriOverride.ifBlank { libraryUri }
+            } else {
+                libraryUri
+            }
             SafLibrarySaver.saveTempCbzToLibrary(
                 context = context,
                 tempCbzFile = tempFile,
-                libraryTreeUriString = libraryUri,
+                libraryTreeUriString = targetSaveUri,
                 seriesName = form.series,
                 chapterNumber = form.number,
                 conflictResolution = conflictResolution,

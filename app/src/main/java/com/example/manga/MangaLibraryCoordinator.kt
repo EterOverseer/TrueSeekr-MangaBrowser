@@ -2,6 +2,7 @@ package com.example.manga
 
 import android.content.Context
 import android.net.Uri
+import com.example.R
 import com.example.data.db.ReadingProgressEntity
 import com.example.data.repository.BrowserRepository
 import kotlinx.coroutines.CoroutineScope
@@ -23,9 +24,12 @@ data class MangaLibraryUiState(
     val isLibraryOpen: Boolean = false,
     val isScanning: Boolean = false,
     val hasValidPermission: Boolean = false,
-    val libraryFolderDisplay: String = "",
-    val converterFolderDisplay: String = "",
-    val isConverterDistinct: Boolean = false,
+    val hasWritePermission: Boolean = false,
+    val directories: List<LibraryDirectoryEntry> = emptyList(),
+    val selectedDirectoryId: String? = null,
+    val selectedDirectoryDisplayName: String = "",
+    val selectedEffectiveTreeUri: String = "",
+    val directoryErrorMessage: String? = null,
     val searchQuery: String = "",
     val seriesGroups: List<LibrarySeriesGroup> = emptyList(),
     val progressMap: Map<String, ReadingProgressEntity> = emptyMap(),
@@ -69,8 +73,14 @@ class MangaLibraryCoordinator(
     }
 
     fun openLibrary() {
-        _libraryState.update { it.copy(isLibraryOpen = true) }
-        refreshLibrary()
+        scanJob?.cancel()
+        _libraryState.update {
+            it.copy(
+                isLibraryOpen = true,
+                selectedDirectoryId = null,
+            )
+        }
+        refreshLibrary(selectDefaultOnOpen = true)
     }
 
     fun closeLibrary() {
@@ -81,35 +91,78 @@ class MangaLibraryCoordinator(
         _libraryState.update { it.copy(searchQuery = query) }
     }
 
-    fun refreshLibrary() {
+    fun selectDirectory(entryId: String) {
+        _libraryState.update {
+            it.copy(
+                selectedDirectoryId = entryId,
+                searchQuery = "",
+            )
+        }
+        refreshLibrary(selectDefaultOnOpen = false)
+    }
+
+    fun activeSelectedTreeUri(): String = _libraryState.value.selectedEffectiveTreeUri
+
+    fun refreshLibrary(
+        selectDefaultOnOpen: Boolean = false,
+        preferredSelectionId: String? = null,
+    ) {
         scanJob?.cancel()
         scanJob = scope.launch {
             val settings = repository.settings.first()
-            val libUri = settings.mangaLibraryUri
-            val convUri = settings.converterOutputUri
-            val folderDisplay = SafLibrarySaver.formatTreeDisplayName(context, libUri)
-            val convDisplay = SafLibrarySaver.formatTreeDisplayName(context, convUri)
-            val distinct = convUri.isNotBlank() && convUri != libUri
+            val syncedConfig = LibraryDirectoryManager.initializeOrSync(
+                config = settings.libraryDirectoriesConfig,
+                legacyMangaLibraryUri = settings.mangaLibraryUri,
+                legacyConverterOutputUri = settings.converterOutputUri,
+            )
+            if (syncedConfig != settings.libraryDirectoriesConfig) {
+                repository.setLibraryDirectoriesConfig(syncedConfig)
+            }
+
+            val desiredId = when {
+                !preferredSelectionId.isNullOrBlank() -> preferredSelectionId
+                selectDefaultOnOpen -> LibraryDirectoryManager.defaultEntryIdOnOpen(syncedConfig)
+                else -> _libraryState.value.selectedDirectoryId
+                    ?: LibraryDirectoryManager.defaultEntryIdOnOpen(syncedConfig)
+            }
+            val selectedEntry = LibraryDirectoryManager.resolveSelectedEntry(syncedConfig, desiredId)
+            val resolvedId = selectedEntry?.id
+            val displayName = selectedEntry?.displayName.orEmpty()
+            val effectiveUri = LibraryDirectoryManager.effectiveTreeUri(syncedConfig, resolvedId)
+
             _libraryState.update {
                 it.copy(
                     isScanning = true,
-                    libraryFolderDisplay = folderDisplay,
-                    converterFolderDisplay = convDisplay,
-                    isConverterDistinct = distinct,
+                    directories = syncedConfig.entries,
+                    selectedDirectoryId = resolvedId,
+                    selectedDirectoryDisplayName = displayName,
+                    selectedEffectiveTreeUri = effectiveUri,
+                    directoryErrorMessage = null,
                 )
             }
-            val result = CbzLibraryScanner.scanLibraries(
+
+            val result = CbzLibraryScanner.scanLibrary(
                 context = context,
-                treeUriStrings = listOf(libUri, convUri),
+                libraryTreeUriString = effectiveUri,
             )
+            val canWrite = SafLibrarySaver.hasValidTreePermission(context, effectiveUri)
+            val errorMsg = if (effectiveUri.isNotBlank() && !result.hasValidLibraryPermission) {
+                context.getString(R.string.library_directory_inaccessible)
+            } else {
+                null
+            }
+
             _libraryState.update {
                 it.copy(
                     isScanning = false,
                     hasValidPermission = result.hasValidLibraryPermission,
+                    hasWritePermission = canWrite,
+                    directories = syncedConfig.entries,
+                    selectedDirectoryId = resolvedId,
+                    selectedDirectoryDisplayName = displayName,
+                    selectedEffectiveTreeUri = effectiveUri,
+                    directoryErrorMessage = errorMsg,
                     seriesGroups = result.seriesGroups,
-                    libraryFolderDisplay = folderDisplay,
-                    converterFolderDisplay = convDisplay,
-                    isConverterDistinct = distinct,
                 )
             }
         }
@@ -231,10 +284,11 @@ class MangaLibraryCoordinator(
         val currentSession = _readerState.value.session
         if (_readerState.value.isOpen && currentSession != null) {
             scope.launch {
-                val settings = repository.settings.first()
-                val scan = CbzLibraryScanner.scanLibraries(
+                val activeTree = _libraryState.value.selectedEffectiveTreeUri
+                val sourceTree = currentSession.chapter.sourceTreeUri.ifBlank { activeTree }
+                val scan = CbzLibraryScanner.scanLibrary(
                     context = context,
-                    treeUriStrings = listOf(settings.mangaLibraryUri, settings.converterOutputUri),
+                    libraryTreeUriString = sourceTree,
                 )
                 val targetUri = updatedUri ?: currentSession.chapter.documentUri
                 for (group in scan.seriesGroups) {
