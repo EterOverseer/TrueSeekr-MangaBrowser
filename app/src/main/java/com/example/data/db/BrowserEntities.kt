@@ -1,5 +1,6 @@
 package com.example.data.db
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -13,6 +14,7 @@ data class TabEntity(
     val position: Int = 0,
     val lastAccessedAt: Long = System.currentTimeMillis(),
     val savedStateBlob: ByteArray? = null,
+    @ColumnInfo(defaultValue = "NULL") val groupId: Long? = null,
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -24,6 +26,7 @@ data class TabEntity(
             isDesktopMode == other.isDesktopMode &&
             position == other.position &&
             lastAccessedAt == other.lastAccessedAt &&
+            groupId == other.groupId &&
             savedStateBlob.contentEquals(other.savedStateBlob)
     }
 
@@ -34,10 +37,20 @@ data class TabEntity(
         result = 31 * result + isDesktopMode.hashCode()
         result = 31 * result + position
         result = 31 * result + lastAccessedAt.hashCode()
+        result = 31 * result + (groupId?.hashCode() ?: 0)
         result = 31 * result + (savedStateBlob?.contentHashCode() ?: 0)
         return result
     }
 }
+
+@Entity(tableName = "tab_groups")
+data class TabGroupEntity(
+    @PrimaryKey val id: Long,
+    val title: String,
+    val isExpanded: Boolean = true,
+    val position: Int = 0,
+    val createdAt: Long = System.currentTimeMillis(),
+)
 
 @Entity(
     tableName = "bookmarks",

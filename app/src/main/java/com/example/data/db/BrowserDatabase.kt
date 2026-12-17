@@ -10,6 +10,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 @Database(
     entities = [
         TabEntity::class,
+        TabGroupEntity::class,
         BookmarkEntity::class,
         HistoryEntity::class,
         SiteSettingEntity::class,
@@ -19,11 +20,12 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ReadingProgressEntity::class,
         CustomBlockRuleEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = false,
 )
 abstract class BrowserDatabase : RoomDatabase() {
     abstract fun tabDao(): TabDao
+    abstract fun tabGroupDao(): TabGroupDao
     abstract fun bookmarkDao(): BookmarkDao
     abstract fun historyDao(): HistoryDao
     abstract fun siteSettingDao(): SiteSettingDao
@@ -72,13 +74,32 @@ abstract class BrowserDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `tab_groups` (
+                        `id` INTEGER PRIMARY KEY NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `isExpanded` INTEGER NOT NULL,
+                        `position` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "ALTER TABLE `tabs` ADD COLUMN `groupId` INTEGER DEFAULT NULL",
+                )
+            }
+        }
+
         fun getInstance(context: Context): BrowserDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
                     context.applicationContext,
                     BrowserDatabase::class.java,
                     "trueseekr_browser.db",
-                ).addMigrations(MIGRATION_2_3, MIGRATION_3_4)
+                ).addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .fallbackToDestructiveMigration(dropAllTables = false)
                     .build()
                     .also { instance = it }

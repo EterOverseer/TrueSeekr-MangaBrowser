@@ -64,6 +64,7 @@ import com.example.browser.AdFilterListUi
 import com.example.browser.AdFilterUiState
 import com.example.browser.DownloadItemUi
 import com.example.browser.DownloadStatus
+import com.example.browser.MenuStyle
 import com.example.browser.SearchEngine
 import com.example.browser.UrlUtils
 import com.example.data.db.BookmarkEntity
@@ -532,6 +533,9 @@ fun SettingsBottomSheet(
     onRemoveCustomBlockRule: (Long) -> Unit = {},
     onTogglePopupBlocker: (Boolean) -> Unit,
     onToggleDarkTheme: (Boolean) -> Unit,
+    onSelectMenuStyle: (MenuStyle) -> Unit = {},
+    onOpenCustomLayout: () -> Unit = {},
+    onOpenCustomDesign: () -> Unit = {},
     onChooseMangaLibraryFolder: () -> Unit,
     onChooseConverterOutputFolder: () -> Unit,
     onResetConverterOutputFolder: () -> Unit,
@@ -651,6 +655,80 @@ fun SettingsBottomSheet(
                 onCheckedChange = onToggleDarkTheme,
                 testTag = "settings_dark_theme_switch",
             )
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
+
+            Text(
+                text = stringResource(R.string.settings_section_layout),
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Text(
+                text = stringResource(R.string.settings_menu_style),
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            MenuStyle.entries.forEach { style ->
+                val styleLabel = if (style == MenuStyle.CARD) {
+                    stringResource(R.string.settings_menu_style_card)
+                } else {
+                    stringResource(R.string.settings_menu_style_list)
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .clickable { onSelectMenuStyle(style) }
+                        .padding(vertical = 2.dp)
+                        .testTag("settings_menu_style_${style.id}"),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RadioButton(
+                        selected = settings.menuStyle == style,
+                        onClick = { onSelectMenuStyle(style) },
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = styleLabel,
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = onOpenCustomLayout,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_custom_layout_button"),
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.settings_custom_layout))
+                    Text(
+                        text = stringResource(R.string.settings_custom_layout_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = onOpenCustomDesign,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_custom_design_button"),
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.settings_custom_design))
+                    Text(
+                        text = stringResource(R.string.settings_custom_design_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
 

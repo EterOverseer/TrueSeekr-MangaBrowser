@@ -16,11 +16,20 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Scaffold
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -32,13 +41,17 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.browser.BrowserActionId
+import com.example.browser.BrowserBarBlock
 import com.example.browser.UrlUtils
 import com.example.manga.PageTaskStatus
 import com.example.ui.BrowserSheet
@@ -49,6 +62,8 @@ import com.example.ui.components.BrowserBottomBar
 import com.example.ui.components.BrowserMenuSheet
 import com.example.ui.components.BrowserTopBar
 import com.example.ui.components.CbzReformatDialog
+import com.example.ui.components.CustomDesignScreen
+import com.example.ui.components.CustomLayoutScreen
 import com.example.ui.components.DownloadsBottomSheet
 import com.example.ui.components.HistoryBottomSheet
 import com.example.ui.components.MangaCaptureDialog
@@ -59,6 +74,7 @@ import com.example.ui.components.QuickConverterDialog
 import com.example.ui.components.SeriesEditDialog
 import com.example.ui.components.SettingsBottomSheet
 import com.example.ui.components.ShieldDetailsSheet
+import com.example.ui.components.TabStripBar
 import com.example.ui.components.TabsBottomSheet
 import com.example.ui.components.WebContentViewport
 import com.example.ui.components.WebLongPressSheet
@@ -268,7 +284,13 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
 
     // System back: close sheet -> exit address edit -> go back in WebView
     BackHandler(enabled = state.activeSheet != BrowserSheet.NONE) {
-        viewModel.closeSheet()
+        if (state.activeSheet == BrowserSheet.CUSTOM_LAYOUT ||
+            state.activeSheet == BrowserSheet.CUSTOM_DESIGN
+        ) {
+            viewModel.openSheet(BrowserSheet.SETTINGS)
+        } else {
+            viewModel.closeSheet()
+        }
     }
     BackHandler(enabled = state.activeSheet == BrowserSheet.NONE && isEditingAddress) {
         keyboardController?.hide()
@@ -286,69 +308,158 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
 
     val activeTab = state.activeTab
     val activeUrl = activeTab?.url ?: UrlUtils.HOME_URL
+    val isHomePage = UrlUtils.isHomeUrl(activeUrl)
+    val barDesign = state.settings.barDesignConfig
+    val customLayout = state.settings.customLayoutConfig
 
-    Scaffold(
-        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-        topBar = {
-            BrowserTopBar(
-                currentUrl = activeUrl,
-                pageTitle = activeTab?.title.orEmpty(),
-                isLoading = state.activeLiveState.isLoading,
-                progress = state.activeLiveState.progress,
-                isBookmarked = state.isCurrentPageBookmarked,
-                isAdBlockActive = state.isAdBlockEnabledForCurrentSite,
-                isDesktopMode = activeTab?.isDesktopMode ?: false,
-                hasSslError = state.activeLiveState.sslFailure != null,
-                isEditingAddress = isEditingAddress,
-                onAddressFocusChange = { editing -> isEditingAddress = editing },
-                onSubmitAddress = { input -> viewModel.submitOmnibox(input) },
-                onShieldClick = { viewModel.openSheet(BrowserSheet.SHIELD) },
-                onBookmarkToggle = { viewModel.toggleBookmarkForCurrentPage() },
-                onReloadOrStop = { viewModel.reloadOrStop() },
-            )
-        },
-        bottomBar = {
-            val jobActive = mangaState.isJobActiveInBackground
-            val progressText = if (jobActive && mangaState.pageTasks.isNotEmpty()) {
-                val done = mangaState.pageTasks.count { it.status == PageTaskStatus.SUCCEEDED }
-                androidx.compose.ui.res.stringResource(
-                    R.string.manga_save_running_badge,
-                    done,
-                    mangaState.pageTasks.size,
-                )
-            } else {
-                null
+    val executeBrowserAction: (String) -> Unit = { actionId ->
+        val wasMenuOpen = state.activeSheet == BrowserSheet.MENU
+        when (BrowserActionId.fromId(actionId)) {
+            BrowserActionId.BACK -> {
+                if (wasMenuOpen) viewModel.closeSheet()
+                viewModel.goBack()
             }
-            BrowserBottomBar(
-                canGoBack = state.activeLiveState.canGoBack && !UrlUtils.isHomeUrl(activeUrl),
-                canGoForward = state.activeLiveState.canGoForward && !UrlUtils.isHomeUrl(activeUrl),
-                canSaveManga = UrlUtils.isHttpOrHttps(activeUrl),
-                mangaJobActive = jobActive,
-                mangaJobProgressText = progressText,
-                tabCount = state.tabs.size.coerceAtLeast(1),
-                onBack = { viewModel.goBack() },
-                onForward = { viewModel.goForward() },
-                onHome = {
-                    isEditingAddress = false
-                    viewModel.goHome()
-                },
-                onSaveMangaClick = { viewModel.openMangaCapture() },
-                onTabsClick = { viewModel.openSheet(BrowserSheet.TABS) },
-                onMenuClick = { viewModel.openSheet(BrowserSheet.MENU) },
-            )
-        },
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
-        ) {
+            BrowserActionId.FORWARD -> {
+                if (wasMenuOpen) viewModel.closeSheet()
+                viewModel.goForward()
+            }
+            BrowserActionId.HOME -> {
+                isEditingAddress = false
+                if (wasMenuOpen) viewModel.closeSheet()
+                viewModel.goHome()
+            }
+            BrowserActionId.SAVE_MANGA -> {
+                viewModel.closeSheet()
+                viewModel.openMangaCapture()
+            }
+            BrowserActionId.TABS -> viewModel.openSheet(BrowserSheet.TABS)
+            BrowserActionId.MENU -> viewModel.openSheet(BrowserSheet.MENU)
+            BrowserActionId.LIBRARY -> viewModel.openMangaLibrary()
+            BrowserActionId.BOOKMARKS -> viewModel.openSheet(BrowserSheet.BOOKMARKS)
+            BrowserActionId.HISTORY -> viewModel.openSheet(BrowserSheet.HISTORY)
+            BrowserActionId.DOWNLOADS -> viewModel.openSheet(BrowserSheet.DOWNLOADS)
+            BrowserActionId.DESKTOP_MODE -> {
+                viewModel.toggleDesktopMode()
+                if (wasMenuOpen) viewModel.closeSheet()
+            }
+            BrowserActionId.ADBLOCK -> viewModel.openSheet(BrowserSheet.SHIELD)
+            BrowserActionId.NEW_TAB -> {
+                isEditingAddress = false
+                viewModel.openNewTab()
+            }
+            BrowserActionId.RELOAD -> {
+                if (wasMenuOpen) viewModel.closeSheet()
+                viewModel.reloadOrStop()
+            }
+            BrowserActionId.SETTINGS -> viewModel.openSheet(BrowserSheet.SETTINGS)
+            null -> Unit
+        }
+    }
+
+    val renderBarBlock: @Composable (BrowserBarBlock, Boolean, Int, Int) -> Unit =
+        { block, isBottomZone, index, totalInZone ->
+            when (block) {
+                BrowserBarBlock.TAB_STRIP -> {
+                    TabStripBar(
+                        entries = state.tabStripEntries,
+                        allTabs = state.tabs,
+                        activeTabId = state.activeTabId,
+                        showTopDivider = isBottomZone && index == 0,
+                        showBottomDivider = !isBottomZone && index == totalInZone - 1,
+                        onSelectTab = { viewModel.switchTab(it) },
+                        onCloseTab = { viewModel.closeTab(it) },
+                        onNewTab = { viewModel.openNewTab() },
+                        onToggleGroupExpanded = { viewModel.toggleTabGroupExpanded(it) },
+                        onRenameGroup = { gid, title -> viewModel.renameTabGroup(gid, title) },
+                        onUngroup = { viewModel.ungroupTabs(it) },
+                        onCloseGroup = { viewModel.closeTabGroup(it) },
+                        onApplyDrop = { draggedId, action ->
+                            viewModel.applyTabStripDrop(draggedId, action)
+                        },
+                    )
+                }
+
+                BrowserBarBlock.ADDRESS_BAR -> {
+                    BrowserTopBar(
+                        currentUrl = activeUrl,
+                        pageTitle = activeTab?.title.orEmpty(),
+                        isLoading = state.activeLiveState.isLoading,
+                        progress = state.activeLiveState.progress,
+                        isBookmarked = state.isCurrentPageBookmarked,
+                        isAdBlockActive = state.isAdBlockEnabledForCurrentSite,
+                        isDesktopMode = activeTab?.isDesktopMode ?: false,
+                        hasSslError = state.activeLiveState.sslFailure != null,
+                        isEditingAddress = isEditingAddress,
+                        isInBottomZone = isBottomZone,
+                        onAddressFocusChange = { editing -> isEditingAddress = editing },
+                        onSubmitAddress = { input -> viewModel.submitOmnibox(input) },
+                        onShieldClick = { viewModel.openSheet(BrowserSheet.SHIELD) },
+                        onBookmarkToggle = { viewModel.toggleBookmarkForCurrentPage() },
+                        onReloadOrStop = { viewModel.reloadOrStop() },
+                    )
+                }
+
+                BrowserBarBlock.BUTTON_BAR -> {
+                    val jobActive = mangaState.isJobActiveInBackground
+                    val progressText = if (jobActive && mangaState.pageTasks.isNotEmpty()) {
+                        val done = mangaState.pageTasks.count { it.status == PageTaskStatus.SUCCEEDED }
+                        androidx.compose.ui.res.stringResource(
+                            R.string.manga_save_running_badge,
+                            done,
+                            mangaState.pageTasks.size,
+                        )
+                    } else {
+                        null
+                    }
+                    BrowserBottomBar(
+                        buttonIds = customLayout.bottomBarIds,
+                        isHome = isHomePage,
+                        isLoading = state.activeLiveState.isLoading,
+                        canGoBack = state.activeLiveState.canGoBack && !isHomePage,
+                        canGoForward = state.activeLiveState.canGoForward && !isHomePage,
+                        canSaveManga = UrlUtils.isHttpOrHttps(activeUrl),
+                        mangaJobActive = jobActive,
+                        mangaJobProgressText = progressText,
+                        isDesktopMode = activeTab?.isDesktopMode ?: false,
+                        isAdBlockActive = state.isAdBlockEnabledForCurrentSite,
+                        tabCount = state.tabs.size.coerceAtLeast(1),
+                        showBottomDivider = isBottomZone && index < totalInZone - 1,
+                        onExecuteAction = executeBrowserAction,
+                    )
+                }
+            }
+        }
+
+    val bottomZoneInsets = if (barDesign.hasBottomAddressBar) {
+        WindowInsets.navigationBars.union(WindowInsets.ime)
+    } else {
+        WindowInsets.navigationBars
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Top Zone Bars (strictly above WebView)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding(),
+            ) {
+                barDesign.topBars.forEachIndexed { idx, block ->
+                    renderBarBlock(block, false, idx, barDesign.topBars.size)
+                }
+            }
+
             PopupBlockedBanner(
                 blockedEvent = state.activeLiveState.lastBlockedEvent,
                 onAllowOnce = { viewModel.allowBlockedOnce() },
                 onDismiss = { viewModel.dismissBlockedBanner() },
             )
 
+            // WebView Viewport occupies middle space strictly between Top and Bottom zones
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -372,7 +483,26 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
                     onRetryPage = { viewModel.reloadOrStop() },
                 )
             }
+
+            // Bottom Zone Bars (strictly below WebView; moves above IME when address bar is bottom)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .windowInsetsPadding(bottomZoneInsets),
+            ) {
+                barDesign.bottomBars.forEachIndexed { idx, block ->
+                    renderBarBlock(block, true, idx, barDesign.bottomBars.size)
+                }
+            }
         }
+
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = 64.dp),
+        )
     }
 
     when (state.activeSheet) {
@@ -380,26 +510,34 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
 
         BrowserSheet.TABS -> TabsBottomSheet(
             tabs = state.tabs,
+            tabSheetEntries = state.tabSheetEntries,
             activeTabId = state.activeTabId,
             onSelectTab = { viewModel.switchTab(it) },
             onCloseTab = { viewModel.closeTab(it) },
             onNewTab = { viewModel.openNewTab() },
+            onToggleGroupExpanded = { viewModel.toggleTabGroupExpanded(it) },
+            onRenameGroup = { gid, title -> viewModel.renameTabGroup(gid, title) },
+            onUngroup = { viewModel.ungroupTabs(it) },
+            onCloseGroup = { viewModel.closeTabGroup(it) },
             onDismiss = { viewModel.closeSheet() },
         )
 
         BrowserSheet.MENU -> BrowserMenuSheet(
+            menuStyle = state.settings.menuStyle,
+            menuActionIds = customLayout.menuIds,
             currentUrl = activeUrl,
             isBookmarked = state.isCurrentPageBookmarked,
             isDesktopMode = activeTab?.isDesktopMode ?: false,
             isGlobalAdBlockEnabled = state.settings.globalAdBlockEnabled,
             isSiteAdBlockEnabled = state.isAdBlockEnabledForCurrentSite,
+            blockedAdsCount = state.activeLiveState.blockedAdCount,
+            blockedPopupsCount = state.activeLiveState.blockedPopupCount,
             mangaJobActive = mangaState.isJobActiveInBackground,
-            onSaveMangaClick = { viewModel.openMangaCapture() },
-            onOpenLibraryClick = { viewModel.openMangaLibrary() },
-            onToggleBookmark = { viewModel.toggleBookmarkForCurrentPage() },
-            onOpenSheet = { sheet -> viewModel.openSheet(sheet) },
-            onToggleDesktopMode = { viewModel.toggleDesktopMode() },
+            onExecuteAction = executeBrowserAction,
+            onAddCurrentBookmark = { viewModel.addBookmarkForCurrentPage() },
+            onToggleGlobalAdBlock = { enabled -> viewModel.setGlobalAdBlockEnabled(enabled) },
             onToggleSiteAdBlock = { enabled -> viewModel.toggleSiteAdBlock(enabled) },
+            onOpenShieldDetails = { viewModel.openSheet(BrowserSheet.SHIELD) },
             onDismiss = { viewModel.closeSheet() },
         )
 
@@ -455,6 +593,9 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
             onRemoveCustomBlockRule = { ruleId -> viewModel.removeCustomBlockRule(ruleId) },
             onTogglePopupBlocker = { enabled -> viewModel.setPopupBlockerEnabled(enabled) },
             onToggleDarkTheme = { enabled -> viewModel.setDarkThemeEnabled(enabled) },
+            onSelectMenuStyle = { style -> viewModel.setMenuStyle(style) },
+            onOpenCustomLayout = { viewModel.openSheet(BrowserSheet.CUSTOM_LAYOUT) },
+            onOpenCustomDesign = { viewModel.openSheet(BrowserSheet.CUSTOM_DESIGN) },
             onChooseMangaLibraryFolder = { viewModel.requestSafFolderPicker() },
             onChooseConverterOutputFolder = { viewModel.requestConverterOutputFolderPicker() },
             onResetConverterOutputFolder = { viewModel.resetConverterOutputFolder() },
@@ -464,11 +605,29 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
             onClearAllData = { viewModel.clearAllBrowsingData() },
             onDismiss = { viewModel.closeSheet() },
         )
+
+        BrowserSheet.CUSTOM_LAYOUT -> CustomLayoutScreen(
+            config = state.settings.customLayoutConfig,
+            onUpdateConfig = { next -> viewModel.saveCustomLayoutConfig(next) },
+            onResetDefault = { viewModel.resetCustomLayoutConfig() },
+            onBack = { viewModel.openSheet(BrowserSheet.SETTINGS) },
+        )
+
+        BrowserSheet.CUSTOM_DESIGN -> CustomDesignScreen(
+            initialConfig = state.settings.barDesignConfig,
+            onSave = { next ->
+                viewModel.saveBarDesignConfig(next)
+                viewModel.openSheet(BrowserSheet.SETTINGS)
+            },
+            onCancel = { viewModel.openSheet(BrowserSheet.SETTINGS) },
+        )
     }
 
     if (libraryState.isLibraryOpen && !readerState.isOpen) {
         MangaLibraryScreen(
             state = libraryState,
+            isGridView = state.settings.libraryGridView,
+            onToggleViewMode = { grid -> viewModel.setLibraryGridView(grid) },
             quickConverterState = quickConverterState,
             seriesEditState = seriesEditState,
             cbzReformatState = cbzReformatState,

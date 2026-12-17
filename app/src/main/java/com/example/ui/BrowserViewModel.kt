@@ -17,16 +17,25 @@ import com.example.browser.AdFilterUiState
 import com.example.browser.AddFilterResult
 import com.example.browser.BlockReason
 import com.example.browser.BlockedEvent
+import com.example.browser.BrowserBarDesignConfig
+import com.example.browser.BrowserCustomLayoutConfig
+import com.example.browser.BrowserCustomLayoutManager
 import com.example.browser.BrowserWebViewFactory
 import com.example.browser.DownloadController
 import com.example.browser.DownloadItemUi
 import com.example.browser.EnqueueDownloadResult
+import com.example.browser.MenuStyle
 import com.example.browser.NavigationDecision
 import com.example.browser.PageErrorInfo
 import com.example.browser.PopupRedirectGuard
 import com.example.browser.SearchEngine
 import com.example.browser.SslFailureInfo
+import com.example.browser.TabGroupManager
 import com.example.browser.TabRuntime
+import com.example.browser.TabSheetEntry
+import com.example.browser.TabStripDropAction
+import com.example.browser.TabStripEntry
+import com.example.browser.TabWorkspaceState
 import com.example.browser.UrlSchemeKind
 import com.example.browser.UrlUtils
 import com.example.browser.WebLongPressMenuSpec
@@ -41,6 +50,7 @@ import com.example.data.db.HistoryEntity
 import com.example.data.db.MangaTagEntity
 import com.example.data.db.SeriesPresetEntity
 import com.example.data.db.TabEntity
+import com.example.data.db.TabGroupEntity
 import com.example.data.prefs.BrowserPreferences
 import com.example.data.prefs.BrowserSettingsState
 import com.example.data.repository.BrowserRepository
@@ -89,6 +99,8 @@ enum class BrowserSheet {
     DOWNLOADS,
     SHIELD,
     SETTINGS,
+    CUSTOM_LAYOUT,
+    CUSTOM_DESIGN,
 }
 
 data class TabLiveState(
@@ -106,6 +118,9 @@ data class TabLiveState(
 data class BrowserUiState(
     val initialized: Boolean = false,
     val tabs: List<TabEntity> = emptyList(),
+    val tabGroups: List<TabGroupEntity> = emptyList(),
+    val tabStripEntries: List<TabStripEntry> = emptyList(),
+    val tabSheetEntries: List<TabSheetEntry> = emptyList(),
     val activeTabId: Long = -1L,
     val activeTab: TabEntity? = null,
     val activeLiveState: TabLiveState = TabLiveState(),
@@ -247,14 +262,21 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     private var blockedEventCounter = 0L
 
+    private val tabWorkspaceFlow = combine(
+        repository.tabs,
+        repository.tabGroups,
+    ) { tabs, groups ->
+        TabGroupManager.normalize(tabs, groups)
+    }
+
     private val baseStateFlow = combine(
         initializedFlow,
-        repository.tabs,
+        tabWorkspaceFlow,
         repository.activeTabId,
         liveStatesFlow,
         repository.settings,
-    ) { initialized, tabs, activeTabId, liveMap, settings ->
-        BaseTuple(initialized, tabs, activeTabId, liveMap, settings)
+    ) { initialized, workspace, activeTabId, liveMap, settings ->
+        BaseTuple(initialized, workspace, activeTabId, liveMap, settings)
     }
 
     private val auxStateFlow = combine(
@@ -268,12 +290,15 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     val uiState: StateFlow<BrowserUiState> = combine(baseStateFlow, auxStateFlow) { base, aux ->
+        val workspace = base.workspace
+        val tabs = workspace.tabs
+        val groups = workspace.groups
         val resolvedActiveId = when {
-            base.tabs.any { it.id == base.activeTabId } -> base.activeTabId
-            base.tabs.isNotEmpty() -> base.tabs.first().id
+            tabs.any { it.id == base.activeTabId } -> base.activeTabId
+            tabs.isNotEmpty() -> tabs.first().id
             else -> -1L
         }
-        val activeTab = base.tabs.firstOrNull { it.id == resolvedActiveId }
+        val activeTab = tabs.firstOrNull { it.id == resolvedActiveId }
         val activeLive = liveMapOrDefault(base.liveMap, resolvedActiveId)
         val currentUrl = activeTab?.url.orEmpty()
         val isBookmarked =
@@ -287,7 +312,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
         BrowserUiState(
             initialized = base.initialized,
-            tabs = base.tabs,
+            tabs = tabs,
+            tabGroups = groups,
+            tabStripEntries = TabGroupManager.buildStripEntries(workspace, resolvedActiveId),
+            tabSheetEntries = TabGroupManager.buildSheetEntries(workspace, resolvedActiveId),
             activeTabId = resolvedActiveId,
             activeTab = activeTab,
             activeLiveState = activeLive,
@@ -557,8 +585,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     fun closeTab(tabId: Long) {
         viewModelScope.launch {
-            val currentTabs = uiState.value.tabs
-            val remaining = currentTabs.filter { it.id != tabId }
+            val currentTabs = repository.getTabsOnce()
+            val currentGroups = repository.getTabGroupsOnce()
 
             webViews.remove(tabId)?.apply {
                 stopLoading()
@@ -566,9 +594,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             }
             runtimes.remove(tabId)
             liveStatesFlow.update { it - tabId }
-            repository.deleteTab(tabId)
 
-            if (remaining.isEmpty()) {
+            val remainingRaw = currentTabs.filterNot { it.id == tabId }
+            val normalized = TabGroupManager.normalize(remainingRaw, currentGroups)
+            if (normalized.tabs.isEmpty()) {
                 val homeUrl = resolveHomeDestination(uiState.value.settings.homepageUrl)
                 val replacement = TabEntity(
                     id = System.currentTimeMillis(),
@@ -576,10 +605,108 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     title = appContext.getString(R.string.tabs_home_title),
                     position = 0,
                 )
-                repository.upsertTab(replacement)
+                repository.saveTabWorkspace(
+                    state = TabWorkspaceState(tabs = listOf(replacement), groups = emptyList()),
+                    deletedTabIds = listOf(tabId),
+                )
                 repository.setActiveTabId(replacement.id)
-            } else if (uiState.value.activeTabId == tabId) {
-                repository.setActiveTabId(remaining.last().id)
+            } else {
+                repository.saveTabWorkspace(
+                    state = normalized,
+                    deletedTabIds = listOf(tabId),
+                )
+                if (uiState.value.activeTabId == tabId) {
+                    repository.setActiveTabId(normalized.tabs.last().id)
+                }
+            }
+        }
+    }
+
+    fun applyTabStripDrop(draggedTabId: Long, action: TabStripDropAction) {
+        viewModelScope.launch {
+            val currentState = TabWorkspaceState(
+                tabs = repository.getTabsOnce(),
+                groups = repository.getTabGroupsOnce(),
+            )
+            val next = TabGroupManager.applyStripDrop(
+                state = currentState,
+                draggedTabId = draggedTabId,
+                action = action,
+                defaultGroupNameProvider = { num ->
+                    appContext.getString(R.string.tab_group_default_name, num)
+                },
+            )
+            repository.saveTabWorkspace(next)
+        }
+    }
+
+    fun toggleTabGroupExpanded(groupId: Long) {
+        viewModelScope.launch {
+            val currentState = TabWorkspaceState(
+                tabs = repository.getTabsOnce(),
+                groups = repository.getTabGroupsOnce(),
+            )
+            val next = TabGroupManager.toggleGroupExpanded(currentState, groupId)
+            repository.saveTabWorkspace(next)
+        }
+    }
+
+    fun renameTabGroup(groupId: Long, newTitle: String) {
+        viewModelScope.launch {
+            val currentState = TabWorkspaceState(
+                tabs = repository.getTabsOnce(),
+                groups = repository.getTabGroupsOnce(),
+            )
+            val next = TabGroupManager.renameGroup(currentState, groupId, newTitle)
+            repository.saveTabWorkspace(next)
+        }
+    }
+
+    fun ungroupTabs(groupId: Long) {
+        viewModelScope.launch {
+            val currentState = TabWorkspaceState(
+                tabs = repository.getTabsOnce(),
+                groups = repository.getTabGroupsOnce(),
+            )
+            val next = TabGroupManager.ungroup(currentState, groupId)
+            repository.saveTabWorkspace(next)
+        }
+    }
+
+    fun closeTabGroup(groupId: Long) {
+        viewModelScope.launch {
+            val currentState = TabWorkspaceState(
+                tabs = repository.getTabsOnce(),
+                groups = repository.getTabGroupsOnce(),
+            )
+            val (next, closedTabIds) = TabGroupManager.closeGroup(currentState, groupId)
+            closedTabIds.forEach { tid ->
+                webViews.remove(tid)?.apply {
+                    stopLoading()
+                    destroy()
+                }
+                runtimes.remove(tid)
+            }
+            liveStatesFlow.update { map -> map - closedTabIds.toSet() }
+
+            if (next.tabs.isEmpty()) {
+                val homeUrl = resolveHomeDestination(uiState.value.settings.homepageUrl)
+                val replacement = TabEntity(
+                    id = System.currentTimeMillis(),
+                    url = homeUrl,
+                    title = appContext.getString(R.string.tabs_home_title),
+                    position = 0,
+                )
+                repository.saveTabWorkspace(
+                    state = TabWorkspaceState(tabs = listOf(replacement), groups = emptyList()),
+                    deletedTabIds = closedTabIds,
+                )
+                repository.setActiveTabId(replacement.id)
+            } else {
+                repository.saveTabWorkspace(next, deletedTabIds = closedTabIds)
+                if (uiState.value.activeTabId in closedTabIds) {
+                    repository.setActiveTabId(next.tabs.last().id)
+                }
             }
         }
     }
@@ -609,6 +736,16 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             val added = repository.toggleBookmark(active.url, active.title)
             val msgRes = if (added) R.string.bookmarks_added else R.string.bookmarks_removed
+            _events.tryEmit(BrowserUiEvent.ShowMessage(appContext.getString(msgRes)))
+        }
+    }
+
+    fun addBookmarkForCurrentPage() {
+        val active = uiState.value.activeTab ?: return
+        if (!UrlUtils.isHttpOrHttps(active.url)) return
+        viewModelScope.launch {
+            val added = repository.addBookmarkIfMissing(active.url, active.title)
+            val msgRes = if (added) R.string.bookmarks_added else R.string.long_press_already_bookmarked
             _events.tryEmit(BrowserUiEvent.ShowMessage(appContext.getString(msgRes)))
         }
     }
@@ -762,6 +899,34 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     fun setDarkThemeEnabled(enabled: Boolean) {
         viewModelScope.launch { repository.setDarkThemeEnabled(enabled) }
+    }
+
+    fun setMenuStyle(style: MenuStyle) {
+        viewModelScope.launch { repository.setMenuStyle(style) }
+    }
+
+    fun saveCustomLayoutConfig(config: BrowserCustomLayoutConfig) {
+        viewModelScope.launch {
+            repository.setCustomLayoutConfig(BrowserCustomLayoutManager().sanitize(config))
+        }
+    }
+
+    fun resetCustomLayoutConfig() {
+        viewModelScope.launch {
+            repository.setCustomLayoutConfig(BrowserCustomLayoutManager().resetToDefaults())
+        }
+    }
+
+    fun saveBarDesignConfig(config: BrowserBarDesignConfig) {
+        viewModelScope.launch {
+            repository.setBarDesignConfig(BrowserBarDesignConfig.sanitize(config))
+        }
+    }
+
+    fun setLibraryGridView(isGrid: Boolean) {
+        viewModelScope.launch {
+            repository.setLibraryGridView(isGrid)
+        }
     }
 
     fun clearHistory(showToast: Boolean = true) {
@@ -1464,7 +1629,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     private data class BaseTuple(
         val initialized: Boolean,
-        val tabs: List<TabEntity>,
+        val workspace: TabWorkspaceState,
         val activeTabId: Long,
         val liveMap: Map<Long, TabLiveState>,
         val settings: BrowserSettingsState,

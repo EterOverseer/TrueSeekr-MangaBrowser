@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import android.graphics.BitmapFactory
+import android.util.LruCache
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
@@ -16,11 +17,16 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -33,26 +39,33 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.FolderZip
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.LibraryBooks
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -77,9 +90,47 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 
+private object CoverBitmapCache {
+    private val cache = LruCache<String, ImageBitmap>(72)
+
+    fun get(key: String): ImageBitmap? = synchronized(cache) { cache.get(key) }
+
+    fun put(key: String, bitmap: ImageBitmap) {
+        synchronized(cache) {
+            cache.put(key, bitmap)
+        }
+    }
+
+    fun decodeSampled(file: File, targetSizePx: Int): ImageBitmap? {
+        return try {
+            val bounds = BitmapFactory.Options().apply {
+                inJustDecodeBounds = true
+            }
+            BitmapFactory.decodeFile(file.absolutePath, bounds)
+            val width = bounds.outWidth
+            val height = bounds.outHeight
+            if (width <= 0 || height <= 0) return null
+
+            var sampleSize = 1
+            while ((width / sampleSize) > targetSizePx * 2 && (height / sampleSize) > targetSizePx * 2) {
+                sampleSize *= 2
+            }
+            val decodeOpts = BitmapFactory.Options().apply {
+                inSampleSize = sampleSize.coerceAtLeast(1)
+            }
+            BitmapFactory.decodeFile(file.absolutePath, decodeOpts)?.asImageBitmap()
+        } catch (_: Throwable) {
+            null
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MangaLibraryScreen(
     state: MangaLibraryUiState,
+    isGridView: Boolean,
+    onToggleViewMode: (Boolean) -> Unit,
     quickConverterState: QuickConverterUiState,
     seriesEditState: SeriesEditUiState,
     cbzReformatState: CbzReformatUiState,
@@ -100,6 +151,7 @@ fun MangaLibraryScreen(
     }
 
     val expandedSeries = remember { mutableStateMapOf<String, Boolean>() }
+    var selectedGridSeriesFolder by remember { mutableStateOf<String?>(null) }
     val filteredGroups = remember(state.seriesGroups, state.searchQuery) {
         val q = state.searchQuery.trim()
         if (q.isEmpty()) {
@@ -156,6 +208,28 @@ fun MangaLibraryScreen(
                         .weight(1f)
                         .padding(horizontal = 4.dp),
                 )
+
+                IconButton(
+                    onClick = { onToggleViewMode(!isGridView) },
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("library_view_toggle_button"),
+                ) {
+                    Icon(
+                        imageVector = if (isGridView) {
+                            Icons.Rounded.ViewAgenda
+                        } else {
+                            Icons.Rounded.GridView
+                        },
+                        contentDescription = stringResource(
+                            if (isGridView) {
+                                R.string.library_view_list
+                            } else {
+                                R.string.library_view_grid
+                            },
+                        ),
+                    )
+                }
 
                 IconButton(
                     onClick = onChooseFolder,
@@ -475,6 +549,29 @@ fun MangaLibraryScreen(
                     )
                 }
 
+                isGridView -> {
+                    LazyVerticalGrid(
+                        columns = GridCells.Adaptive(minSize = 148.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .testTag("library_series_grid"),
+                    ) {
+                        gridItems(
+                            items = filteredGroups,
+                            key = { it.seriesFolder.ifEmpty { "__root__" } },
+                        ) { group ->
+                            SeriesGridCard(
+                                group = group,
+                                onClick = { selectedGridSeriesFolder = group.seriesFolder },
+                            )
+                        }
+                    }
+                }
+
                 else -> {
                     LazyColumn(
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
@@ -488,7 +585,7 @@ fun MangaLibraryScreen(
                             items = filteredGroups,
                             key = { it.seriesFolder.ifEmpty { "__root__" } },
                         ) { group ->
-                            val isExpanded = expandedSeries[group.seriesFolder] ?: true
+                            val isExpanded = expandedSeries[group.seriesFolder] ?: false
                             SeriesGroupCard(
                                 group = group,
                                 expanded = isExpanded,
@@ -506,6 +603,144 @@ fun MangaLibraryScreen(
                     }
                 }
             }
+        }
+    }
+
+    val selectedGridGroup = remember(selectedGridSeriesFolder, filteredGroups, state.seriesGroups) {
+        val key = selectedGridSeriesFolder ?: return@remember null
+        filteredGroups.firstOrNull { it.seriesFolder == key }
+            ?: state.seriesGroups.firstOrNull { it.seriesFolder == key }
+    }
+    if (selectedGridGroup != null) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { selectedGridSeriesFolder = null },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surface,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CoverThumbnailBox(
+                        coverFile = selectedGridGroup.coverFile,
+                        targetSizePx = 220,
+                        modifier = Modifier
+                            .width(58.dp)
+                            .aspectRatio(0.72f),
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = selectedGridGroup.displayTitle,
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = stringResource(
+                                R.string.library_chapter_count,
+                                selectedGridGroup.chapters.size,
+                            ),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            onEditSeries(selectedGridGroup)
+                        },
+                        modifier = Modifier.minimumInteractiveComponentSize(),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Edit,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(stringResource(R.string.library_edit_series))
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
+                Spacer(modifier = Modifier.height(8.dp))
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 420.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(
+                        items = selectedGridGroup.chapters,
+                        key = { it.chapterKey },
+                    ) { chapter ->
+                        ChapterRowCard(
+                            chapter = chapter,
+                            progress = state.progressMap[chapter.chapterKey],
+                            onReadClick = {
+                                selectedGridSeriesFolder = null
+                                onOpenChapter(chapter, selectedGridGroup.chapters)
+                            },
+                            onEditClick = { onEditChapterInfo(chapter) },
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun SeriesGridCard(
+    group: LibrarySeriesGroup,
+    onClick: () -> Unit,
+) {
+    val cardBorder = if (group.hasNumberedChapters) {
+        BorderStroke(2.dp, SeriesYellowBorder)
+    } else {
+        BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+    }
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = cardBorder,
+        tonalElevation = 2.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .testTag("library_grid_card_${group.displayTitle}"),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth().padding(8.dp)) {
+            CoverThumbnailBox(
+                coverFile = group.coverFile,
+                targetSizePx = 380,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(0.72f),
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = group.displayTitle,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = stringResource(R.string.library_chapter_count, group.chapters.size),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+            )
         }
     }
 }
@@ -730,22 +965,36 @@ private fun ChapterRowCard(
 private fun CoverThumbnailBox(
     coverFile: File?,
     modifier: Modifier = Modifier,
+    targetSizePx: Int = 320,
 ) {
+    val cacheKey = remember(coverFile?.absolutePath, coverFile?.lastModified(), targetSizePx) {
+        if (coverFile == null) "" else "${coverFile.absolutePath}:${coverFile.lastModified()}:$targetSizePx"
+    }
+    val cachedImmediately = remember(cacheKey) {
+        if (cacheKey.isEmpty()) null else CoverBitmapCache.get(cacheKey)
+    }
+
     val coverBitmap by produceState<ImageBitmap?>(
-        initialValue = null,
-        key1 = coverFile?.absolutePath,
-        key2 = coverFile?.lastModified(),
+        initialValue = cachedImmediately,
+        key1 = cacheKey,
     ) {
-        value = if (coverFile != null && coverFile.exists()) {
-            withContext(Dispatchers.IO) {
-                try {
-                    BitmapFactory.decodeFile(coverFile.absolutePath)?.asImageBitmap()
-                } catch (_: Throwable) {
-                    null
+        if (cacheKey.isEmpty() || coverFile == null) {
+            value = null
+            return@produceState
+        }
+        val hit = CoverBitmapCache.get(cacheKey)
+        if (hit != null) {
+            value = hit
+            return@produceState
+        }
+        value = withContext(Dispatchers.IO) {
+            if (!coverFile.exists()) {
+                null
+            } else {
+                CoverBitmapCache.decodeSampled(coverFile, targetSizePx)?.also { decoded ->
+                    CoverBitmapCache.put(cacheKey, decoded)
                 }
             }
-        } else {
-            null
         }
     }
 

@@ -23,6 +23,9 @@ interface TabDao {
     @Query("DELETE FROM tabs WHERE id = :tabId")
     suspend fun deleteById(tabId: Long)
 
+    @Query("DELETE FROM tabs WHERE id IN (:tabIds)")
+    suspend fun deleteByIds(tabIds: List<Long>)
+
     @Query("UPDATE tabs SET url = :url, title = :title, lastAccessedAt = :lastAccessedAt, savedStateBlob = :savedStateBlob WHERE id = :tabId")
     suspend fun updateState(
         tabId: Long,
@@ -34,6 +37,27 @@ interface TabDao {
 
     @Query("UPDATE tabs SET isDesktopMode = :isDesktopMode WHERE id = :tabId")
     suspend fun updateDesktopMode(tabId: Long, isDesktopMode: Boolean)
+}
+
+@Dao
+interface TabGroupDao {
+    @Query("SELECT * FROM tab_groups ORDER BY position ASC, id ASC")
+    fun observeAll(): Flow<List<TabGroupEntity>>
+
+    @Query("SELECT * FROM tab_groups ORDER BY position ASC, id ASC")
+    suspend fun getAllOnce(): List<TabGroupEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(group: TabGroupEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(groups: List<TabGroupEntity>)
+
+    @Query("DELETE FROM tab_groups WHERE id = :groupId")
+    suspend fun deleteById(groupId: Long)
+
+    @Query("DELETE FROM tab_groups")
+    suspend fun clearAll()
 }
 
 @Dao

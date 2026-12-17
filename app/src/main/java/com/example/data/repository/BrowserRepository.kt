@@ -1,7 +1,11 @@
 package com.example.data.repository
 
 import com.example.browser.AdBlockEngine
+import com.example.browser.BrowserBarDesignConfig
+import com.example.browser.BrowserCustomLayoutConfig
+import com.example.browser.MenuStyle
 import com.example.browser.SearchEngine
+import com.example.browser.TabWorkspaceState
 import com.example.browser.UrlUtils
 import com.example.data.db.BookmarkEntity
 import com.example.data.db.BrowserDatabase
@@ -13,6 +17,7 @@ import com.example.data.db.ReadingProgressEntity
 import com.example.data.db.SeriesPresetEntity
 import com.example.data.db.SiteSettingEntity
 import com.example.data.db.TabEntity
+import com.example.data.db.TabGroupEntity
 import com.example.data.prefs.BrowserPreferences
 import com.example.data.prefs.BrowserSettingsState
 import kotlinx.coroutines.flow.Flow
@@ -23,6 +28,7 @@ class BrowserRepository(
     private val preferences: BrowserPreferences,
 ) {
     private val tabDao = database.tabDao()
+    private val tabGroupDao = database.tabGroupDao()
     private val bookmarkDao = database.bookmarkDao()
     private val historyDao = database.historyDao()
     private val siteSettingDao = database.siteSettingDao()
@@ -33,6 +39,7 @@ class BrowserRepository(
     private val customBlockRuleDao = database.customBlockRuleDao()
 
     val tabs: Flow<List<TabEntity>> = tabDao.observeAll()
+    val tabGroups: Flow<List<TabGroupEntity>> = tabGroupDao.observeAll()
     val bookmarks: Flow<List<BookmarkEntity>> = bookmarkDao.observeAll()
     val history: Flow<List<HistoryEntity>> = historyDao.observeRecent()
     val downloads: Flow<List<DownloadEntity>> = downloadDao.observeAll()
@@ -51,7 +58,26 @@ class BrowserRepository(
 
     suspend fun getTabsOnce(): List<TabEntity> = tabDao.getAllOnce()
 
+    suspend fun getTabGroupsOnce(): List<TabGroupEntity> = tabGroupDao.getAllOnce()
+
     suspend fun upsertTab(tab: TabEntity) = tabDao.upsert(tab)
+
+    suspend fun saveTabWorkspace(state: TabWorkspaceState, deletedTabIds: List<Long> = emptyList()) {
+        if (deletedTabIds.isNotEmpty()) {
+            tabDao.deleteByIds(deletedTabIds)
+        }
+        if (state.tabs.isNotEmpty()) {
+            tabDao.upsertAll(state.tabs)
+        }
+        val activeGroupIds = state.groups.map { it.id }.toSet()
+        val existingGroupIds = tabGroupDao.getAllOnce().map { it.id }
+        existingGroupIds.filterNot { it in activeGroupIds }.forEach { removedId ->
+            tabGroupDao.deleteById(removedId)
+        }
+        if (state.groups.isNotEmpty()) {
+            tabGroupDao.upsertAll(state.groups)
+        }
+    }
 
     suspend fun updateTabState(
         tabId: Long,
@@ -199,6 +225,16 @@ class BrowserRepository(
     suspend fun setMangaLibraryUri(uri: String) = preferences.setMangaLibraryUri(uri)
 
     suspend fun setConverterOutputUri(uri: String) = preferences.setConverterOutputUri(uri)
+
+    suspend fun setMenuStyle(style: MenuStyle) = preferences.setMenuStyle(style)
+
+    suspend fun setCustomLayoutConfig(config: BrowserCustomLayoutConfig) =
+        preferences.setCustomLayoutConfig(config)
+
+    suspend fun setBarDesignConfig(config: BrowserBarDesignConfig) =
+        preferences.setBarDesignConfig(config)
+
+    suspend fun setLibraryGridView(isGrid: Boolean) = preferences.setLibraryGridView(isGrid)
 
     suspend fun getCustomBlockRulesOnce(): List<CustomBlockRuleEntity> =
         customBlockRuleDao.getAllOnce()

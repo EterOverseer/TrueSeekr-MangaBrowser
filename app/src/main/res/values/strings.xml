@@ -414,4 +414,56 @@
     <string name="confirm_clear_all_msg">ต้องการล้างประวัติการเข้าชม แคช และคุกกี้ทั้งหมดหรือไม่?</string>
     <string name="desktop_mode_on">เปิดโหมดเดสก์ท็อปแล้ว</string>
     <string name="desktop_mode_off">สลับเป็นโหมดมือถือแล้ว</string>
+
+    <!-- New Menu, Tab Strip, Grouping, Custom Layout & Design, Library Grid -->
+    <string name="menu_bookmark_merged">Bookmark</string>
+    <string name="menu_adblock_collapsed">กันโฆษณา</string>
+    <string name="menu_adblock_expanded_on">เปิดใช้งานอยู่</string>
+    <string name="menu_adblock_expanded_off">ปิดอยู่</string>
+    <string name="menu_adblock_global_label">บล็อกโฆษณาหลัก (ทุกเว็บ)</string>
+    <string name="menu_adblock_open_shield">รายละเอียดและสถิติการบล็อก</string>
+    <string name="settings_menu_style">รูปแบบเมนู</string>
+    <string name="settings_menu_style_card">การ์ด (2 คอลัมน์)</string>
+    <string name="settings_menu_style_list">รายการ</string>
+    <string name="settings_section_layout">หน้าตาและการจัดวาง</string>
+    <string name="settings_custom_layout">Custom Layout (เลือกปุ่ม)</string>
+    <string name="settings_custom_layout_desc">เลือกและเรียงลำดับปุ่มในแถบด้านล่างและเมนู</string>
+    <string name="settings_custom_design">Custom Design (ตำแหน่งแถบ)</string>
+    <string name="settings_custom_design_desc">จัดวางแถบแท็บ แถบที่อยู่ และแถบปุ่มด้านบน/ด้านล่าง</string>
+
+    <string name="tab_group_default_name">กลุ่ม %1$d</string>
+    <string name="tab_group_chip_label">%1$s (%2$d)</string>
+    <string name="tab_group_rename">เปลี่ยนชื่อกลุ่ม</string>
+    <string name="tab_group_rename_hint">ชื่อกลุ่มแท็บ</string>
+    <string name="tab_group_ungroup">ยกเลิกกลุ่ม</string>
+    <string name="tab_group_close">ปิดทั้งกลุ่ม</string>
+    <string name="tab_group_options">ตัวเลือกกลุ่มแท็บ</string>
+    <string name="tab_strip_drag_hint">กดค้างแล้วลากเพื่อเรียงหรือรวมกลุ่ม</string>
+
+    <string name="custom_layout_title">Custom Layout</string>
+    <string name="custom_layout_bottom_bar_section">แถบปุ่มด้านล่าง (%1$d / 6)</string>
+    <string name="custom_layout_bottom_bar_available">ปุ่มที่เพิ่มลงแถบด้านล่างได้</string>
+    <string name="custom_layout_menu_section">รายการในเมนู (%1$d)</string>
+    <string name="custom_layout_menu_available">รายการที่เพิ่มลงเมนูได้</string>
+    <string name="custom_layout_locked_badge">ล็อกไว้</string>
+    <string name="custom_layout_max_bottom_hint">แถบปุ่มด้านล่างใส่ได้สูงสุด 6 ปุ่ม</string>
+    <string name="custom_layout_reset_default">คืนค่าเริ่มต้น</string>
+    <string name="custom_layout_saved">บันทึก Custom Layout แล้ว</string>
+
+    <string name="custom_design_title">Custom Design</string>
+    <string name="custom_design_top_zone">โซนด้านบน (Top Zone)</string>
+    <string name="custom_design_bottom_zone">โซนด้านล่าง (Bottom Zone)</string>
+    <string name="custom_design_empty_zone">ลากแถบมาวางในโซนนี้ได้</string>
+    <string name="custom_design_button_bar_locked">แถบปุ่มต้องอยู่ในโซนด้านล่างเท่านั้น</string>
+    <string name="custom_design_webview_preview">พื้นที่แสดงหน้าเว็บ (WebView)</string>
+    <string name="custom_design_reset">รีเซ็ต</string>
+    <string name="custom_design_save">บันทึก</string>
+    <string name="custom_design_saved">บันทึกตำแหน่งแถบแล้ว</string>
+    <string name="custom_design_hint">กดค้างแล้วลากเพื่อสลับโซนบน/ล่าง หรือเรียงลำดับ แถบปุ่มจะอยู่ด้านล่างเสมอ</string>
+    <string name="layout_block_tab_strip">แถบแท็บ</string>
+    <string name="layout_block_address_bar">แถบที่อยู่</string>
+    <string name="layout_block_button_bar">แถบปุ่ม</string>
+
+    <string name="library_view_grid">มุมมองการ์ด (Grid)</string>
+    <string name="library_view_list">มุมมองรายการ (List)</string>
 </resources>

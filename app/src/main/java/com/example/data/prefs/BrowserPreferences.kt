@@ -8,6 +8,9 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.browser.BrowserBarDesignConfig
+import com.example.browser.BrowserCustomLayoutConfig
+import com.example.browser.MenuStyle
 import com.example.browser.SearchEngine
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -24,6 +27,10 @@ data class BrowserSettingsState(
     val darkThemeEnabled: Boolean = true,
     val mangaLibraryUri: String = "",
     val converterOutputUri: String = "",
+    val menuStyle: MenuStyle = MenuStyle.CARD,
+    val customLayoutConfig: BrowserCustomLayoutConfig = BrowserCustomLayoutConfig.decode(null),
+    val barDesignConfig: BrowserBarDesignConfig = BrowserBarDesignConfig.defaultConfig(),
+    val libraryGridView: Boolean = false,
 )
 
 class BrowserPreferences(private val context: Context) {
@@ -37,6 +44,10 @@ class BrowserPreferences(private val context: Context) {
         val DARK_THEME = booleanPreferencesKey("dark_theme_enabled")
         val MANGA_LIBRARY_URI = stringPreferencesKey("manga_library_uri")
         val CONVERTER_OUTPUT_URI = stringPreferencesKey("converter_output_uri")
+        val MENU_STYLE = stringPreferencesKey("menu_style")
+        val CUSTOM_LAYOUT_CONFIG = stringPreferencesKey("custom_layout_config")
+        val BAR_DESIGN_CONFIG = stringPreferencesKey("bar_design_config")
+        val LIBRARY_GRID_VIEW = booleanPreferencesKey("library_grid_view")
     }
 
     val activeTabId: Flow<Long> = context.browserDataStore.data.map { prefs ->
@@ -52,6 +63,10 @@ class BrowserPreferences(private val context: Context) {
             darkThemeEnabled = prefs[Keys.DARK_THEME] ?: true,
             mangaLibraryUri = prefs[Keys.MANGA_LIBRARY_URI].orEmpty(),
             converterOutputUri = prefs[Keys.CONVERTER_OUTPUT_URI].orEmpty(),
+            menuStyle = MenuStyle.fromId(prefs[Keys.MENU_STYLE]),
+            customLayoutConfig = BrowserCustomLayoutConfig.decode(prefs[Keys.CUSTOM_LAYOUT_CONFIG]),
+            barDesignConfig = BrowserBarDesignConfig.decode(prefs[Keys.BAR_DESIGN_CONFIG]),
+            libraryGridView = prefs[Keys.LIBRARY_GRID_VIEW] ?: false,
         )
     }
 
@@ -85,5 +100,21 @@ class BrowserPreferences(private val context: Context) {
 
     suspend fun setConverterOutputUri(uri: String) {
         context.browserDataStore.edit { it[Keys.CONVERTER_OUTPUT_URI] = uri }
+    }
+
+    suspend fun setMenuStyle(style: MenuStyle) {
+        context.browserDataStore.edit { it[Keys.MENU_STYLE] = style.id }
+    }
+
+    suspend fun setCustomLayoutConfig(config: BrowserCustomLayoutConfig) {
+        context.browserDataStore.edit { it[Keys.CUSTOM_LAYOUT_CONFIG] = config.encode() }
+    }
+
+    suspend fun setBarDesignConfig(config: BrowserBarDesignConfig) {
+        context.browserDataStore.edit { it[Keys.BAR_DESIGN_CONFIG] = config.encode() }
+    }
+
+    suspend fun setLibraryGridView(isGrid: Boolean) {
+        context.browserDataStore.edit { it[Keys.LIBRARY_GRID_VIEW] = isGrid }
     }
 }

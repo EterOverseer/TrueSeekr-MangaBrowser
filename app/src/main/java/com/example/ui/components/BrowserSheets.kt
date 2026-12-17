@@ -1,8 +1,10 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,24 +17,24 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Bookmark
-import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.CollectionsBookmark
 import androidx.compose.material.icons.rounded.DesktopWindows
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.LibraryBooks
+import androidx.compose.material.icons.rounded.DriveFileRenameOutline
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.FolderCopy
+import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Security
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -40,36 +42,93 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.browser.AdBlockEngine
+import com.example.browser.BrowserActionId
+import com.example.browser.BrowserActionRegistry
+import com.example.browser.BrowserActionSpec
+import com.example.browser.BrowserCustomLayoutConfig
+import com.example.browser.BrowserCustomLayoutManager
+import com.example.browser.MenuStyle
+import com.example.browser.TabSheetEntry
 import com.example.browser.UrlUtils
 import com.example.data.db.TabEntity
-import com.example.ui.BrowserSheet
+import com.example.data.db.TabGroupEntity
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TabsBottomSheet(
     tabs: List<TabEntity>,
+    tabSheetEntries: List<TabSheetEntry>,
     activeTabId: Long,
     onSelectTab: (Long) -> Unit,
     onCloseTab: (Long) -> Unit,
     onNewTab: () -> Unit,
+    onToggleGroupExpanded: (Long) -> Unit,
+    onRenameGroup: (Long, String) -> Unit,
+    onUngroup: (Long) -> Unit,
+    onCloseGroup: (Long) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var renameTarget by remember { mutableStateOf<TabGroupEntity?>(null) }
+    var renameDraft by remember { mutableStateOf("") }
+
+    if (renameTarget != null) {
+        val group = renameTarget!!
+        AlertDialog(
+            onDismissRequest = { renameTarget = null },
+            title = { Text(stringResource(R.string.tab_group_rename)) },
+            text = {
+                OutlinedTextField(
+                    value = renameDraft,
+                    onValueChange = { renameDraft = it },
+                    label = { Text(stringResource(R.string.tab_group_rename_hint)) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onRenameGroup(group.id, renameDraft)
+                        renameTarget = null
+                    },
+                ) {
+                    Text(stringResource(R.string.action_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { renameTarget = null }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            },
+        )
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -110,91 +169,130 @@ fun TabsBottomSheet(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 420.dp),
+                    .heightIn(max = 440.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                items(tabs, key = { it.id }) { tab ->
-                    val isActive = tab.id == activeTabId
-                    val isHome = UrlUtils.isHomeUrl(tab.url)
-                    val title = when {
-                        isHome -> stringResource(R.string.tabs_home_title)
-                        tab.title.isNotBlank() -> tab.title
-                        else -> stringResource(R.string.tabs_untitled)
-                    }
-                    val subtitle = if (isHome) {
-                        stringResource(R.string.app_name)
-                    } else {
-                        UrlUtils.displayHostOrUrl(tab.url)
-                    }
-
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = if (isActive) {
-                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-                        } else {
-                            MaterialTheme.colorScheme.surfaceVariant
-                        },
-                        border = BorderStroke(
-                            width = if (isActive) 1.5.dp else 0.5.dp,
-                            color = if (isActive) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
-                            },
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onSelectTab(tab.id) }
-                            .testTag("tab_item_${tab.id}"),
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(
-                                imageVector = if (tab.isDesktopMode) {
-                                    Icons.Rounded.DesktopWindows
-                                } else {
-                                    Icons.Rounded.Public
-                                },
-                                contentDescription = null,
-                                tint = if (isActive) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                modifier = Modifier.size(20.dp),
+                items(tabSheetEntries, key = { it.stableKey }) { entry ->
+                    when (entry) {
+                        is TabSheetEntry.StandaloneTab -> {
+                            TabSheetRowCard(
+                                tab = entry.tab,
+                                isActive = entry.tab.id == activeTabId,
+                                onSelectTab = onSelectTab,
+                                onCloseTab = onCloseTab,
                             )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = title,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = subtitle,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            IconButton(
-                                onClick = { onCloseTab(tab.id) },
+                        }
+
+                        is TabSheetEntry.GroupSection -> {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = if (entry.containsActiveTab) {
+                                    MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                                },
+                                border = BorderStroke(
+                                    width = if (entry.containsActiveTab) 1.5.dp else 1.dp,
+                                    color = if (entry.containsActiveTab) {
+                                        MaterialTheme.colorScheme.secondary
+                                    } else {
+                                        MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
+                                    },
+                                ),
                                 modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("close_tab_${tab.id}"),
+                                    .fillMaxWidth()
+                                    .testTag("tabs_sheet_group_${entry.group.id}"),
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = stringResource(R.string.cd_close_tab, title),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .minimumInteractiveComponentSize()
+                                            .clickable { onToggleGroupExpanded(entry.group.id) },
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.FolderCopy,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.secondary,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = stringResource(
+                                                R.string.tab_group_chip_label,
+                                                entry.group.title,
+                                                entry.tabs.size,
+                                            ),
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        IconButton(
+                                            onClick = {
+                                                renameDraft = entry.group.title
+                                                renameTarget = entry.group
+                                            },
+                                            modifier = Modifier.minimumInteractiveComponentSize(),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.DriveFileRenameOutline,
+                                                contentDescription = stringResource(R.string.tab_group_rename),
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { onUngroup(entry.group.id) },
+                                            modifier = Modifier.minimumInteractiveComponentSize(),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.LinkOff,
+                                                contentDescription = stringResource(R.string.tab_group_ungroup),
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { onCloseGroup(entry.group.id) },
+                                            modifier = Modifier.minimumInteractiveComponentSize(),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Close,
+                                                contentDescription = stringResource(R.string.tab_group_close),
+                                                tint = MaterialTheme.colorScheme.error,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                        Icon(
+                                            imageVector = if (entry.group.isExpanded) {
+                                                Icons.Rounded.ExpandLess
+                                            } else {
+                                                Icons.Rounded.ExpandMore
+                                            },
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+
+                                    AnimatedVisibility(visible = entry.group.isExpanded) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            entry.tabs.forEach { member ->
+                                                TabSheetRowCard(
+                                                    tab = member,
+                                                    isActive = member.id == activeTabId,
+                                                    onSelectTab = onSelectTab,
+                                                    onCloseTab = onCloseTab,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -205,25 +303,134 @@ fun TabsBottomSheet(
     }
 }
 
+@Composable
+private fun TabSheetRowCard(
+    tab: TabEntity,
+    isActive: Boolean,
+    onSelectTab: (Long) -> Unit,
+    onCloseTab: (Long) -> Unit,
+) {
+    val isHome = UrlUtils.isHomeUrl(tab.url)
+    val title = when {
+        isHome -> stringResource(R.string.tabs_home_title)
+        tab.title.isNotBlank() -> tab.title
+        else -> stringResource(R.string.tabs_untitled)
+    }
+    val subtitle = if (isHome) {
+        stringResource(R.string.app_name)
+    } else {
+        UrlUtils.displayHostOrUrl(tab.url)
+    }
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = if (isActive) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant
+        },
+        border = BorderStroke(
+            width = if (isActive) 1.5.dp else 0.5.dp,
+            color = if (isActive) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+            },
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onSelectTab(tab.id) }
+            .testTag("tab_item_${tab.id}"),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = if (tab.isDesktopMode) {
+                    Icons.Rounded.DesktopWindows
+                } else {
+                    Icons.Rounded.Public
+                },
+                contentDescription = null,
+                tint = if (isActive) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                modifier = Modifier.size(20.dp),
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            IconButton(
+                onClick = { onCloseTab(tab.id) },
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("close_tab_${tab.id}"),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = stringResource(R.string.cd_close_tab, title),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BrowserMenuSheet(
+    menuStyle: MenuStyle,
+    menuActionIds: List<String>,
     currentUrl: String,
     isBookmarked: Boolean,
     isDesktopMode: Boolean,
     isGlobalAdBlockEnabled: Boolean,
     isSiteAdBlockEnabled: Boolean,
+    blockedAdsCount: Int,
+    blockedPopupsCount: Int,
     mangaJobActive: Boolean,
-    onSaveMangaClick: () -> Unit,
-    onOpenLibraryClick: () -> Unit,
-    onToggleBookmark: () -> Unit,
-    onOpenSheet: (BrowserSheet) -> Unit,
-    onToggleDesktopMode: () -> Unit,
+    onExecuteAction: (String) -> Unit,
+    onAddCurrentBookmark: () -> Unit,
+    onToggleGlobalAdBlock: (Boolean) -> Unit,
     onToggleSiteAdBlock: (Boolean) -> Unit,
+    onOpenShieldDetails: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val isWebPage = UrlUtils.isHttpOrHttps(currentUrl)
+    val hostKey = AdBlockEngine.normalizeSiteKey(currentUrl)
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var adblockExpanded by remember { mutableStateOf(false) }
+
+    val orderedSpecs = remember(menuActionIds) {
+        BrowserCustomLayoutManager()
+            .sanitize(
+                BrowserCustomLayoutConfig(
+                    bottomBarIds = emptyList(),
+                    menuIds = menuActionIds,
+                ),
+            )
+            .menuIds
+            .mapNotNull { BrowserActionRegistry.find(it) }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -234,6 +441,7 @@ fun BrowserMenuSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 8.dp),
         ) {
             Text(
@@ -241,105 +449,407 @@ fun BrowserMenuSheet(
                 style = MaterialTheme.typography.titleLarge,
                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
             )
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
-            if (isWebPage || mangaJobActive) {
-                MenuActionRow(
-                    icon = Icons.Rounded.CollectionsBookmark,
-                    label = stringResource(R.string.manga_save_button),
-                    onClick = {
-                        onDismiss()
-                        onSaveMangaClick()
+            if (menuStyle == MenuStyle.CARD) {
+                val rows = orderedSpecs.chunked(2)
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    rows.forEach { pair ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            pair.forEach { spec ->
+                                Box(modifier = Modifier.weight(1f)) {
+                                    MenuCardTile(
+                                        spec = spec,
+                                        isWebPage = isWebPage,
+                                        isBookmarked = isBookmarked,
+                                        isDesktopMode = isDesktopMode,
+                                        isGlobalAdBlockEnabled = isGlobalAdBlockEnabled,
+                                        isSiteAdBlockEnabled = isSiteAdBlockEnabled,
+                                        adblockExpanded = adblockExpanded,
+                                        mangaJobActive = mangaJobActive,
+                                        onToggleAdBlockExpand = {
+                                            adblockExpanded = !adblockExpanded
+                                        },
+                                        onAddBookmark = {
+                                            onAddCurrentBookmark()
+                                        },
+                                        onTrigger = { onExecuteAction(spec.id) },
+                                    )
+                                }
+                            }
+                            if (pair.size == 1) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
+
+                        if (adblockExpanded && pair.any { it.id == BrowserActionId.ADBLOCK.id }) {
+                            AdBlockExpandedPanel(
+                                isWebPage = isWebPage,
+                                hostKey = hostKey,
+                                isGlobalAdBlockEnabled = isGlobalAdBlockEnabled,
+                                isSiteAdBlockEnabled = isSiteAdBlockEnabled,
+                                blockedAdsCount = blockedAdsCount,
+                                blockedPopupsCount = blockedPopupsCount,
+                                onToggleGlobalAdBlock = onToggleGlobalAdBlock,
+                                onToggleSiteAdBlock = onToggleSiteAdBlock,
+                                onOpenShieldDetails = onOpenShieldDetails,
+                            )
+                        }
+                    }
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    orderedSpecs.forEach { spec ->
+                        when (BrowserActionId.fromId(spec.id)) {
+                            BrowserActionId.SAVE_MANGA -> {
+                                val enabled = isWebPage || mangaJobActive
+                                MenuActionRow(
+                                    icon = spec.icon,
+                                    label = stringResource(spec.labelRes),
+                                    enabled = enabled,
+                                    onClick = { onExecuteAction(spec.id) },
+                                    testTag = "menu_save_manga",
+                                )
+                            }
+
+                            BrowserActionId.BOOKMARKS -> {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .minimumInteractiveComponentSize()
+                                        .clickable { onExecuteAction(spec.id) }
+                                        .padding(start = 8.dp, end = 2.dp, top = 6.dp, bottom = 6.dp)
+                                        .testTag("menu_bookmarks"),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(
+                                        imageVector = spec.icon,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(22.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(14.dp))
+                                    Text(
+                                        text = stringResource(spec.labelRes),
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    if (isWebPage) {
+                                        IconButton(
+                                            onClick = onAddCurrentBookmark,
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .testTag("menu_bookmark_quick_add"),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Add,
+                                                contentDescription = stringResource(R.string.menu_bookmark_add),
+                                                tint = MaterialTheme.colorScheme.primary,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            BrowserActionId.DESKTOP_MODE -> {
+                                MenuSwitchRow(
+                                    icon = spec.icon,
+                                    label = stringResource(spec.labelRes),
+                                    checked = isDesktopMode,
+                                    enabled = true,
+                                    onCheckedChange = { onExecuteAction(spec.id) },
+                                    testTag = "menu_desktop_switch",
+                                )
+                            }
+
+                            BrowserActionId.ADBLOCK -> {
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .minimumInteractiveComponentSize()
+                                            .clickable { adblockExpanded = !adblockExpanded }
+                                            .padding(horizontal = 8.dp, vertical = 10.dp)
+                                            .testTag("menu_adblock_collapsed"),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Icon(
+                                            imageVector = spec.icon,
+                                            contentDescription = null,
+                                            tint = if (isGlobalAdBlockEnabled && (!isWebPage || isSiteAdBlockEnabled)) {
+                                                MaterialTheme.colorScheme.secondary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            modifier = Modifier.size(22.dp),
+                                        )
+                                        Spacer(modifier = Modifier.width(14.dp))
+                                        Text(
+                                            text = stringResource(spec.labelRes),
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Text(
+                                            text = stringResource(
+                                                if (isGlobalAdBlockEnabled && (!isWebPage || isSiteAdBlockEnabled)) {
+                                                    R.string.menu_adblock_expanded_on
+                                                } else {
+                                                    R.string.menu_adblock_expanded_off
+                                                },
+                                            ),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = if (isGlobalAdBlockEnabled && (!isWebPage || isSiteAdBlockEnabled)) {
+                                                MaterialTheme.colorScheme.secondary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Icon(
+                                            imageVector = if (adblockExpanded) {
+                                                Icons.Rounded.ExpandLess
+                                            } else {
+                                                Icons.Rounded.ExpandMore
+                                            },
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+
+                                    AnimatedVisibility(visible = adblockExpanded) {
+                                        AdBlockExpandedPanel(
+                                            isWebPage = isWebPage,
+                                            hostKey = hostKey,
+                                            isGlobalAdBlockEnabled = isGlobalAdBlockEnabled,
+                                            isSiteAdBlockEnabled = isSiteAdBlockEnabled,
+                                            blockedAdsCount = blockedAdsCount,
+                                            blockedPopupsCount = blockedPopupsCount,
+                                            onToggleGlobalAdBlock = onToggleGlobalAdBlock,
+                                            onToggleSiteAdBlock = onToggleSiteAdBlock,
+                                            onOpenShieldDetails = onOpenShieldDetails,
+                                        )
+                                    }
+                                }
+                            }
+
+                            else -> {
+                                MenuActionRow(
+                                    icon = spec.icon,
+                                    label = stringResource(spec.labelRes),
+                                    enabled = true,
+                                    onClick = { onExecuteAction(spec.id) },
+                                    testTag = "menu_${spec.id}",
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+        }
+    }
+}
+
+@Composable
+private fun MenuCardTile(
+    spec: BrowserActionSpec,
+    isWebPage: Boolean,
+    isBookmarked: Boolean,
+    isDesktopMode: Boolean,
+    isGlobalAdBlockEnabled: Boolean,
+    isSiteAdBlockEnabled: Boolean,
+    adblockExpanded: Boolean,
+    mangaJobActive: Boolean,
+    onToggleAdBlockExpand: () -> Unit,
+    onAddBookmark: () -> Unit,
+    onTrigger: () -> Unit,
+) {
+    val actionId = BrowserActionId.fromId(spec.id)
+    val enabled = when (actionId) {
+        BrowserActionId.SAVE_MANGA -> isWebPage || mangaJobActive
+        else -> true
+    }
+    val activeAccent = when (actionId) {
+        BrowserActionId.DESKTOP_MODE -> isDesktopMode
+        BrowserActionId.ADBLOCK -> isGlobalAdBlockEnabled && (!isWebPage || isSiteAdBlockEnabled)
+        BrowserActionId.BOOKMARKS -> isBookmarked
+        else -> false
+    }
+
+    val containerColor = when {
+        actionId == BrowserActionId.ADBLOCK && adblockExpanded ->
+            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
+        activeAccent -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+        enabled -> MaterialTheme.colorScheme.surfaceVariant
+        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+    }
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = containerColor,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (activeAccent || (actionId == BrowserActionId.ADBLOCK && adblockExpanded)) {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+            } else {
+                MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+            },
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 82.dp)
+            .clickable(enabled = enabled) {
+                if (actionId == BrowserActionId.ADBLOCK) {
+                    onToggleAdBlockExpand()
+                } else {
+                    onTrigger()
+                }
+            }
+            .testTag("menu_card_${spec.id}"),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Icon(
+                    imageVector = spec.icon,
+                    contentDescription = null,
+                    tint = when {
+                        !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                        actionId == BrowserActionId.ADBLOCK && activeAccent -> MaterialTheme.colorScheme.secondary
+                        activeAccent -> MaterialTheme.colorScheme.primary
+                        else -> MaterialTheme.colorScheme.onSurface
                     },
-                    testTag = "menu_save_manga",
+                    modifier = Modifier.size(24.dp),
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = stringResource(spec.labelRes),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (enabled) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                    },
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
                 )
             }
 
-            MenuActionRow(
-                icon = Icons.Rounded.LibraryBooks,
-                label = stringResource(R.string.menu_library),
-                onClick = {
-                    onDismiss()
-                    onOpenLibraryClick()
-                },
-                testTag = "menu_library",
-            )
+            if (actionId == BrowserActionId.BOOKMARKS && isWebPage) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .minimumInteractiveComponentSize()
+                        .clickable { onAddBookmark() }
+                        .testTag("menu_bookmark_quick_add"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = stringResource(R.string.menu_bookmark_add),
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .padding(4.dp)
+                            .size(16.dp),
+                    )
+                }
+            }
+        }
+    }
+}
 
-            if (isWebPage) {
-                MenuActionRow(
-                    icon = if (isBookmarked) Icons.Rounded.Bookmark else Icons.Outlined.BookmarkBorder,
-                    label = stringResource(
-                        if (isBookmarked) R.string.menu_bookmark_remove else R.string.menu_bookmark_add,
-                    ),
-                    onClick = {
-                        onToggleBookmark()
-                        onDismiss()
-                    },
-                    testTag = "menu_bookmark_toggle",
+@Composable
+private fun AdBlockExpandedPanel(
+    isWebPage: Boolean,
+    hostKey: String,
+    isGlobalAdBlockEnabled: Boolean,
+    isSiteAdBlockEnabled: Boolean,
+    blockedAdsCount: Int,
+    blockedPopupsCount: Int,
+    onToggleGlobalAdBlock: (Boolean) -> Unit,
+    onToggleSiteAdBlock: (Boolean) -> Unit,
+    onOpenShieldDetails: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp)
+            .testTag("menu_adblock_expanded_panel"),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.menu_adblock_global_label),
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f),
+                )
+                Switch(
+                    checked = isGlobalAdBlockEnabled,
+                    onCheckedChange = onToggleGlobalAdBlock,
+                    modifier = Modifier.testTag("menu_adblock_global_switch"),
                 )
             }
 
-            MenuActionRow(
-                icon = Icons.Rounded.Bookmarks,
-                label = stringResource(R.string.menu_bookmarks),
-                onClick = { onOpenSheet(BrowserSheet.BOOKMARKS) },
-                testTag = "menu_bookmarks",
-            )
-            MenuActionRow(
-                icon = Icons.Rounded.History,
-                label = stringResource(R.string.menu_history),
-                onClick = { onOpenSheet(BrowserSheet.HISTORY) },
-                testTag = "menu_history",
-            )
-            MenuActionRow(
-                icon = Icons.Rounded.Download,
-                label = stringResource(R.string.menu_downloads),
-                onClick = { onOpenSheet(BrowserSheet.DOWNLOADS) },
-                testTag = "menu_downloads",
-            )
-
-            HorizontalDivider(
-                modifier = Modifier.padding(vertical = 8.dp),
-                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f),
-            )
-
-            MenuSwitchRow(
-                icon = Icons.Rounded.DesktopWindows,
-                label = stringResource(R.string.menu_desktop_mode),
-                checked = isDesktopMode,
-                enabled = true,
-                onCheckedChange = {
-                    onToggleDesktopMode()
-                    onDismiss()
-                },
-                testTag = "menu_desktop_switch",
-            )
-
-            if (isWebPage) {
-                MenuSwitchRow(
-                    icon = Icons.Rounded.Shield,
-                    label = stringResource(R.string.menu_adblock_site),
-                    checked = isSiteAdBlockEnabled,
-                    enabled = isGlobalAdBlockEnabled,
-                    onCheckedChange = { enabled ->
-                        onToggleSiteAdBlock(enabled)
-                    },
-                    testTag = "menu_site_adblock_switch",
+            if (isWebPage && hostKey.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.shield_adblock_site_label, hostKey),
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Switch(
+                        checked = isSiteAdBlockEnabled,
+                        enabled = isGlobalAdBlockEnabled,
+                        onCheckedChange = onToggleSiteAdBlock,
+                        modifier = Modifier.testTag("menu_site_adblock_switch"),
+                    )
+                }
+                Text(
+                    text = "${
+                        stringResource(R.string.shield_ads_blocked_count, blockedAdsCount)
+                    } • ${
+                        stringResource(R.string.shield_popups_blocked_count, blockedPopupsCount)
+                    }",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
 
-            HorizontalDivider(
-                modifier = Modifier.padding(vertical = 8.dp),
-                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f),
-            )
-
-            MenuActionRow(
-                icon = Icons.Rounded.Settings,
-                label = stringResource(R.string.menu_settings),
-                onClick = { onOpenSheet(BrowserSheet.SETTINGS) },
-                testTag = "menu_settings",
-            )
-            Spacer(modifier = Modifier.height(12.dp))
+            OutlinedButton(
+                onClick = onOpenShieldDetails,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(stringResource(R.string.menu_adblock_open_shield))
+            }
         }
     }
 }
@@ -460,6 +970,7 @@ fun ShieldDetailsSheet(
 private fun MenuActionRow(
     icon: ImageVector,
     label: String,
+    enabled: Boolean,
     onClick: () -> Unit,
     testTag: String,
 ) {
@@ -467,7 +978,7 @@ private fun MenuActionRow(
         modifier = Modifier
             .fillMaxWidth()
             .minimumInteractiveComponentSize()
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 12.dp)
             .testTag(testTag),
         verticalAlignment = Alignment.CenterVertically,
@@ -475,14 +986,22 @@ private fun MenuActionRow(
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurface,
+            tint = if (enabled) {
+                MaterialTheme.colorScheme.onSurface
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+            },
             modifier = Modifier.size(22.dp),
         )
         Spacer(modifier = Modifier.width(14.dp))
         Text(
             text = label,
             style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurface,
+            color = if (enabled) {
+                MaterialTheme.colorScheme.onSurface
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+            },
         )
     }
 }
