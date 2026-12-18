@@ -27,7 +27,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -42,13 +44,14 @@ import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.LibraryBooks
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.ViewAgenda
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -66,12 +69,13 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -95,6 +99,7 @@ import com.example.manga.formatBytes
 import com.example.ui.LibraryDirectoryDialogState
 import com.example.ui.theme.SeriesYellowBorder
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -143,8 +148,13 @@ fun MangaLibraryScreen(
     seriesEditState: SeriesEditUiState,
     cbzReformatState: CbzReformatUiState,
     directoryDialogState: LibraryDirectoryDialogState? = null,
+    isBackEnabled: Boolean = true,
     onClose: () -> Unit,
     onSearchQueryChange: (String) -> Unit,
+    onToggleSeriesExpanded: (String) -> Unit = {},
+    onUpdateListScrollPosition: (Int, Int) -> Unit = { _, _ -> },
+    onUpdateGridScrollPosition: (Int, Int) -> Unit = { _, _ -> },
+    onSelectGridSeries: (String?) -> Unit = {},
     onSelectDirectory: (String) -> Unit = {},
     onAddDirectoryClick: () -> Unit = {},
     onEditDirectoryClick: (LibraryDirectoryEntry) -> Unit = {},
@@ -166,16 +176,42 @@ fun MangaLibraryScreen(
     onOpenChapter: (CbzChapterItem, List<CbzChapterItem>) -> Unit,
     onEditChapterInfo: (CbzChapterItem) -> Unit,
 ) {
-    BackHandler {
+    BackHandler(enabled = isBackEnabled) {
         onClose()
     }
 
-    val expandedSeries = remember { mutableStateMapOf<String, Boolean>() }
-    var selectedGridSeriesFolder by remember { mutableStateOf<String?>(null) }
+    var overflowMenuExpanded by remember { mutableStateOf(false) }
     var directoryDropdownExpanded by remember { mutableStateOf(false) }
     val selectedDirectory = remember(state.directories, state.selectedDirectoryId) {
         state.directories.firstOrNull { it.id == state.selectedDirectoryId }
             ?: state.directories.firstOrNull()
+    }
+    val selectedNeedsReconnection = selectedDirectory != null &&
+        selectedDirectory.id in state.reconnectionNeededDirectoryIds
+
+    val listState = rememberLazyListState(
+        initialFirstVisibleItemIndex = state.listScrollIndex,
+        initialFirstVisibleItemScrollOffset = state.listScrollOffset,
+    )
+    val gridState = rememberLazyGridState(
+        initialFirstVisibleItemIndex = state.gridScrollIndex,
+        initialFirstVisibleItemScrollOffset = state.gridScrollOffset,
+    )
+
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+            .distinctUntilChanged()
+            .collect { (index, offset) ->
+                onUpdateListScrollPosition(index, offset)
+            }
+    }
+
+    LaunchedEffect(gridState) {
+        snapshotFlow { gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset }
+            .distinctUntilChanged()
+            .collect { (index, offset) ->
+                onUpdateGridScrollPosition(index, offset)
+            }
     }
     val filteredGroups = remember(state.seriesGroups, state.searchQuery) {
         val q = state.searchQuery.trim()
@@ -280,85 +316,75 @@ fun MangaLibraryScreen(
                         contentDescription = stringResource(R.string.library_refresh),
                     )
                 }
-            }
 
-            // Action row: Import ZIP & Quick Converter side-by-side
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                OutlinedButton(
-                    onClick = onImportZipClick,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(44.dp)
-                        .minimumInteractiveComponentSize()
-                        .testTag("library_import_zip_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.FolderZip,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = stringResource(R.string.library_import_zip),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                Box {
+                    IconButton(
+                        onClick = { overflowMenuExpanded = true },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("library_overflow_menu_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.MoreVert,
+                            contentDescription = stringResource(R.string.cd_library_more_actions),
+                        )
+                    }
+
+                    DropdownMenu(
+                        expanded = overflowMenuExpanded,
+                        onDismissRequest = { overflowMenuExpanded = false },
+                        modifier = Modifier.testTag("library_overflow_menu"),
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.library_import_zip)) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.FolderZip,
+                                    contentDescription = null,
+                                )
+                            },
+                            onClick = {
+                                overflowMenuExpanded = false
+                                onImportZipClick()
+                            },
+                            modifier = Modifier.testTag("library_overflow_import_zip"),
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.quick_converter_button)) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesomeMotion,
+                                    contentDescription = null,
+                                )
+                            },
+                            onClick = {
+                                overflowMenuExpanded = false
+                                onQuickConverterClick()
+                            },
+                            modifier = Modifier.testTag("library_overflow_quick_converter"),
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = stringResource(R.string.cbz_reformat_button),
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.CleaningServices,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error,
+                                )
+                            },
+                            onClick = {
+                                overflowMenuExpanded = false
+                                onCbzReformatClick()
+                            },
+                            modifier = Modifier.testTag("library_overflow_cbz_reformat"),
+                        )
+                    }
                 }
-
-                OutlinedButton(
-                    onClick = onQuickConverterClick,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(44.dp)
-                        .minimumInteractiveComponentSize()
-                        .testTag("library_quick_converter_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.AutoAwesomeMotion,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = stringResource(R.string.quick_converter_button),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-
-            Button(
-                onClick = onCbzReformatClick,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.error,
-                    contentColor = MaterialTheme.colorScheme.onError,
-                ),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 4.dp)
-                    .height(48.dp)
-                    .minimumInteractiveComponentSize()
-                    .testTag("library_cbz_reformat_button"),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.CleaningServices,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = stringResource(R.string.cbz_reformat_button),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
             }
 
             if (quickConverterState.isJobActiveInBackground) {
@@ -540,27 +566,43 @@ fun MangaLibraryScreen(
                         ) {
                             state.directories.forEach { entry ->
                                 val isSelected = entry.id == selectedDirectory?.id
+                                val needsReconnect = entry.id in state.reconnectionNeededDirectoryIds
                                 DropdownMenuItem(
                                     text = {
-                                        Text(
-                                            text = entry.displayName,
-                                            color = if (isSelected) {
-                                                MaterialTheme.colorScheme.primary
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurface
-                                            },
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                text = entry.displayName,
+                                                color = if (isSelected) {
+                                                    MaterialTheme.colorScheme.primary
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurface
+                                                },
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false),
+                                            )
+                                            if (needsReconnect) {
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(
+                                                    text = stringResource(R.string.library_directory_reconnect_badge),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.error,
+                                                )
+                                            }
+                                        }
                                     },
                                     leadingIcon = {
                                         Icon(
-                                            imageVector = Icons.Rounded.FolderOpen,
-                                            contentDescription = null,
-                                            tint = if (isSelected) {
-                                                MaterialTheme.colorScheme.primary
+                                            imageVector = if (needsReconnect) {
+                                                Icons.Rounded.WarningAmber
                                             } else {
-                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                                Icons.Rounded.FolderOpen
+                                            },
+                                            contentDescription = null,
+                                            tint = when {
+                                                needsReconnect -> MaterialTheme.colorScheme.error
+                                                isSelected -> MaterialTheme.colorScheme.primary
+                                                else -> MaterialTheme.colorScheme.onSurfaceVariant
                                             },
                                         )
                                     },
@@ -657,6 +699,52 @@ fun MangaLibraryScreen(
                         )
                     }
                 }
+                if (selectedNeedsReconnection && state.hasValidPermission && selectedDirectory != null) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("library_directory_reconnect_card"),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.WarningAmber,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(
+                                        R.string.library_directory_reconnect_title,
+                                        selectedDirectory.displayName,
+                                    ),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                )
+                                Text(
+                                    text = stringResource(R.string.library_directory_reconnect_desc),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            OutlinedButton(
+                                onClick = onChooseFolder,
+                                modifier = Modifier.testTag("library_reconnect_folder_button"),
+                            ) {
+                                Text(stringResource(R.string.library_directory_reconnect_action))
+                            }
+                        }
+                    }
+                }
             }
 
             when {
@@ -674,12 +762,33 @@ fun MangaLibraryScreen(
                 }
 
                 !state.hasValidPermission && !state.isScanning -> {
+                    val reconnectTitle = if (selectedNeedsReconnection && selectedDirectory != null) {
+                        stringResource(
+                            R.string.library_directory_reconnect_title,
+                            selectedDirectory.displayName,
+                        )
+                    } else {
+                        state.directoryErrorMessage ?: stringResource(R.string.library_no_folder_title)
+                    }
+                    val reconnectDesc = if (selectedNeedsReconnection) {
+                        stringResource(R.string.library_directory_reconnect_desc)
+                    } else {
+                        stringResource(R.string.library_no_folder_desc)
+                    }
+                    val reconnectBtn = if (selectedNeedsReconnection) {
+                        stringResource(R.string.library_directory_reconnect_action)
+                    } else {
+                        stringResource(R.string.settings_manga_folder_choose)
+                    }
                     LibraryEmptyStateCard(
-                        icon = Icons.Rounded.FolderOpen,
-                        title = state.directoryErrorMessage
-                            ?: stringResource(R.string.library_no_folder_title),
-                        subtitle = stringResource(R.string.library_no_folder_desc),
-                        primaryButtonText = stringResource(R.string.settings_manga_folder_choose),
+                        icon = if (selectedNeedsReconnection) {
+                            Icons.Rounded.WarningAmber
+                        } else {
+                            Icons.Rounded.FolderOpen
+                        },
+                        title = reconnectTitle,
+                        subtitle = reconnectDesc,
+                        primaryButtonText = reconnectBtn,
                         onPrimaryClick = onChooseFolder,
                         secondaryButtonText = stringResource(R.string.library_import_zip_full),
                         onSecondaryClick = onImportZipClick,
@@ -710,6 +819,7 @@ fun MangaLibraryScreen(
 
                 isGridView -> {
                     LazyVerticalGrid(
+                        state = gridState,
                         columns = GridCells.Adaptive(minSize = 148.dp),
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -725,7 +835,7 @@ fun MangaLibraryScreen(
                         ) { group ->
                             SeriesGridCard(
                                 group = group,
-                                onClick = { selectedGridSeriesFolder = group.seriesFolder },
+                                onClick = { onSelectGridSeries(group.seriesFolder) },
                             )
                         }
                     }
@@ -733,6 +843,7 @@ fun MangaLibraryScreen(
 
                 else -> {
                     LazyColumn(
+                        state = listState,
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier
@@ -744,13 +855,13 @@ fun MangaLibraryScreen(
                             items = filteredGroups,
                             key = { it.seriesFolder.ifEmpty { "__root__" } },
                         ) { group ->
-                            val isExpanded = expandedSeries[group.seriesFolder] ?: false
+                            val isExpanded = group.seriesFolder in state.expandedSeriesFolders
                             SeriesGroupCard(
                                 group = group,
                                 expanded = isExpanded,
                                 progressMap = state.progressMap,
                                 onToggleExpand = {
-                                    expandedSeries[group.seriesFolder] = !isExpanded
+                                    onToggleSeriesExpanded(group.seriesFolder)
                                 },
                                 onEditSeries = { onEditSeries(group) },
                                 onOpenChapter = { chapter ->
@@ -765,15 +876,15 @@ fun MangaLibraryScreen(
         }
     }
 
-    val selectedGridGroup = remember(selectedGridSeriesFolder, filteredGroups, state.seriesGroups) {
-        val key = selectedGridSeriesFolder ?: return@remember null
+    val selectedGridGroup = remember(state.selectedGridSeriesFolder, filteredGroups, state.seriesGroups) {
+        val key = state.selectedGridSeriesFolder ?: return@remember null
         filteredGroups.firstOrNull { it.seriesFolder == key }
             ?: state.seriesGroups.firstOrNull { it.seriesFolder == key }
     }
     if (selectedGridGroup != null) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
-            onDismissRequest = { selectedGridSeriesFolder = null },
+            onDismissRequest = { onSelectGridSeries(null) },
             sheetState = sheetState,
             containerColor = MaterialTheme.colorScheme.surface,
         ) {
@@ -843,7 +954,6 @@ fun MangaLibraryScreen(
                             chapter = chapter,
                             progress = state.progressMap[chapter.chapterKey],
                             onReadClick = {
-                                selectedGridSeriesFolder = null
                                 onOpenChapter(chapter, selectedGridGroup.chapters)
                             },
                             onEditClick = { onEditChapterInfo(chapter) },

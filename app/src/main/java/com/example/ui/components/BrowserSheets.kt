@@ -33,6 +33,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DesktopWindows
@@ -46,10 +47,14 @@ import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material.icons.rounded.Workspaces
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -73,6 +78,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -86,10 +92,14 @@ import com.example.browser.BrowserActionRegistry
 import com.example.browser.BrowserActionSpec
 import com.example.browser.BrowserCustomLayoutConfig
 import com.example.browser.BrowserCustomLayoutManager
+import com.example.browser.GroupManagementExitAction
+import com.example.browser.GroupOrganizerDraft
 import com.example.browser.MenuAnimationConfig
 import com.example.browser.MenuAnimationSpeed
 import com.example.browser.MenuStyle
+import com.example.browser.TabGroupManager
 import com.example.browser.TabSheetEntry
+import com.example.browser.TabWorkspaceState
 import com.example.browser.UrlUtils
 import com.example.data.db.TabEntity
 import com.example.data.db.TabGroupEntity
@@ -98,8 +108,11 @@ import com.example.data.db.TabGroupEntity
 @Composable
 fun TabsBottomSheet(
     tabs: List<TabEntity>,
+    tabGroups: List<TabGroupEntity> = emptyList(),
     tabSheetEntries: List<TabSheetEntry>,
     activeTabId: Long,
+    initialOrganizeMode: Boolean = false,
+    confirmBeforeExitingGroup: Boolean = true,
     onSelectTab: (Long) -> Unit,
     onCloseTab: (Long) -> Unit,
     onNewTab: () -> Unit,
@@ -107,11 +120,65 @@ fun TabsBottomSheet(
     onRenameGroup: (Long, String) -> Unit,
     onUngroup: (Long) -> Unit,
     onCloseGroup: (Long) -> Unit,
+    onSaveOrganizedWorkspace: (TabWorkspaceState) -> Unit = {},
+    onConsumedInitialOrganizeMode: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
+    val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var renameTarget by remember { mutableStateOf<TabGroupEntity?>(null) }
     var renameDraft by remember { mutableStateOf("") }
+
+    var isOrganizingGroups by remember { mutableStateOf(initialOrganizeMode) }
+    var organizerDraft by remember {
+        mutableStateOf(
+            if (initialOrganizeMode) {
+                TabGroupManager.startOrganizerDraft(TabWorkspaceState(tabs, tabGroups))
+            } else {
+                null
+            },
+        )
+    }
+    var openedDirectlyToOrganizer by remember { mutableStateOf(initialOrganizeMode) }
+    var showCreateGroupDialog by remember { mutableStateOf(false) }
+    var newGroupTitleDraft by remember { mutableStateOf("") }
+    var showExitConfirmDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(initialOrganizeMode) {
+        if (initialOrganizeMode) {
+            organizerDraft = TabGroupManager.startOrganizerDraft(TabWorkspaceState(tabs, tabGroups))
+            isOrganizingGroups = true
+            openedDirectlyToOrganizer = true
+            onConsumedInitialOrganizeMode()
+        }
+    }
+
+    fun exitGroupOrganizer() {
+        showExitConfirmDialog = false
+        showCreateGroupDialog = false
+        organizerDraft = null
+        isOrganizingGroups = false
+        if (openedDirectlyToOrganizer) {
+            openedDirectlyToOrganizer = false
+            onDismiss()
+        }
+    }
+
+    fun requestExitGroupOrganizer() {
+        when (TabGroupManager.resolveExitRequest(confirmBeforeExitingGroup)) {
+            GroupManagementExitAction.SHOW_CONFIRMATION -> {
+                showExitConfirmDialog = true
+            }
+
+            GroupManagementExitAction.EXIT_IMMEDIATELY -> {
+                exitGroupOrganizer()
+            }
+        }
+    }
+
+    BackHandler(enabled = isOrganizingGroups) {
+        requestExitGroupOrganizer()
+    }
 
     if (renameTarget != null) {
         val group = renameTarget!!
@@ -131,7 +198,11 @@ fun TabsBottomSheet(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        onRenameGroup(group.id, renameDraft)
+                        if (isOrganizingGroups) {
+                            organizerDraft = organizerDraft?.renameGroup(group.id, renameDraft)
+                        } else {
+                            onRenameGroup(group.id, renameDraft)
+                        }
                         renameTarget = null
                     },
                 ) {
@@ -146,166 +217,291 @@ fun TabsBottomSheet(
         )
     }
 
+    if (showCreateGroupDialog) {
+        AlertDialog(
+            onDismissRequest = { showCreateGroupDialog = false },
+            title = { Text(stringResource(R.string.group_management_create_dialog_title)) },
+            text = {
+                OutlinedTextField(
+                    value = newGroupTitleDraft,
+                    onValueChange = { newGroupTitleDraft = it },
+                    label = { Text(stringResource(R.string.group_management_create_hint)) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("group_create_name_input"),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        organizerDraft = organizerDraft?.createGroup(newGroupTitleDraft)
+                        newGroupTitleDraft = ""
+                        showCreateGroupDialog = false
+                    },
+                    enabled = newGroupTitleDraft.isNotBlank(),
+                    modifier = Modifier.testTag("group_create_confirm_button"),
+                ) {
+                    Text(stringResource(R.string.action_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCreateGroupDialog = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            },
+        )
+    }
+
+    if (showExitConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showExitConfirmDialog = false },
+            title = { Text(stringResource(R.string.group_exit_confirm_title)) },
+            text = { Text(stringResource(R.string.group_exit_confirm_message)) },
+            confirmButton = {
+                TextButton(
+                    onClick = { exitGroupOrganizer() },
+                    modifier = Modifier.testTag("group_exit_confirm_button"),
+                ) {
+                    Text(
+                        text = stringResource(R.string.group_exit_confirm_leave),
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showExitConfirmDialog = false },
+                    modifier = Modifier.testTag("group_exit_stay_button"),
+                ) {
+                    Text(stringResource(R.string.group_exit_confirm_stay))
+                }
+            },
+        )
+    }
+
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            if (isOrganizingGroups) {
+                requestExitGroupOrganizer()
+            } else {
+                onDismiss()
+            }
+        },
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surface,
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = stringResource(R.string.tabs_title, tabs.size),
-                    style = MaterialTheme.typography.titleLarge,
-                )
-                Button(
-                    onClick = onNewTab,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.testTag("new_tab_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Add,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
+        if (isOrganizingGroups && organizerDraft != null) {
+            val draft = organizerDraft!!
+            GroupOrganizerSheetContent(
+                draft = draft,
+                activeTabId = activeTabId,
+                onCreateGroupClick = {
+                    val suggested = context.getString(
+                        R.string.tab_group_default_name,
+                        draft.groups.size + 1,
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(text = stringResource(R.string.tabs_new))
-                }
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            LazyColumn(
+                    newGroupTitleDraft = suggested
+                    showCreateGroupDialog = true
+                },
+                onRenameGroupClick = { group ->
+                    renameDraft = group.title
+                    renameTarget = group
+                },
+                onUngroupClick = { groupId ->
+                    organizerDraft = organizerDraft?.ungroup(groupId)
+                },
+                onAssignTabToGroup = { tabId, groupId ->
+                    organizerDraft = organizerDraft?.assignTabToGroup(tabId, groupId)
+                },
+                onSave = {
+                    onSaveOrganizedWorkspace(draft.buildCommitState())
+                    exitGroupOrganizer()
+                },
+                onCloseX = { requestExitGroupOrganizer() },
+            )
+        } else {
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 440.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
             ) {
-                items(tabSheetEntries, key = { it.stableKey }) { entry ->
-                    when (entry) {
-                        is TabSheetEntry.StandaloneTab -> {
-                            TabSheetRowCard(
-                                tab = entry.tab,
-                                isActive = entry.tab.id == activeTabId,
-                                onSelectTab = onSelectTab,
-                                onCloseTab = onCloseTab,
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.tabs_title, tabs.size),
+                        style = MaterialTheme.typography.titleLarge,
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        FilledTonalButton(
+                            onClick = {
+                                organizerDraft = TabGroupManager.startOrganizerDraft(
+                                    TabWorkspaceState(tabs, tabGroups),
+                                )
+                                openedDirectlyToOrganizer = false
+                                isOrganizingGroups = true
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.testTag("tabs_open_group_management_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Workspaces,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
                             )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(text = stringResource(R.string.group_management_open))
                         }
+                        Button(
+                            onClick = onNewTab,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.testTag("new_tab_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(text = stringResource(R.string.tabs_new))
+                        }
+                    }
+                }
 
-                        is TabSheetEntry.GroupSection -> {
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = if (entry.containsActiveTab) {
-                                    MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
-                                },
-                                border = BorderStroke(
-                                    width = if (entry.containsActiveTab) 1.5.dp else 1.dp,
+                Spacer(modifier = Modifier.height(12.dp))
+
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 440.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(tabSheetEntries, key = { it.stableKey }) { entry ->
+                        when (entry) {
+                            is TabSheetEntry.StandaloneTab -> {
+                                TabSheetRowCard(
+                                    tab = entry.tab,
+                                    isActive = entry.tab.id == activeTabId,
+                                    onSelectTab = onSelectTab,
+                                    onCloseTab = onCloseTab,
+                                )
+                            }
+
+                            is TabSheetEntry.GroupSection -> {
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
                                     color = if (entry.containsActiveTab) {
-                                        MaterialTheme.colorScheme.secondary
+                                        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
                                     } else {
-                                        MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
+                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
                                     },
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("tabs_sheet_group_${entry.group.id}"),
-                            ) {
-                                Column(
+                                    border = BorderStroke(
+                                        width = if (entry.containsActiveTab) 1.5.dp else 1.dp,
+                                        color = if (entry.containsActiveTab) {
+                                            MaterialTheme.colorScheme.secondary
+                                        } else {
+                                            MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
+                                        },
+                                    ),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        .testTag("tabs_sheet_group_${entry.group.id}"),
                                 ) {
-                                    Row(
+                                    Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .minimumInteractiveComponentSize()
-                                            .clickable { onToggleGroupExpanded(entry.group.id) },
-                                        verticalAlignment = Alignment.CenterVertically,
+                                            .padding(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.FolderCopy,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.secondary,
-                                            modifier = Modifier.size(20.dp),
-                                        )
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text(
-                                            text = stringResource(
-                                                R.string.tab_group_chip_label,
-                                                entry.group.title,
-                                                entry.tabs.size,
-                                            ),
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        IconButton(
-                                            onClick = {
-                                                renameDraft = entry.group.title
-                                                renameTarget = entry.group
-                                            },
-                                            modifier = Modifier.minimumInteractiveComponentSize(),
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .minimumInteractiveComponentSize()
+                                                .clickable { onToggleGroupExpanded(entry.group.id) },
+                                            verticalAlignment = Alignment.CenterVertically,
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Rounded.DriveFileRenameOutline,
-                                                contentDescription = stringResource(R.string.tab_group_rename),
-                                                modifier = Modifier.size(18.dp),
+                                                imageVector = Icons.Rounded.FolderCopy,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.secondary,
+                                                modifier = Modifier.size(20.dp),
                                             )
-                                        }
-                                        IconButton(
-                                            onClick = { onUngroup(entry.group.id) },
-                                            modifier = Modifier.minimumInteractiveComponentSize(),
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.LinkOff,
-                                                contentDescription = stringResource(R.string.tab_group_ungroup),
-                                                modifier = Modifier.size(18.dp),
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text(
+                                                text = stringResource(
+                                                    R.string.tab_group_chip_label,
+                                                    entry.group.title,
+                                                    entry.tabs.size,
+                                                ),
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f),
                                             )
-                                        }
-                                        IconButton(
-                                            onClick = { onCloseGroup(entry.group.id) },
-                                            modifier = Modifier.minimumInteractiveComponentSize(),
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Close,
-                                                contentDescription = stringResource(R.string.tab_group_close),
-                                                tint = MaterialTheme.colorScheme.error,
-                                                modifier = Modifier.size(18.dp),
-                                            )
-                                        }
-                                        Icon(
-                                            imageVector = if (entry.group.isExpanded) {
-                                                Icons.Rounded.ExpandLess
-                                            } else {
-                                                Icons.Rounded.ExpandMore
-                                            },
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-
-                                    AnimatedVisibility(visible = entry.group.isExpanded) {
-                                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            entry.tabs.forEach { member ->
-                                                TabSheetRowCard(
-                                                    tab = member,
-                                                    isActive = member.id == activeTabId,
-                                                    onSelectTab = onSelectTab,
-                                                    onCloseTab = onCloseTab,
+                                            IconButton(
+                                                onClick = {
+                                                    renameDraft = entry.group.title
+                                                    renameTarget = entry.group
+                                                },
+                                                modifier = Modifier.minimumInteractiveComponentSize(),
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.DriveFileRenameOutline,
+                                                    contentDescription = stringResource(R.string.tab_group_rename),
+                                                    modifier = Modifier.size(18.dp),
                                                 )
+                                            }
+                                            IconButton(
+                                                onClick = { onUngroup(entry.group.id) },
+                                                modifier = Modifier.minimumInteractiveComponentSize(),
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.LinkOff,
+                                                    contentDescription = stringResource(R.string.tab_group_ungroup),
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = { onCloseGroup(entry.group.id) },
+                                                modifier = Modifier.minimumInteractiveComponentSize(),
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Close,
+                                                    contentDescription = stringResource(R.string.tab_group_close),
+                                                    tint = MaterialTheme.colorScheme.error,
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                            }
+                                            Icon(
+                                                imageVector = if (entry.group.isExpanded) {
+                                                    Icons.Rounded.ExpandLess
+                                                } else {
+                                                    Icons.Rounded.ExpandMore
+                                                },
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+
+                                        AnimatedVisibility(visible = entry.group.isExpanded) {
+                                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                entry.tabs.forEach { member ->
+                                                    TabSheetRowCard(
+                                                        tab = member,
+                                                        isActive = member.id == activeTabId,
+                                                        onSelectTab = onSelectTab,
+                                                        onCloseTab = onCloseTab,
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -314,8 +510,298 @@ fun TabsBottomSheet(
                         }
                     }
                 }
+                Spacer(modifier = Modifier.height(12.dp))
             }
-            Spacer(modifier = Modifier.height(12.dp))
+        }
+    }
+}
+
+@Composable
+private fun GroupOrganizerSheetContent(
+    draft: GroupOrganizerDraft,
+    activeTabId: Long,
+    onCreateGroupClick: () -> Unit,
+    onRenameGroupClick: (TabGroupEntity) -> Unit,
+    onUngroupClick: (Long) -> Unit,
+    onAssignTabToGroup: (tabId: Long, targetGroupId: Long?) -> Unit,
+    onSave: () -> Unit,
+    onCloseX: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(
+                onClick = onCloseX,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("group_management_close_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = stringResource(R.string.group_management_close_cd),
+                )
+            }
+            Text(
+                text = stringResource(R.string.group_management_title),
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Button(
+                onClick = onSave,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.testTag("group_management_save_button"),
+            ) {
+                Text(stringResource(R.string.group_management_save))
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = stringResource(R.string.group_management_tab_move_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            OutlinedButton(
+                onClick = onCreateGroupClick,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.testTag("group_management_create_button"),
+            ) {
+                Text(stringResource(R.string.group_management_create_new))
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 440.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            items(draft.groups, key = { "org_group_${it.id}" }) { group ->
+                val members = draft.tabs.filter { it.groupId == group.id }
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.38f),
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.65f),
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("organizer_group_${group.id}"),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.FolderCopy,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(
+                                    R.string.tab_group_chip_label,
+                                    group.title,
+                                    members.size,
+                                ),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            IconButton(
+                                onClick = { onRenameGroupClick(group) },
+                                modifier = Modifier.minimumInteractiveComponentSize(),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DriveFileRenameOutline,
+                                    contentDescription = stringResource(R.string.tab_group_rename),
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                            IconButton(
+                                onClick = { onUngroupClick(group.id) },
+                                modifier = Modifier.minimumInteractiveComponentSize(),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.LinkOff,
+                                    contentDescription = stringResource(R.string.tab_group_ungroup),
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+
+                        if (members.isEmpty()) {
+                            Text(
+                                text = stringResource(R.string.group_management_empty_group_hint),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+                            )
+                        } else {
+                            members.forEach { member ->
+                                OrganizerTabRow(
+                                    tab = member,
+                                    isActive = member.id == activeTabId,
+                                    groups = draft.groups,
+                                    onAssignToGroup = { targetGroupId ->
+                                        onAssignTabToGroup(member.id, targetGroupId)
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            val ungrouped = draft.tabs.filter { tab ->
+                tab.groupId == null || draft.groups.none { it.id == tab.groupId }
+            }
+            if (ungrouped.isNotEmpty()) {
+                item(key = "org_ungrouped_header") {
+                    Text(
+                        text = stringResource(R.string.group_management_no_group),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                    )
+                }
+                items(ungrouped, key = { "org_tab_${it.id}" }) { tab ->
+                    OrganizerTabRow(
+                        tab = tab,
+                        isActive = tab.id == activeTabId,
+                        groups = draft.groups,
+                        onAssignToGroup = { targetGroupId ->
+                            onAssignTabToGroup(tab.id, targetGroupId)
+                        },
+                    )
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(12.dp))
+    }
+}
+
+@Composable
+private fun OrganizerTabRow(
+    tab: TabEntity,
+    isActive: Boolean,
+    groups: List<TabGroupEntity>,
+    onAssignToGroup: (Long?) -> Unit,
+) {
+    var menuExpanded by remember { mutableStateOf(false) }
+    val isHome = UrlUtils.isHomeUrl(tab.url)
+    val title = when {
+        isHome -> stringResource(R.string.tabs_home_title)
+        tab.title.isNotBlank() -> tab.title
+        else -> stringResource(R.string.tabs_untitled)
+    }
+
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = if (isActive) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant
+        },
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("organizer_tab_${tab.id}"),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = if (tab.isDesktopMode) {
+                    Icons.Rounded.DesktopWindows
+                } else {
+                    Icons.Rounded.Public
+                },
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Box {
+                IconButton(
+                    onClick = { menuExpanded = true },
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("organizer_move_tab_${tab.id}"),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.DriveFileMove,
+                        contentDescription = stringResource(R.string.group_management_assign_title),
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                DropdownMenu(
+                    expanded = menuExpanded,
+                    onDismissRequest = { menuExpanded = false },
+                ) {
+                    if (tab.groupId != null) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.group_management_no_group)) },
+                            onClick = {
+                                menuExpanded = false
+                                onAssignToGroup(null)
+                            },
+                        )
+                    }
+                    groups.forEach { targetGroup ->
+                        if (targetGroup.id != tab.groupId) {
+                            DropdownMenuItem(
+                                text = { Text(targetGroup.title) },
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.FolderCopy, contentDescription = null)
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    onAssignToGroup(targetGroup.id)
+                                },
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }

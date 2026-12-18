@@ -30,9 +30,16 @@ data class MangaLibraryUiState(
     val selectedDirectoryDisplayName: String = "",
     val selectedEffectiveTreeUri: String = "",
     val directoryErrorMessage: String? = null,
+    val reconnectionNeededDirectoryIds: Set<String> = emptySet(),
     val searchQuery: String = "",
     val seriesGroups: List<LibrarySeriesGroup> = emptyList(),
     val progressMap: Map<String, ReadingProgressEntity> = emptyMap(),
+    val expandedSeriesFolders: Set<String> = emptySet(),
+    val listScrollIndex: Int = 0,
+    val listScrollOffset: Int = 0,
+    val gridScrollIndex: Int = 0,
+    val gridScrollOffset: Int = 0,
+    val selectedGridSeriesFolder: String? = null,
 )
 
 data class MangaReaderUiState(
@@ -78,6 +85,12 @@ class MangaLibraryCoordinator(
             it.copy(
                 isLibraryOpen = true,
                 selectedDirectoryId = null,
+                expandedSeriesFolders = emptySet(),
+                listScrollIndex = 0,
+                listScrollOffset = 0,
+                gridScrollIndex = 0,
+                gridScrollOffset = 0,
+                selectedGridSeriesFolder = null,
             )
         }
         refreshLibrary(selectDefaultOnOpen = true)
@@ -91,12 +104,62 @@ class MangaLibraryCoordinator(
         _libraryState.update { it.copy(searchQuery = query) }
     }
 
+    fun toggleSeriesExpanded(seriesFolder: String) {
+        _libraryState.update { current ->
+            val updated = if (seriesFolder in current.expandedSeriesFolders) {
+                current.expandedSeriesFolders - seriesFolder
+            } else {
+                current.expandedSeriesFolders + seriesFolder
+            }
+            current.copy(expandedSeriesFolders = updated)
+        }
+    }
+
+    fun updateListScrollPosition(index: Int, offset: Int) {
+        _libraryState.update { current ->
+            if (current.listScrollIndex == index && current.listScrollOffset == offset) {
+                current
+            } else {
+                current.copy(
+                    listScrollIndex = index.coerceAtLeast(0),
+                    listScrollOffset = offset.coerceAtLeast(0),
+                )
+            }
+        }
+    }
+
+    fun updateGridScrollPosition(index: Int, offset: Int) {
+        _libraryState.update { current ->
+            if (current.gridScrollIndex == index && current.gridScrollOffset == offset) {
+                current
+            } else {
+                current.copy(
+                    gridScrollIndex = index.coerceAtLeast(0),
+                    gridScrollOffset = offset.coerceAtLeast(0),
+                )
+            }
+        }
+    }
+
+    fun selectGridSeries(seriesFolder: String?) {
+        _libraryState.update { it.copy(selectedGridSeriesFolder = seriesFolder) }
+    }
+
     fun selectDirectory(entryId: String) {
         _libraryState.update {
             it.copy(
                 selectedDirectoryId = entryId,
                 searchQuery = "",
+                expandedSeriesFolders = emptySet(),
+                listScrollIndex = 0,
+                listScrollOffset = 0,
+                gridScrollIndex = 0,
+                gridScrollOffset = 0,
+                selectedGridSeriesFolder = null,
             )
+        }
+        scope.launch {
+            repository.setSelectedLibraryDirectoryId(entryId)
         }
         refreshLibrary(selectDefaultOnOpen = false)
     }
@@ -119,16 +182,28 @@ class MangaLibraryCoordinator(
                 repository.setLibraryDirectoriesConfig(syncedConfig)
             }
 
+            val savedSelectedId = settings.selectedLibraryDirectoryId
+                .takeIf { savedId -> savedId.isNotBlank() && syncedConfig.entries.any { it.id == savedId } }
             val desiredId = when {
                 !preferredSelectionId.isNullOrBlank() -> preferredSelectionId
-                selectDefaultOnOpen -> LibraryDirectoryManager.defaultEntryIdOnOpen(syncedConfig)
+                selectDefaultOnOpen -> savedSelectedId
+                    ?: LibraryDirectoryManager.defaultEntryIdOnOpen(syncedConfig)
                 else -> _libraryState.value.selectedDirectoryId
+                    ?: savedSelectedId
                     ?: LibraryDirectoryManager.defaultEntryIdOnOpen(syncedConfig)
             }
             val selectedEntry = LibraryDirectoryManager.resolveSelectedEntry(syncedConfig, desiredId)
             val resolvedId = selectedEntry?.id
             val displayName = selectedEntry?.displayName.orEmpty()
             val effectiveUri = LibraryDirectoryManager.effectiveTreeUri(syncedConfig, resolvedId)
+
+            val reconnectionNeededIds = syncedConfig.entries
+                .filter { entry ->
+                    entry.treeUri.isNotBlank() &&
+                        !SafLibrarySaver.hasReadTreePermission(context, entry.treeUri)
+                }
+                .map { it.id }
+                .toSet()
 
             _libraryState.update {
                 it.copy(
@@ -138,6 +213,7 @@ class MangaLibraryCoordinator(
                     selectedDirectoryDisplayName = displayName,
                     selectedEffectiveTreeUri = effectiveUri,
                     directoryErrorMessage = null,
+                    reconnectionNeededDirectoryIds = reconnectionNeededIds,
                 )
             }
 
@@ -162,6 +238,7 @@ class MangaLibraryCoordinator(
                     selectedDirectoryDisplayName = displayName,
                     selectedEffectiveTreeUri = effectiveUri,
                     directoryErrorMessage = errorMsg,
+                    reconnectionNeededDirectoryIds = reconnectionNeededIds,
                     seriesGroups = result.seriesGroups,
                 )
             }

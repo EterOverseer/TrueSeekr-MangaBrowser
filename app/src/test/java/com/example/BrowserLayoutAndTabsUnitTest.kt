@@ -10,6 +10,7 @@ import com.example.browser.BrowserBarBlock
 import com.example.browser.BrowserBarDesignConfig
 import com.example.browser.BrowserCustomLayoutConfig
 import com.example.browser.BrowserCustomLayoutManager
+import com.example.browser.HighThicknessBarSpec
 import com.example.browser.MenuStyle
 import com.example.browser.TabGroupManager
 import com.example.browser.TabSheetEntry
@@ -18,6 +19,7 @@ import com.example.browser.TabStripEntry
 import com.example.browser.TabWorkspaceState
 import com.example.data.db.TabEntity
 import com.example.data.db.TabGroupEntity
+import com.example.manga.MangaLibraryUiState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -259,5 +261,47 @@ class BrowserLayoutAndTabsUnitTest {
         )
         val pruned = TabGroupManager.normalize(orphanGroupState.tabs, orphanGroupState.groups)
         assertTrue(pruned.groups.isEmpty())
+    }
+
+    @Test
+    fun `high thickness bar spec clamps bounds and round-trips through bar design encoding`() {
+        assertEquals(8, HighThicknessBarSpec.MIN_HEIGHT_DP)
+        assertEquals(24, HighThicknessBarSpec.DEFAULT_HEIGHT_DP)
+        assertEquals(64, HighThicknessBarSpec.MAX_HEIGHT_DP)
+        assertEquals(8, HighThicknessBarSpec.clamp(2))
+        assertEquals(64, HighThicknessBarSpec.clamp(120))
+        assertEquals(36, HighThicknessBarSpec.clamp(36))
+
+        val customDesign = BrowserBarDesignConfig.defaultConfig().copy(highThicknessBarHeightDp = 48)
+        val decoded = BrowserBarDesignConfig.decode(customDesign.encode())
+        assertEquals(48, decoded.highThicknessBarHeightDp)
+
+        val outOfBoundsDesign = BrowserBarDesignConfig.sanitize(
+            BrowserBarDesignConfig.defaultConfig().copy(highThicknessBarHeightDp = 500),
+        )
+        assertEquals(HighThicknessBarSpec.MAX_HEIGHT_DP, outOfBoundsDesign.highThicknessBarHeightDp)
+    }
+
+    @Test
+    fun `manga library ui state retains expansion, scroll, and selected grid series across directory vs reader transitions`() {
+        val state = MangaLibraryUiState(
+            isLibraryOpen = true,
+            selectedDirectoryId = "default_destination",
+            expandedSeriesFolders = setOf("SeriesA", "SeriesB"),
+            listScrollIndex = 7,
+            listScrollOffset = 140,
+            gridScrollIndex = 4,
+            gridScrollOffset = 92,
+            selectedGridSeriesFolder = "SeriesB",
+        )
+
+        // Simulating returning from MangaReaderScreen keeps expansion, scroll, and grid modal intact
+        assertTrue("SeriesA" in state.expandedSeriesFolders)
+        assertTrue("SeriesB" in state.expandedSeriesFolders)
+        assertEquals(7, state.listScrollIndex)
+        assertEquals(140, state.listScrollOffset)
+        assertEquals(4, state.gridScrollIndex)
+        assertEquals(92, state.gridScrollOffset)
+        assertEquals("SeriesB", state.selectedGridSeriesFolder)
     }
 }

@@ -499,4 +499,68 @@
     <string name="settings_menu_animation_fast">เร็ว (Fast)</string>
     <string name="settings_adblock_filter_summary">เปิดใช้ %1$d จาก %2$d ชุดกฎ</string>
     <string name="settings_adblock_expand_cd">ขยายหรือยุบชุดกฎฟิลเตอร์</string>
+
+    <!-- Group Management & Exit Confirmation -->
+    <string name="group_management_open">จัด Group</string>
+    <string name="group_management_title">จัด Group แท็บ</string>
+    <string name="group_management_close_cd">ปิดการจัด Group</string>
+    <string name="group_management_save">บันทึก</string>
+    <string name="group_management_create_new">+ สร้าง Group ใหม่</string>
+    <string name="group_management_create_dialog_title">สร้าง Group ใหม่</string>
+    <string name="group_management_create_hint">ชื่อ Group</string>
+    <string name="group_management_no_group">ไม่มี Group</string>
+    <string name="group_management_tab_move_hint">แตะปุ่มทางขวาของแท็บเพื่อย้ายเข้า/ออกจาก Group</string>
+    <string name="group_management_empty_group_hint">ยังไม่มีแท็บใน Group นี้ (แตะไอคอนย้ายที่แท็บด้านล่างเพื่อเพิ่ม)</string>
+    <string name="group_management_assign_title">ย้ายแท็บไปที่ Group</string>
+    <string name="group_exit_confirm_title">ออกจากการจัด Group?</string>
+    <string name="group_exit_confirm_message">คุณต้องการออกจากการจัด Group หรือไม่? การเปลี่ยนแปลงที่ยังไม่ได้บันทึกอาจสูญหาย</string>
+    <string name="group_exit_confirm_stay">กลับไปจัด Group ต่อ</string>
+    <string name="group_exit_confirm_leave">ยืนยันออก</string>
+    <string name="settings_confirm_exit_group">ยืนยันก่อนออกจากการจัด Group</string>
+    <string name="settings_confirm_exit_group_desc">แสดงหน้าต่างยืนยันเมื่อกดปุ่ม X ระหว่างจัด Group</string>
+
+    <!-- Backup Export & Import -->
+    <string name="settings_backup_section">สำรองและนำเข้าข้อมูล (Backup &amp; Restore)</string>
+    <string name="settings_backup_section_desc">ส่งออกหรือนำเข้าไฟล์ .zip ที่มีประวัติการเข้าชม บุ๊กมาร์ก แท็บ กลุ่มแท็บ การตั้งค่า รายการโฟลเดอร์มังงะ ฟิลเตอร์กันโฆษณา และข้อมูลเรื่อง (ไม่รวมรหัสผ่าน/คุกกี้/โทเค็น)</string>
+    <string name="settings_export_data">ส่งออกข้อมูล (Export)</string>
+    <string name="settings_import_data">นำเข้าข้อมูล (Import)</string>
+    <string name="backup_export_success">ส่งออกข้อมูลสำรอง (.zip) เรียบร้อยแล้ว</string>
+    <string name="backup_export_failed">ไม่สามารถส่งออกข้อมูลได้ กรุณาลองใหม่หรือเลือกตำแหน่งอื่น</string>
+    <string name="backup_import_read_failed">ไม่สามารถอ่านไฟล์ที่เลือกได้</string>
+    <string name="backup_import_invalid_malformed">ไฟล์สำรองเสียหายหรือไม่สมบูรณ์ (JSON/ZIP ไม่ถูกต้อง) ไม่มีการเปลี่ยนแปลงข้อมูลเดิม</string>
+    <string name="backup_import_invalid_structure">รูปแบบไฟล์สำรองไม่ถูกต้องหรือไม่ใช่ไฟล์จาก TrueSeekr Browser</string>
+    <string name="backup_import_invalid_version">เวอร์ชันไฟล์สำรองไม่รองรับ กรุณาอัปเดตแอปก่อนนำเข้า</string>
+    <string name="backup_import_invalid_checksum">การตรวจสอบความถูกต้องของข้อมูลล้มเหลว (SHA-256 ไม่ตรงกัน) ยกเลิกการนำเข้าเพื่อความปลอดภัย</string>
+    <string name="backup_import_empty">ไม่พบข้อมูลที่นำเข้าได้ในไฟล์นี้</string>
+    <string name="backup_import_confirm_title">ยืนยันการนำเข้าข้อมูล</string>
+    <string name="backup_import_confirm_file">ไฟล์: %1$s</string>
+    <string name="backup_import_summary_bookmarks">บุ๊กมาร์ก: %1$d • ประวัติ: %2$d รายการ</string>
+    <string name="backup_import_summary_tabs_groups">แท็บ: %1$d • Group: %2$d</string>
+    <string name="backup_import_summary_manga">รายการเรื่อง: %1$d • แท็ก: %2$d • ความคืบหน้าอ่าน: %3$d</string>
+    <string name="backup_import_summary_directories_filters">โฟลเดอร์มังงะ: %1$d • ฟิลเตอร์: %2$d</string>
+    <string name="backup_import_summary_rules_settings">กฎเฉพาะเว็บ: %1$d • การตั้งค่า: %2$d รายการ</string>
+    <string name="backup_import_directory_reconnect_warning">หมายเหตุ: โฟลเดอร์มังงะ %1$d รายการต้องขอสิทธิ์เข้าถึงจาก Android ใหม่หลังนำเข้า (ชื่อและการจัดเรียงจะยังคงอยู่)</string>
+    <string name="backup_import_settings_yes">รวมอยู่ด้วย</string>
+    <string name="backup_import_settings_no">ไม่มี</string>
+    <string name="backup_import_mode_hint">เลือกรูปแบบการนำเข้า (ข้อมูลเดิมจะไม่ถูกเขียนทับโดยอัตโนมัติ และไม่ลบไฟล์มังงะจริง)</string>
+    <string name="backup_import_merge">ผสานกับข้อมูลเดิม (Merge)</string>
+    <string name="backup_import_replace">แทนที่ข้อมูลเดิมทั้งหมด (Replace)</string>
+    <string name="backup_import_success">นำเข้าข้อมูลแล้ว: บุ๊กมาร์ก %1$d, แท็บ %2$d, ประวัติ %3$d, ข้อมูลเรื่อง %4$d</string>
+    <string name="backup_import_apply_failed">เกิดข้อผิดพลาดระหว่างนำเข้าข้อมูล</string>
+
+    <!-- Manga Library Overflow Menu & Directory Reconnection -->
+    <string name="cd_library_more_actions">เมนูจัดการคลังเพิ่มเติม</string>
+    <string name="library_directory_reconnect_title">โฟลเดอร์ \"%1$s\" ต้องเชื่อมต่อสิทธิ์ใหม่</string>
+    <string name="library_directory_reconnect_desc">ข้อมูลโฟลเดอร์ถูกกู้คืนจากไฟล์สำรองหรือย้ายเครื่อง กรุณาเลือกโฟลเดอร์นี้ใหม่เพื่อให้แอปอ่านไฟล์ .cbz ได้</string>
+    <string name="library_directory_reconnect_action">เชื่อมต่อโฟลเดอร์ใหม่</string>
+    <string name="library_directory_reconnect_badge">ต้องเชื่อมต่อใหม่</string>
+
+    <!-- HighThickness Bar Height Setting -->
+    <string name="custom_design_high_thickness_label">ปรับความสูง HighThickness Bar</string>
+    <string name="custom_design_high_thickness_value">%1$d dp</string>
+    <string name="custom_design_high_thickness_min">8 dp</string>
+    <string name="custom_design_high_thickness_default">ค่าเริ่มต้น 24 dp</string>
+    <string name="custom_design_high_thickness_max">64 dp</string>
+    <string name="custom_design_high_thickness_reset">รีเซ็ต (24 dp)</string>
+    <string name="cd_high_thickness_bar">แถบ HighThickness Bar</string>
 </resources>

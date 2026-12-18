@@ -53,6 +53,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.browser.BrowserActionId
 import com.example.browser.BrowserBarBlock
 import com.example.browser.UrlUtils
+import com.example.data.backup.ImportMode
 import com.example.manga.PageTaskStatus
 import com.example.ui.BrowserSheet
 import com.example.ui.BrowserUiEvent
@@ -65,7 +66,9 @@ import com.example.ui.components.CbzReformatDialog
 import com.example.ui.components.CustomDesignScreen
 import com.example.ui.components.CustomLayoutScreen
 import com.example.ui.components.DownloadsBottomSheet
+import com.example.ui.components.HighThicknessBar
 import com.example.ui.components.HistoryBottomSheet
+import com.example.ui.components.ImportBackupConfirmDialog
 import com.example.ui.components.MangaCaptureDialog
 import com.example.ui.components.MangaLibraryScreen
 import com.example.ui.components.MangaReaderScreen
@@ -150,6 +153,8 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
     val customBlockRules by viewModel.customBlockRules.collectAsStateWithLifecycle()
     val longPressTarget by viewModel.longPressTarget.collectAsStateWithLifecycle()
     val directoryDialogState by viewModel.directoryDialogState.collectAsStateWithLifecycle()
+    val pendingImportConfirmation by viewModel.pendingImportConfirmation.collectAsStateWithLifecycle()
+    val openTabsSheetInGroupOrganizer by viewModel.openTabsSheetInGroupOrganizer.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -174,6 +179,22 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
     ) { zipUri ->
         if (zipUri != null) {
             viewModel.onZipFilePicked(zipUri)
+        }
+    }
+
+    val backupExportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/zip"),
+    ) { exportUri ->
+        if (exportUri != null) {
+            viewModel.onBackupExportUriPicked(exportUri)
+        }
+    }
+
+    val backupImportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { importUri ->
+        if (importUri != null) {
+            viewModel.onBackupImportUriPicked(importUri)
         }
     }
 
@@ -266,6 +287,27 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
                                 "application/zip",
                                 "application/x-zip-compressed",
                                 "application/octet-stream",
+                            ),
+                        )
+                    } catch (_: Exception) {
+                    }
+                }
+
+                is BrowserUiEvent.LaunchBackupExportPicker -> {
+                    try {
+                        backupExportLauncher.launch(event.suggestedFileName)
+                    } catch (_: Exception) {
+                    }
+                }
+
+                BrowserUiEvent.LaunchBackupImportPicker -> {
+                    try {
+                        backupImportLauncher.launch(
+                            arrayOf(
+                                "application/zip",
+                                "application/x-zip-compressed",
+                                "application/json",
+                                "*/*",
                             ),
                         )
                     } catch (_: Exception) {
@@ -377,6 +419,7 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
                         onApplyDrop = { draggedId, action ->
                             viewModel.applyTabStripDrop(draggedId, action)
                         },
+                        onOpenGroupOrganizer = { viewModel.openGroupOrganizerSheet() },
                     )
                 }
 
@@ -491,6 +534,7 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
                     .fillMaxWidth()
                     .windowInsetsPadding(bottomZoneInsets),
             ) {
+                HighThicknessBar(heightDp = barDesign.highThicknessBarHeightDp)
                 barDesign.bottomBars.forEachIndexed { idx, block ->
                     renderBarBlock(block, true, idx, barDesign.bottomBars.size)
                 }
@@ -511,8 +555,11 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
 
         BrowserSheet.TABS -> TabsBottomSheet(
             tabs = state.tabs,
+            tabGroups = state.tabGroups,
             tabSheetEntries = state.tabSheetEntries,
             activeTabId = state.activeTabId,
+            initialOrganizeMode = openTabsSheetInGroupOrganizer,
+            confirmBeforeExitingGroup = state.settings.confirmBeforeExitingGroup,
             onSelectTab = { viewModel.switchTab(it) },
             onCloseTab = { viewModel.closeTab(it) },
             onNewTab = { viewModel.openNewTab() },
@@ -520,6 +567,8 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
             onRenameGroup = { gid, title -> viewModel.renameTabGroup(gid, title) },
             onUngroup = { viewModel.ungroupTabs(it) },
             onCloseGroup = { viewModel.closeTabGroup(it) },
+            onSaveOrganizedWorkspace = { organized -> viewModel.saveOrganizedTabWorkspace(organized) },
+            onConsumedInitialOrganizeMode = { viewModel.clearGroupOrganizerLaunchFlag() },
             onDismiss = { viewModel.closeSheet() },
         )
 
@@ -580,11 +629,16 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
             onSelectMenuStyle = { style -> viewModel.setMenuStyle(style) },
             onToggleMenuAnimation = { enabled -> viewModel.setMenuAnimationEnabled(enabled) },
             onSelectMenuAnimationSpeed = { speed -> viewModel.setMenuAnimationSpeed(speed) },
+            onToggleConfirmBeforeExitingGroup = { enabled ->
+                viewModel.setConfirmBeforeExitingGroup(enabled)
+            },
             onOpenCustomLayout = { viewModel.openSheet(BrowserSheet.CUSTOM_LAYOUT) },
             onOpenCustomDesign = { viewModel.openSheet(BrowserSheet.CUSTOM_DESIGN) },
             onChooseMangaLibraryFolder = { viewModel.requestSafFolderPicker() },
             onChooseConverterOutputFolder = { viewModel.requestConverterOutputFolderPicker() },
             onResetConverterOutputFolder = { viewModel.resetConverterOutputFolder() },
+            onExportBackup = { viewModel.requestExportBackup() },
+            onImportBackup = { viewModel.requestImportBackup() },
             onClearHistory = { viewModel.clearHistory() },
             onClearCache = { viewModel.clearCache() },
             onClearCookies = { viewModel.clearCookies() },
@@ -631,7 +685,7 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
         onDismiss = { viewModel.closeSheet() },
     )
 
-    if (libraryState.isLibraryOpen && !readerState.isOpen) {
+    if (libraryState.isLibraryOpen) {
         MangaLibraryScreen(
             state = libraryState,
             isGridView = state.settings.libraryGridView,
@@ -640,8 +694,21 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
             seriesEditState = seriesEditState,
             cbzReformatState = cbzReformatState,
             directoryDialogState = directoryDialogState,
+            isBackEnabled = !readerState.isOpen,
             onClose = { viewModel.libraryCoordinator.closeLibrary() },
             onSearchQueryChange = { q -> viewModel.libraryCoordinator.updateSearchQuery(q) },
+            onToggleSeriesExpanded = { folderKey ->
+                viewModel.libraryCoordinator.toggleSeriesExpanded(folderKey)
+            },
+            onUpdateListScrollPosition = { index, offset ->
+                viewModel.libraryCoordinator.updateListScrollPosition(index, offset)
+            },
+            onUpdateGridScrollPosition = { index, offset ->
+                viewModel.libraryCoordinator.updateGridScrollPosition(index, offset)
+            },
+            onSelectGridSeries = { folderKey ->
+                viewModel.libraryCoordinator.selectGridSeries(folderKey)
+            },
             onSelectDirectory = { entryId -> viewModel.libraryCoordinator.selectDirectory(entryId) },
             onAddDirectoryClick = { viewModel.requestAddLibraryDirectory() },
             onEditDirectoryClick = { entry -> viewModel.openEditDirectoryDialog(entry) },
@@ -798,6 +865,15 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
             onBlockImage = { imgUrl, pageUrl, blockHost ->
                 viewModel.blockLongPressedImage(imgUrl, pageUrl, blockHost)
             },
+        )
+    }
+
+    pendingImportConfirmation?.let { pending ->
+        ImportBackupConfirmDialog(
+            pending = pending,
+            onConfirmMerge = { viewModel.confirmApplyBackupImport(ImportMode.MERGE) },
+            onConfirmReplace = { viewModel.confirmApplyBackupImport(ImportMode.REPLACE) },
+            onDismiss = { viewModel.dismissImportBackupConfirm() },
         )
     }
 }

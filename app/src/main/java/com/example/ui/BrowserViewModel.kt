@@ -2,6 +2,7 @@ package com.example.ui
 
 import android.app.Application
 import android.net.Uri
+import android.provider.OpenableColumns
 import android.webkit.CookieManager
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -10,6 +11,7 @@ import android.webkit.WebStorage
 import android.webkit.WebView
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.BuildConfig
 import com.example.R
 import com.example.browser.AdBlockEngine
 import com.example.browser.AdFilterController
@@ -43,6 +45,13 @@ import com.example.browser.WebLongPressMenuSpec
 import com.example.browser.WebLongPressTarget
 import com.example.browser.WebViewCallbacks
 import com.example.browser.WebViewStateCodec
+import com.example.data.backup.BackupAdFilterRecord
+import com.example.data.backup.BackupCountsSummary
+import com.example.data.backup.BackupInvalidReason
+import com.example.data.backup.BackupParseResult
+import com.example.data.backup.BrowserBackupSnapshot
+import com.example.data.backup.BrowserBackupZipCodec
+import com.example.data.backup.ImportMode
 import com.example.data.db.BookmarkEntity
 import com.example.data.db.BrowserDatabase
 import com.example.data.db.CustomBlockRuleEntity
@@ -93,6 +102,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
 enum class BrowserSheet {
@@ -153,8 +164,17 @@ sealed interface BrowserUiEvent {
 
     data object LaunchSafFolderPicker : BrowserUiEvent
     data object LaunchZipPicker : BrowserUiEvent
+    data class LaunchBackupExportPicker(val suggestedFileName: String) : BrowserUiEvent
+    data object LaunchBackupImportPicker : BrowserUiEvent
     data object ClearAddressBarFocus : BrowserUiEvent
 }
+
+data class PendingImportConfirmation(
+    val fileName: String,
+    val snapshot: BrowserBackupSnapshot,
+    val summary: BackupCountsSummary,
+    val directoriesNeedingReconnectionCount: Int = 0,
+)
 
 sealed interface LibraryDirectoryDialogState {
     data class AddName(
@@ -279,6 +299,14 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private val _directoryDialogState = MutableStateFlow<LibraryDirectoryDialogState?>(null)
     val directoryDialogState: StateFlow<LibraryDirectoryDialogState?> =
         _directoryDialogState.asStateFlow()
+
+    private val _pendingImportConfirmation = MutableStateFlow<PendingImportConfirmation?>(null)
+    val pendingImportConfirmation: StateFlow<PendingImportConfirmation?> =
+        _pendingImportConfirmation.asStateFlow()
+
+    private val _openTabsSheetInGroupOrganizer = MutableStateFlow(false)
+    val openTabsSheetInGroupOrganizer: StateFlow<Boolean> =
+        _openTabsSheetInGroupOrganizer.asStateFlow()
 
     val customBlockRules: StateFlow<List<CustomBlockRuleEntity>> = repository.customBlockRules
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -742,6 +770,26 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun openGroupOrganizerSheet() {
+        _openTabsSheetInGroupOrganizer.value = true
+        activeSheetFlow.value = BrowserSheet.TABS
+    }
+
+    fun clearGroupOrganizerLaunchFlag() {
+        _openTabsSheetInGroupOrganizer.value = false
+    }
+
+    fun saveOrganizedTabWorkspace(organizedState: TabWorkspaceState) {
+        viewModelScope.launch {
+            val currentTabs = repository.getTabsOnce()
+            val normalized = TabGroupManager.normalize(organizedState.tabs, organizedState.groups)
+            val currentIds = currentTabs.map { it.id }.toSet()
+            val nextIds = normalized.tabs.map { it.id }.toSet()
+            val deletedTabIds = (currentIds - nextIds).toList()
+            repository.saveTabWorkspace(normalized, deletedTabIds = deletedTabIds)
+        }
+    }
+
     fun toggleDesktopMode() {
         val active = uiState.value.activeTab ?: return
         val newMode = !active.isDesktopMode
@@ -835,10 +883,14 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun openSheet(sheet: BrowserSheet) {
+        if (sheet != BrowserSheet.TABS) {
+            _openTabsSheetInGroupOrganizer.value = false
+        }
         activeSheetFlow.value = sheet
     }
 
     fun closeSheet() {
+        _openTabsSheetInGroupOrganizer.value = false
         activeSheetFlow.value = BrowserSheet.NONE
     }
 
@@ -965,6 +1017,219 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     fun setLibraryGridView(isGrid: Boolean) {
         viewModelScope.launch {
             repository.setLibraryGridView(isGrid)
+        }
+    }
+
+    fun setConfirmBeforeExitingGroup(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setConfirmBeforeExitingGroup(enabled)
+        }
+    }
+
+    fun requestExportBackup() {
+        val stamp = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+        _events.tryEmit(
+            BrowserUiEvent.LaunchBackupExportPicker("TrueSeekr-MangaBrowser-Backup-$stamp.zip"),
+        )
+    }
+
+    fun onBackupExportUriPicked(uri: Uri) {
+        viewModelScope.launch {
+            try {
+                val zipBytes = withContext(Dispatchers.IO) {
+                    val filterPrefs = adFilterController.exportFilterPreferences().map { spec ->
+                        BackupAdFilterRecord(
+                            name = spec.name,
+                            url = spec.url,
+                            isEnabled = spec.isEnabled,
+                        )
+                    }
+                    val snapshot = repository.exportBackupSnapshot(
+                        appVersionName = BuildConfig.VERSION_NAME,
+                        appVersionCode = BuildConfig.VERSION_CODE,
+                        adFilterLists = filterPrefs,
+                    )
+                    BrowserBackupZipCodec.encodeToZipBytes(snapshot)
+                }
+                withContext(Dispatchers.IO) {
+                    val outStream = appContext.contentResolver.openOutputStream(uri, "wt")
+                        ?: appContext.contentResolver.openOutputStream(uri)
+                        ?: error("Cannot open output stream")
+                    outStream.use { stream ->
+                        stream.write(zipBytes)
+                        stream.flush()
+                    }
+                }
+                _events.tryEmit(
+                    BrowserUiEvent.ShowMessage(appContext.getString(R.string.backup_export_success)),
+                )
+            } catch (_: Exception) {
+                _events.tryEmit(
+                    BrowserUiEvent.ShowMessage(appContext.getString(R.string.backup_export_failed)),
+                )
+            }
+        }
+    }
+
+    fun requestImportBackup() {
+        _events.tryEmit(BrowserUiEvent.LaunchBackupImportPicker)
+    }
+
+    fun onBackupImportUriPicked(uri: Uri) {
+        viewModelScope.launch {
+            val rawBytes = try {
+                withContext(Dispatchers.IO) {
+                    appContext.contentResolver.openInputStream(uri)?.use { stream ->
+                        stream.readBytes()
+                    }
+                }
+            } catch (_: Exception) {
+                null
+            }
+
+            if (rawBytes == null) {
+                _events.tryEmit(
+                    BrowserUiEvent.ShowMessage(appContext.getString(R.string.backup_import_read_failed)),
+                )
+                return@launch
+            }
+
+            val fileName = withContext(Dispatchers.IO) {
+                resolveUriDisplayName(uri)
+            }
+
+            when (val parsed = withContext(Dispatchers.IO) { BrowserBackupZipCodec.decodeAuto(rawBytes) }) {
+                is BackupParseResult.Invalid -> {
+                    val msgRes = when (parsed.reason) {
+                        BackupInvalidReason.EMPTY_OR_MALFORMED_JSON,
+                        BackupInvalidReason.CORRUPT_ARCHIVE ->
+                            R.string.backup_import_invalid_malformed
+
+                        BackupInvalidReason.UNRECOGNIZED_STRUCTURE ->
+                            R.string.backup_import_invalid_structure
+
+                        BackupInvalidReason.UNSUPPORTED_VERSION ->
+                            R.string.backup_import_invalid_version
+
+                        BackupInvalidReason.CHECKSUM_MISMATCH ->
+                            R.string.backup_import_invalid_checksum
+                    }
+                    _events.tryEmit(BrowserUiEvent.ShowMessage(appContext.getString(msgRes)))
+                }
+
+                is BackupParseResult.Success -> {
+                    val summary = parsed.snapshot.countsSummary()
+                    if (summary.totalRecords == 0) {
+                        _events.tryEmit(
+                            BrowserUiEvent.ShowMessage(appContext.getString(R.string.backup_import_empty)),
+                        )
+                    } else {
+                        val reconnectCount = withContext(Dispatchers.IO) {
+                            parsed.snapshot.directories.count { dir ->
+                                dir.treeUri.isNotBlank() &&
+                                    !SafLibrarySaver.hasReadTreePermission(appContext, dir.treeUri)
+                            }
+                        }
+                        _pendingImportConfirmation.value = PendingImportConfirmation(
+                            fileName = fileName,
+                            snapshot = parsed.snapshot,
+                            summary = summary,
+                            directoriesNeedingReconnectionCount = reconnectCount,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun dismissImportBackupConfirm() {
+        _pendingImportConfirmation.value = null
+    }
+
+    fun confirmApplyBackupImport(mode: ImportMode) {
+        val pending = _pendingImportConfirmation.value ?: return
+        _pendingImportConfirmation.value = null
+        viewModelScope.launch {
+            try {
+                val report = withContext(Dispatchers.IO) {
+                    repository.applyBackupSnapshot(
+                        snapshot = pending.snapshot,
+                        mode = mode,
+                        fallbackHomeTitle = appContext.getString(R.string.tabs_home_title),
+                        permissionChecker = { treeUri ->
+                            SafLibrarySaver.hasReadTreePermission(appContext, treeUri)
+                        },
+                    )
+                }
+                if (mode == ImportMode.REPLACE) {
+                    val remainingIds = repository.getTabsOnce().map { it.id }.toSet()
+                    val obsoleteIds = webViews.keys.filter { it !in remainingIds }
+                    obsoleteIds.forEach { oldId ->
+                        webViews.remove(oldId)?.apply {
+                            stopLoading()
+                            destroy()
+                        }
+                        runtimes.remove(oldId)
+                        liveStatesFlow.update { it - oldId }
+                    }
+                }
+                val latestSettings = repository.settings.first()
+                adBlockEngine.globalEnabled = latestSettings.globalAdBlockEnabled
+                adFilterController.setGlobalEnabled(latestSettings.globalAdBlockEnabled)
+                if (pending.snapshot.adFilterLists.isNotEmpty()) {
+                    adFilterController.applyFilterPreferences(
+                        items = pending.snapshot.adFilterLists.map {
+                            AdFilterController.FilterListPreferenceSpec(
+                                name = it.name,
+                                url = it.url,
+                                isEnabled = it.isEnabled,
+                            )
+                        },
+                        replaceExisting = (mode == ImportMode.REPLACE),
+                    )
+                }
+                popupRedirectGuard.enabled = latestSettings.popupBlockerEnabled
+                adBlockEngine.updateSiteOverrides(repository.getSiteOverridesOnce())
+                adBlockEngine.updateCustomBlockRules(repository.getCustomBlockRulesOnce())
+                quickConverterCoordinator.refreshOutputFolderDisplay()
+                if (libraryState.value.isLibraryOpen) {
+                    libraryCoordinator.refreshLibrary(selectDefaultOnOpen = (mode == ImportMode.REPLACE))
+                }
+                _events.tryEmit(
+                    BrowserUiEvent.ShowMessage(
+                        appContext.getString(
+                            R.string.backup_import_success,
+                            report.importedBookmarks,
+                            report.importedTabs,
+                            report.importedHistory,
+                            report.importedSeriesPresets,
+                        ),
+                    ),
+                )
+            } catch (_: Exception) {
+                _events.tryEmit(
+                    BrowserUiEvent.ShowMessage(appContext.getString(R.string.backup_import_apply_failed)),
+                )
+            }
+        }
+    }
+
+    private fun resolveUriDisplayName(uri: Uri): String {
+        return try {
+            appContext.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        if (idx >= 0) cursor.getString(idx) else null
+                    } else {
+                        null
+                    }
+                }
+                ?.takeIf { it.isNotBlank() }
+                ?: uri.lastPathSegment?.substringAfterLast('/')
+                ?: "TrueSeekr-MangaBrowser-Backup.zip"
+        } catch (_: Exception) {
+            uri.lastPathSegment?.substringAfterLast('/') ?: "TrueSeekr-MangaBrowser-Backup.zip"
         }
     }
 

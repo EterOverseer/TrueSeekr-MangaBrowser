@@ -1,14 +1,34 @@
 package com.example.data.repository
 
+import androidx.room.withTransaction
 import com.example.browser.AdBlockEngine
 import com.example.browser.BrowserBarDesignConfig
 import com.example.browser.BrowserCustomLayoutConfig
+import com.example.browser.BrowserCustomLayoutManager
 import com.example.browser.MenuAnimationSpeed
 import com.example.browser.MenuStyle
 import com.example.browser.SearchEngine
+import com.example.browser.TabGroupManager
 import com.example.browser.TabWorkspaceState
 import com.example.browser.UrlUtils
+import com.example.data.backup.BackupAdFilterRecord
+import com.example.data.backup.BackupApplyReport
+import com.example.data.backup.BackupBookmarkRecord
+import com.example.data.backup.BackupCustomBlockRuleRecord
+import com.example.data.backup.BackupDirectoryRecord
+import com.example.data.backup.BackupHistoryRecord
+import com.example.data.backup.BackupMangaTagRecord
+import com.example.data.backup.BackupReadingProgressRecord
+import com.example.data.backup.BackupSeriesPresetRecord
+import com.example.data.backup.BackupSettingsRecord
+import com.example.data.backup.BackupSiteSettingRecord
+import com.example.data.backup.BackupTabGroupRecord
+import com.example.data.backup.BackupTabRecord
+import com.example.data.backup.BrowserBackupSnapshot
+import com.example.data.backup.BrowserDataBackupCodec
+import com.example.data.backup.ImportMode
 import com.example.manga.LibraryDirectoryConfig
+import com.example.manga.LibraryDirectoryManager
 import com.example.data.db.BookmarkEntity
 import com.example.data.db.BrowserDatabase
 import com.example.data.db.CustomBlockRuleEntity
@@ -23,10 +43,11 @@ import com.example.data.db.TabGroupEntity
 import com.example.data.prefs.BrowserPreferences
 import com.example.data.prefs.BrowserSettingsState
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 class BrowserRepository(
-    database: BrowserDatabase,
+    private val database: BrowserDatabase,
     private val preferences: BrowserPreferences,
 ) {
     private val tabDao = database.tabDao()
@@ -231,6 +252,9 @@ class BrowserRepository(
     suspend fun setLibraryDirectoriesConfig(config: LibraryDirectoryConfig) =
         preferences.setLibraryDirectoriesConfig(config)
 
+    suspend fun setSelectedLibraryDirectoryId(directoryId: String) =
+        preferences.setSelectedLibraryDirectoryId(directoryId)
+
     suspend fun setMenuStyle(style: MenuStyle) = preferences.setMenuStyle(style)
 
     suspend fun setMenuAnimationEnabled(enabled: Boolean) =
@@ -245,7 +269,499 @@ class BrowserRepository(
     suspend fun setBarDesignConfig(config: BrowserBarDesignConfig) =
         preferences.setBarDesignConfig(config)
 
+    suspend fun setHighThicknessBarHeightDp(heightDp: Int) =
+        preferences.setHighThicknessBarHeightDp(heightDp)
+
     suspend fun setLibraryGridView(isGrid: Boolean) = preferences.setLibraryGridView(isGrid)
+
+    suspend fun setConfirmBeforeExitingGroup(enabled: Boolean) =
+        preferences.setConfirmBeforeExitingGroup(enabled)
+
+    suspend fun exportBackupSnapshot(
+        appVersionName: String = "",
+        appVersionCode: Int = 0,
+        adFilterLists: List<BackupAdFilterRecord> = emptyList(),
+    ): BrowserBackupSnapshot {
+        val currentSettings = settings.first()
+        val currentActiveTabId = activeTabId.first().takeIf { it > 0L }
+        val tabs = tabDao.getAllOnce()
+        val groups = tabGroupDao.getAllOnce()
+        val bookmarks = bookmarkDao.getAllOnce()
+        val historyEntries = historyDao.getAllOnce()
+        val siteSettings = siteSettingDao.getAllOnce()
+        val customRules = customBlockRuleDao.getAllOnce()
+        val seriesPresets = seriesPresetDao.getAllOnce()
+        val mangaTags = mangaTagDao.getAllOnce()
+        val readingProgress = readingProgressDao.getAllOnce()
+
+        val syncedDirectories = LibraryDirectoryManager.initializeOrSync(
+            config = currentSettings.libraryDirectoriesConfig,
+            legacyMangaLibraryUri = currentSettings.mangaLibraryUri,
+            legacyConverterOutputUri = currentSettings.converterOutputUri,
+        )
+
+        return BrowserBackupSnapshot(
+            format = BrowserBackupSnapshot.ZIP_MANIFEST_FORMAT,
+            version = BrowserBackupSnapshot.CURRENT_VERSION,
+            exportedAtMs = System.currentTimeMillis(),
+            appVersionName = appVersionName,
+            appVersionCode = appVersionCode,
+            activeTabId = currentActiveTabId,
+            settings = BackupSettingsRecord.fromSettings(currentSettings),
+            bookmarks = bookmarks.map {
+                BackupBookmarkRecord(
+                    title = it.title,
+                    url = it.url,
+                    createdAt = it.createdAt,
+                )
+            },
+            history = historyEntries.map {
+                BackupHistoryRecord(
+                    title = it.title,
+                    url = it.url,
+                    visitedAt = it.visitedAt,
+                )
+            },
+            tabGroups = groups.map {
+                BackupTabGroupRecord(
+                    id = it.id,
+                    title = it.title,
+                    isExpanded = it.isExpanded,
+                    position = it.position,
+                    createdAt = it.createdAt,
+                )
+            },
+            tabs = tabs.map {
+                BackupTabRecord(
+                    id = it.id,
+                    url = it.url,
+                    title = it.title,
+                    isDesktopMode = it.isDesktopMode,
+                    position = it.position,
+                    lastAccessedAt = it.lastAccessedAt,
+                    groupId = it.groupId,
+                )
+            },
+            siteSettings = siteSettings.map {
+                BackupSiteSettingRecord(
+                    host = it.host,
+                    adBlockEnabled = it.adBlockEnabled,
+                    updatedAt = it.updatedAt,
+                )
+            },
+            customBlockRules = customRules.map {
+                BackupCustomBlockRuleRecord(
+                    siteHost = it.siteHost,
+                    pattern = it.pattern,
+                    isHostRule = it.isHostRule,
+                    createdAt = it.createdAt,
+                )
+            },
+            seriesPresets = seriesPresets.map {
+                BackupSeriesPresetRecord(
+                    seriesName = it.seriesName,
+                    tags = it.tags,
+                    genre = it.genre,
+                    seriesGroup = it.seriesGroup,
+                    languageIso = it.languageIso,
+                    rightToLeft = it.rightToLeft,
+                    writer = it.writer,
+                    updatedAt = it.updatedAt,
+                )
+            },
+            mangaTags = mangaTags.map {
+                BackupMangaTagRecord(
+                    tag = it.tag,
+                    lastUsedAt = it.lastUsedAt,
+                )
+            },
+            readingProgress = readingProgress.map {
+                BackupReadingProgressRecord(
+                    chapterKey = it.chapterKey,
+                    lastPageIndex = it.lastPageIndex,
+                    totalPages = it.totalPages,
+                    updatedAt = it.updatedAt,
+                )
+            },
+            directories = syncedDirectories.entries.mapIndexed { idx, entry ->
+                BackupDirectoryRecord.fromEntry(entry, idx)
+            },
+            adFilterLists = adFilterLists,
+        )
+    }
+
+    suspend fun applyBackupSnapshot(
+        snapshot: BrowserBackupSnapshot,
+        mode: ImportMode,
+        fallbackHomeTitle: String,
+        permissionChecker: (String) -> Boolean = { true },
+    ): BackupApplyReport {
+        val currentSettings = settings.first()
+        var importedBookmarksCount = 0
+        var importedHistoryCount = 0
+        var importedTabsCount = 0
+        var importedGroupsCount = 0
+        var importedPresetsCount = 0
+        var importedTagsCount = 0
+        var importedProgressCount = 0
+        var importedSiteRulesCount = 0
+        var importedDirectoriesCount = 0
+
+        var activeTabToSelect: Long? = null
+
+        database.withTransaction {
+            when (mode) {
+                ImportMode.MERGE -> {
+                    val newBookmarks = BrowserDataBackupCodec.mergeBookmarks(
+                        bookmarkDao.getAllOnce(),
+                        snapshot.bookmarks,
+                    )
+                    if (newBookmarks.isNotEmpty()) {
+                        bookmarkDao.insertAll(newBookmarks)
+                    }
+                    importedBookmarksCount = newBookmarks.size
+
+                    val newHistory = BrowserDataBackupCodec.mergeHistory(
+                        historyDao.getAllOnce(),
+                        snapshot.history,
+                    )
+                    if (newHistory.isNotEmpty()) {
+                        historyDao.insertAll(newHistory)
+                    }
+                    importedHistoryCount = newHistory.size
+
+                    val newSiteSettings = BrowserDataBackupCodec.mergeSiteSettings(
+                        siteSettingDao.getAllOnce(),
+                        snapshot.siteSettings,
+                    )
+                    newSiteSettings.forEach { siteSettingDao.upsert(it) }
+
+                    val newBlockRules = BrowserDataBackupCodec.mergeCustomBlockRules(
+                        customBlockRuleDao.getAllOnce(),
+                        snapshot.customBlockRules,
+                    )
+                    if (newBlockRules.isNotEmpty()) {
+                        customBlockRuleDao.insertAll(newBlockRules)
+                    }
+                    importedSiteRulesCount = newSiteSettings.size + newBlockRules.size
+
+                    val newPresets = BrowserDataBackupCodec.mergeSeriesPresets(
+                        seriesPresetDao.getAllOnce(),
+                        snapshot.seriesPresets,
+                    )
+                    if (newPresets.isNotEmpty()) {
+                        seriesPresetDao.upsertAll(newPresets)
+                    }
+                    importedPresetsCount = newPresets.size
+
+                    val newTags = BrowserDataBackupCodec.mergeMangaTags(
+                        mangaTagDao.getAllOnce(),
+                        snapshot.mangaTags,
+                    )
+                    if (newTags.isNotEmpty()) {
+                        mangaTagDao.upsertAll(newTags)
+                    }
+                    importedTagsCount = newTags.size
+
+                    val newProgress = BrowserDataBackupCodec.mergeReadingProgress(
+                        readingProgressDao.getAllOnce(),
+                        snapshot.readingProgress,
+                    )
+                    if (newProgress.isNotEmpty()) {
+                        readingProgressDao.upsertAll(newProgress)
+                    }
+                    importedProgressCount = newProgress.size
+
+                    val existingWorkspace = TabWorkspaceState(
+                        tabs = tabDao.getAllOnce(),
+                        groups = tabGroupDao.getAllOnce(),
+                    )
+                    val mergedWorkspace = BrowserDataBackupCodec.mergeTabWorkspace(
+                        existing = existingWorkspace,
+                        importedTabs = snapshot.tabs,
+                        importedGroups = snapshot.tabGroups,
+                    )
+                    if (snapshot.tabs.isNotEmpty()) {
+                        tabDao.upsertAll(mergedWorkspace.tabs)
+                        if (mergedWorkspace.groups.isNotEmpty()) {
+                            tabGroupDao.upsertAll(mergedWorkspace.groups)
+                        }
+                    }
+                    importedTabsCount = (mergedWorkspace.tabs.size - existingWorkspace.tabs.size)
+                        .coerceAtLeast(0)
+                    importedGroupsCount = (mergedWorkspace.groups.size - existingWorkspace.groups.size)
+                        .coerceAtLeast(0)
+                }
+
+                ImportMode.REPLACE -> {
+                    bookmarkDao.clearAll()
+                    val bookmarksToInsert = snapshot.bookmarks.map {
+                        BookmarkEntity(
+                            title = it.title,
+                            url = it.url,
+                            createdAt = it.createdAt.takeIf { ts -> ts > 0L }
+                                ?: System.currentTimeMillis(),
+                        )
+                    }
+                    if (bookmarksToInsert.isNotEmpty()) {
+                        bookmarkDao.insertAll(bookmarksToInsert)
+                    }
+                    importedBookmarksCount = bookmarksToInsert.size
+
+                    historyDao.clearAll()
+                    val historyToInsert = snapshot.history.map {
+                        HistoryEntity(
+                            title = it.title,
+                            url = it.url,
+                            visitedAt = it.visitedAt.takeIf { ts -> ts > 0L }
+                                ?: System.currentTimeMillis(),
+                        )
+                    }
+                    if (historyToInsert.isNotEmpty()) {
+                        historyDao.insertAll(historyToInsert)
+                    }
+                    importedHistoryCount = historyToInsert.size
+
+                    siteSettingDao.clearAll()
+                    snapshot.siteSettings.forEach {
+                        siteSettingDao.upsert(
+                            SiteSettingEntity(
+                                host = it.host,
+                                adBlockEnabled = it.adBlockEnabled,
+                                updatedAt = it.updatedAt,
+                            ),
+                        )
+                    }
+
+                    customBlockRuleDao.clearAll()
+                    val rulesToInsert = snapshot.customBlockRules.map {
+                        CustomBlockRuleEntity(
+                            siteHost = it.siteHost,
+                            pattern = it.pattern,
+                            isHostRule = it.isHostRule,
+                            createdAt = it.createdAt.takeIf { ts -> ts > 0L }
+                                ?: System.currentTimeMillis(),
+                        )
+                    }
+                    if (rulesToInsert.isNotEmpty()) {
+                        customBlockRuleDao.insertAll(rulesToInsert)
+                    }
+                    importedSiteRulesCount = snapshot.siteSettings.size + rulesToInsert.size
+
+                    seriesPresetDao.clearAll()
+                    val presetsToInsert = snapshot.seriesPresets.map {
+                        SeriesPresetEntity(
+                            seriesName = it.seriesName,
+                            tags = it.tags,
+                            genre = it.genre,
+                            seriesGroup = it.seriesGroup,
+                            languageIso = it.languageIso,
+                            rightToLeft = it.rightToLeft,
+                            writer = it.writer,
+                            updatedAt = it.updatedAt,
+                        )
+                    }
+                    if (presetsToInsert.isNotEmpty()) {
+                        seriesPresetDao.upsertAll(presetsToInsert)
+                    }
+                    importedPresetsCount = presetsToInsert.size
+
+                    mangaTagDao.clearAll()
+                    val tagsToInsert = snapshot.mangaTags.map {
+                        MangaTagEntity(tag = it.tag, lastUsedAt = it.lastUsedAt)
+                    }
+                    if (tagsToInsert.isNotEmpty()) {
+                        mangaTagDao.upsertAll(tagsToInsert)
+                    }
+                    importedTagsCount = tagsToInsert.size
+
+                    readingProgressDao.clearAll()
+                    val progressToInsert = snapshot.readingProgress.map {
+                        ReadingProgressEntity(
+                            chapterKey = it.chapterKey,
+                            lastPageIndex = it.lastPageIndex,
+                            totalPages = it.totalPages,
+                            updatedAt = it.updatedAt,
+                        )
+                    }
+                    if (progressToInsert.isNotEmpty()) {
+                        readingProgressDao.upsertAll(progressToInsert)
+                    }
+                    importedProgressCount = progressToInsert.size
+
+                    tabDao.clearAll()
+                    tabGroupDao.clearAll()
+                    val importedRawTabs = snapshot.tabs.map {
+                        TabEntity(
+                            id = it.id,
+                            url = it.url,
+                            title = it.title,
+                            isDesktopMode = it.isDesktopMode,
+                            position = it.position,
+                            lastAccessedAt = it.lastAccessedAt,
+                            savedStateBlob = null,
+                            groupId = it.groupId,
+                        )
+                    }
+                    val importedRawGroups = snapshot.tabGroups.map {
+                        TabGroupEntity(
+                            id = it.id,
+                            title = it.title,
+                            isExpanded = it.isExpanded,
+                            position = it.position,
+                            createdAt = it.createdAt,
+                        )
+                    }
+                    val normalizedWorkspace = if (importedRawTabs.isNotEmpty()) {
+                        TabGroupManager.normalize(importedRawTabs, importedRawGroups)
+                    } else {
+                        val homeUrl = snapshot.settings?.homepageUrl
+                            ?.takeIf { it.isNotBlank() }
+                            ?: UrlUtils.HOME_URL
+                        TabWorkspaceState(
+                            tabs = listOf(
+                                TabEntity(
+                                    id = System.currentTimeMillis(),
+                                    url = homeUrl,
+                                    title = fallbackHomeTitle,
+                                    position = 0,
+                                ),
+                            ),
+                            groups = emptyList(),
+                        )
+                    }
+                    tabDao.upsertAll(normalizedWorkspace.tabs)
+                    if (normalizedWorkspace.groups.isNotEmpty()) {
+                        tabGroupDao.upsertAll(normalizedWorkspace.groups)
+                    }
+                    val preferredActive = snapshot.activeTabId
+                        ?.takeIf { desired -> normalizedWorkspace.tabs.any { it.id == desired } }
+                    activeTabToSelect = preferredActive ?: normalizedWorkspace.tabs.firstOrNull()?.id
+                    importedTabsCount = if (importedRawTabs.isNotEmpty()) normalizedWorkspace.tabs.size else 0
+                    importedGroupsCount = normalizedWorkspace.groups.size
+                }
+            }
+        }
+
+        if (activeTabToSelect != null) {
+            preferences.setActiveTabId(activeTabToSelect!!)
+        }
+
+        val currentDirs = LibraryDirectoryManager.initializeOrSync(
+            config = currentSettings.libraryDirectoriesConfig,
+            legacyMangaLibraryUri = currentSettings.mangaLibraryUri,
+            legacyConverterOutputUri = currentSettings.converterOutputUri,
+        )
+
+        var resultingDirsConfig = currentDirs
+        val settingsApplied = snapshot.settings != null && mode == ImportMode.REPLACE
+        if (snapshot.settings != null || snapshot.directories.isNotEmpty()) {
+            val baseNext = if (snapshot.settings != null) {
+                when (mode) {
+                    ImportMode.REPLACE -> snapshot.settings.applyOnto(BrowserSettingsState())
+                    ImportMode.MERGE -> {
+                        currentSettings.copy(
+                            homepageUrl = currentSettings.homepageUrl.ifBlank {
+                                snapshot.settings.homepageUrl.orEmpty()
+                            },
+                            mangaLibraryUri = currentSettings.mangaLibraryUri.ifBlank {
+                                snapshot.settings.mangaLibraryUri.orEmpty()
+                            },
+                            converterOutputUri = currentSettings.converterOutputUri.ifBlank {
+                                snapshot.settings.converterOutputUri.orEmpty()
+                            },
+                            selectedLibraryDirectoryId = currentSettings.selectedLibraryDirectoryId.ifBlank {
+                                snapshot.settings.selectedLibraryDirectoryId.orEmpty()
+                            },
+                        )
+                    }
+                }
+            } else {
+                currentSettings
+            }
+
+            if (mode == ImportMode.REPLACE) {
+                val restoredDirConfig = if (snapshot.directories.isNotEmpty()) {
+                    BrowserDataBackupCodec.restoreDirectories(snapshot.directories)
+                } else {
+                    LibraryDirectoryManager.initializeOrSync(
+                        config = baseNext.libraryDirectoriesConfig,
+                        legacyMangaLibraryUri = baseNext.mangaLibraryUri,
+                        legacyConverterOutputUri = baseNext.converterOutputUri,
+                    )
+                }
+                resultingDirsConfig = restoredDirConfig
+                importedDirectoriesCount = restoredDirConfig.entries.size
+                val sanitizedDesign = BrowserBarDesignConfig.sanitize(baseNext.barDesignConfig)
+
+                preferences.setHomepageUrl(baseNext.homepageUrl)
+                preferences.setSearchEngine(baseNext.searchEngine)
+                preferences.setGlobalAdBlockEnabled(baseNext.globalAdBlockEnabled)
+                preferences.setPopupBlockerEnabled(baseNext.popupBlockerEnabled)
+                preferences.setDarkThemeEnabled(baseNext.darkThemeEnabled)
+                preferences.setMangaLibraryUri(baseNext.mangaLibraryUri)
+                preferences.setConverterOutputUri(baseNext.converterOutputUri)
+                preferences.setLibraryDirectoriesConfig(restoredDirConfig)
+                val restoredSelectedDirId = baseNext.selectedLibraryDirectoryId
+                    .takeIf { id -> id.isNotBlank() && restoredDirConfig.entries.any { it.id == id } }
+                    ?: LibraryDirectoryManager.defaultEntryIdOnOpen(restoredDirConfig).orEmpty()
+                preferences.setSelectedLibraryDirectoryId(restoredSelectedDirId)
+                preferences.setMenuStyle(baseNext.menuStyle)
+                preferences.setMenuAnimationEnabled(baseNext.menuAnimationEnabled)
+                preferences.setMenuAnimationSpeed(baseNext.menuAnimationSpeed)
+                preferences.setCustomLayoutConfig(
+                    BrowserCustomLayoutManager().sanitize(baseNext.customLayoutConfig),
+                )
+                preferences.setBarDesignConfig(sanitizedDesign)
+                preferences.setHighThicknessBarHeightDp(sanitizedDesign.highThicknessBarHeightDp)
+                preferences.setLibraryGridView(baseNext.libraryGridView)
+                preferences.setConfirmBeforeExitingGroup(baseNext.confirmBeforeExitingGroup)
+            } else {
+                val mergedDirs = if (snapshot.directories.isNotEmpty()) {
+                    BrowserDataBackupCodec.mergeDirectories(currentDirs, snapshot.directories)
+                } else {
+                    currentDirs
+                }
+                if (mergedDirs != currentDirs) {
+                    preferences.setLibraryDirectoriesConfig(mergedDirs)
+                    importedDirectoriesCount = (mergedDirs.entries.size - currentDirs.entries.size)
+                        .coerceAtLeast(0)
+                }
+                resultingDirsConfig = mergedDirs
+                if (baseNext.homepageUrl != currentSettings.homepageUrl) {
+                    preferences.setHomepageUrl(baseNext.homepageUrl)
+                }
+                if (baseNext.mangaLibraryUri != currentSettings.mangaLibraryUri) {
+                    preferences.setMangaLibraryUri(baseNext.mangaLibraryUri)
+                }
+                if (baseNext.converterOutputUri != currentSettings.converterOutputUri) {
+                    preferences.setConverterOutputUri(baseNext.converterOutputUri)
+                }
+                if (baseNext.selectedLibraryDirectoryId != currentSettings.selectedLibraryDirectoryId) {
+                    preferences.setSelectedLibraryDirectoryId(baseNext.selectedLibraryDirectoryId)
+                }
+            }
+        }
+
+        val reconnectionNeededCount = resultingDirsConfig.entries.count { entry ->
+            entry.treeUri.isNotBlank() && !permissionChecker(entry.treeUri)
+        }
+
+        return BackupApplyReport(
+            importedBookmarks = importedBookmarksCount,
+            importedHistory = importedHistoryCount,
+            importedTabs = importedTabsCount,
+            importedTabGroups = importedGroupsCount,
+            importedSeriesPresets = importedPresetsCount,
+            importedTags = importedTagsCount,
+            importedReadingProgress = importedProgressCount,
+            importedSiteRules = importedSiteRulesCount,
+            importedDirectories = importedDirectoriesCount,
+            importedAdFilters = snapshot.adFilterLists.size,
+            directoriesNeedingReconnection = reconnectionNeededCount,
+            settingsApplied = settingsApplied,
+        )
+    }
 
     suspend fun getCustomBlockRulesOnce(): List<CustomBlockRuleEntity> =
         customBlockRuleDao.getAllOnce()

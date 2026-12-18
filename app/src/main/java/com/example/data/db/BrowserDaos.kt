@@ -37,6 +37,9 @@ interface TabDao {
 
     @Query("UPDATE tabs SET isDesktopMode = :isDesktopMode WHERE id = :tabId")
     suspend fun updateDesktopMode(tabId: Long, isDesktopMode: Boolean)
+
+    @Query("DELETE FROM tabs")
+    suspend fun clearAll()
 }
 
 @Dao
@@ -71,14 +74,23 @@ interface BookmarkDao {
     @Query("SELECT * FROM bookmarks WHERE url = :url LIMIT 1")
     suspend fun findByUrl(url: String): BookmarkEntity?
 
+    @Query("SELECT * FROM bookmarks ORDER BY createdAt DESC")
+    suspend fun getAllOnce(): List<BookmarkEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(bookmark: BookmarkEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(bookmarks: List<BookmarkEntity>)
 
     @Query("DELETE FROM bookmarks WHERE url = :url")
     suspend fun deleteByUrl(url: String)
 
     @Query("DELETE FROM bookmarks WHERE id = :id")
     suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM bookmarks")
+    suspend fun clearAll()
 }
 
 @Dao
@@ -86,11 +98,17 @@ interface HistoryDao {
     @Query("SELECT * FROM history ORDER BY visitedAt DESC LIMIT 500")
     fun observeRecent(): Flow<List<HistoryEntity>>
 
+    @Query("SELECT * FROM history ORDER BY visitedAt DESC")
+    suspend fun getAllOnce(): List<HistoryEntity>
+
     @Query("SELECT * FROM history ORDER BY visitedAt DESC LIMIT 1")
     suspend fun getLatest(): HistoryEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(entry: HistoryEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(entries: List<HistoryEntity>)
 
     @Query("UPDATE history SET title = :title, visitedAt = :visitedAt WHERE id = :id")
     suspend fun updateEntry(id: Long, title: String, visitedAt: Long)
@@ -137,8 +155,17 @@ interface SeriesPresetDao {
     @Query("SELECT * FROM series_presets ORDER BY updatedAt DESC")
     fun observeAll(): Flow<List<SeriesPresetEntity>>
 
+    @Query("SELECT * FROM series_presets ORDER BY updatedAt DESC")
+    suspend fun getAllOnce(): List<SeriesPresetEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(preset: SeriesPresetEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(presets: List<SeriesPresetEntity>)
+
+    @Query("DELETE FROM series_presets")
+    suspend fun clearAll()
 }
 
 @Dao
@@ -146,8 +173,14 @@ interface MangaTagDao {
     @Query("SELECT * FROM manga_tags ORDER BY lastUsedAt DESC LIMIT 60")
     fun observeRecent(): Flow<List<MangaTagEntity>>
 
+    @Query("SELECT * FROM manga_tags ORDER BY lastUsedAt DESC")
+    suspend fun getAllOnce(): List<MangaTagEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(tags: List<MangaTagEntity>)
+
+    @Query("DELETE FROM manga_tags")
+    suspend fun clearAll()
 }
 
 @Dao
@@ -155,14 +188,23 @@ interface ReadingProgressDao {
     @Query("SELECT * FROM reading_progress ORDER BY updatedAt DESC")
     fun observeAll(): Flow<List<ReadingProgressEntity>>
 
+    @Query("SELECT * FROM reading_progress ORDER BY updatedAt DESC")
+    suspend fun getAllOnce(): List<ReadingProgressEntity>
+
     @Query("SELECT * FROM reading_progress WHERE chapterKey = :key LIMIT 1")
     suspend fun getByKey(key: String): ReadingProgressEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(progress: ReadingProgressEntity)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(items: List<ReadingProgressEntity>)
+
     @Query("DELETE FROM reading_progress WHERE chapterKey = :key")
     suspend fun deleteByKey(key: String)
+
+    @Query("DELETE FROM reading_progress")
+    suspend fun clearAll()
 }
 
 @Dao
@@ -179,8 +221,14 @@ interface CustomBlockRuleDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(rule: CustomBlockRuleEntity): Long
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(rules: List<CustomBlockRuleEntity>)
+
     @Query("DELETE FROM custom_block_rules WHERE id = :id")
     suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM custom_block_rules")
+    suspend fun clearAll()
 }
 
 

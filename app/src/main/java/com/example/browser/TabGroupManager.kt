@@ -57,6 +57,64 @@ sealed interface TabStripDropAction {
     data class DropOntoGroup(val targetGroupId: Long) : TabStripDropAction
 }
 
+enum class GroupManagementExitAction {
+    SHOW_CONFIRMATION,
+    EXIT_IMMEDIATELY,
+}
+
+data class GroupOrganizerDraft(
+    val tabs: List<TabEntity>,
+    val groups: List<TabGroupEntity>,
+) {
+    fun createGroup(
+        title: String,
+        newGroupIdProvider: () -> Long = {
+            (groups.maxOfOrNull { it.id } ?: 0L).coerceAtLeast(System.currentTimeMillis() - 1L) + 1L
+        },
+    ): GroupOrganizerDraft {
+        val cleanTitle = title.trim()
+        if (cleanTitle.isEmpty()) return this
+        val nextPos = (groups.maxOfOrNull { it.position } ?: -1) + 1
+        val created = TabGroupEntity(
+            id = newGroupIdProvider(),
+            title = cleanTitle,
+            isExpanded = true,
+            position = nextPos,
+        )
+        return copy(groups = groups + created)
+    }
+
+    fun renameGroup(groupId: Long, newTitle: String): GroupOrganizerDraft {
+        val cleanTitle = newTitle.trim()
+        if (cleanTitle.isEmpty()) return this
+        return copy(
+            groups = groups.map { if (it.id == groupId) it.copy(title = cleanTitle) else it },
+        )
+    }
+
+    fun assignTabToGroup(tabId: Long, targetGroupId: Long?): GroupOrganizerDraft {
+        if (targetGroupId != null && groups.none { it.id == targetGroupId }) return this
+        return copy(
+            tabs = tabs.map { if (it.id == tabId) it.copy(groupId = targetGroupId) else it },
+        )
+    }
+
+    fun ungroup(groupId: Long): GroupOrganizerDraft {
+        return copy(
+            tabs = tabs.map { if (it.groupId == groupId) it.copy(groupId = null) else it },
+            groups = groups.filterNot { it.id == groupId },
+        )
+    }
+
+    fun buildCommitState(): TabWorkspaceState = TabGroupManager.normalize(tabs, groups)
+
+    fun hasChangesComparedTo(original: TabWorkspaceState): Boolean {
+        val normOrig = TabGroupManager.normalize(original.tabs, original.groups)
+        val normDraft = buildCommitState()
+        return normOrig != normDraft || groups.size != normOrig.groups.size || groups != normOrig.groups
+    }
+}
+
 object TabGroupManager {
 
     /**
@@ -368,5 +426,18 @@ object TabGroupManager {
         val remainingTabs = state.tabs.filterNot { it.groupId == groupId }
         val remainingGroups = state.groups.filterNot { it.id == groupId }
         return normalize(remainingTabs, remainingGroups) to closedTabIds
+    }
+
+    fun resolveExitRequest(confirmBeforeExitingGroup: Boolean): GroupManagementExitAction {
+        return if (confirmBeforeExitingGroup) {
+            GroupManagementExitAction.SHOW_CONFIRMATION
+        } else {
+            GroupManagementExitAction.EXIT_IMMEDIATELY
+        }
+    }
+
+    fun startOrganizerDraft(state: TabWorkspaceState): GroupOrganizerDraft {
+        val normalized = normalize(state.tabs, state.groups)
+        return GroupOrganizerDraft(tabs = normalized.tabs, groups = normalized.groups)
     }
 }

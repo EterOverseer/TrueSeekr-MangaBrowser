@@ -896,3 +896,46 @@ fun BrowserBottomBar(
         }
     }
 }
+
+@Composable
+fun HighThicknessBar(
+    heightDp: Int,
+    modifier: Modifier = Modifier,
+) {
+    val clampedHeight = com.example.browser.HighThicknessBarSpec.clamp(heightDp)
+    val handleHeight = (clampedHeight * 0.2f).coerceIn(2f, 5f)
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
+        tonalElevation = 1.dp,
+        modifier = modifier
+            .fillMaxWidth()
+            .height(clampedHeight.dp)
+            .testTag("high_thickness_bar"),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            HorizontalDivider(
+                thickness = 0.5.dp,
+                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentAlignment = Alignment.Center,
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
+                    modifier = Modifier
+                        .width(44.dp)
+                        .height(handleHeight.dp),
+                ) {}
+            }
+            HorizontalDivider(
+                thickness = 0.5.dp,
+                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
+            )
+        }
+    }
+}
+

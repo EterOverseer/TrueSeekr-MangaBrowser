@@ -21,6 +21,8 @@ data class LibraryDirectoryEntry(
     val treeUri: String,
     val isDefault: Boolean = false,
     val defaultKind: DefaultDirectoryKind? = null,
+    val providerAuthority: String = "",
+    val pathHint: String = "",
 )
 
 data class LibraryDirectoryConfig(
@@ -30,13 +32,18 @@ data class LibraryDirectoryConfig(
     fun encode(): String {
         val initFlag = if (initialized) "1" else "0"
         val encodedEntries = entries.joinToString(";") { entry ->
-            listOf(
+            val cols = mutableListOf(
                 encodeToken(entry.id),
                 encodeToken(entry.displayName),
                 encodeToken(entry.treeUri),
                 if (entry.isDefault) "1" else "0",
                 encodeToken(entry.defaultKind?.id.orEmpty()),
-            ).joinToString(",")
+            )
+            if (entry.providerAuthority.isNotBlank() || entry.pathHint.isNotBlank()) {
+                cols.add(encodeToken(entry.providerAuthority))
+                cols.add(encodeToken(entry.pathHint))
+            }
+            cols.joinToString(",")
         }
         return "v1|i=$initFlag|e=$encodedEntries"
     }
@@ -46,6 +53,21 @@ data class LibraryDirectoryConfig(
         const val DEFAULT_DESTINATION_ID = "default_destination"
         const val DEFAULT_MANGA_LIBRARY_NAME = "คลังมังงะ"
         const val DEFAULT_DESTINATION_NAME = "โฟลเดอร์ปลายทาง"
+
+        fun extractAuthorityFromUri(uriString: String): String {
+            if (uriString.isBlank()) return ""
+            val afterScheme = uriString.substringAfter("://", "")
+            if (afterScheme.isEmpty()) return ""
+            return afterScheme.substringBefore('/').substringBefore('?').trim()
+        }
+
+        fun extractPathHintFromUri(uriString: String): String {
+            if (uriString.isBlank()) return ""
+            val treeSegment = uriString.substringAfter("/tree/", "")
+                .ifBlank { uriString.substringAfterLast('/', "") }
+            if (treeSegment.isBlank()) return ""
+            return decodeToken(treeSegment).substringBefore('?').trim()
+        }
 
         fun decode(raw: String?): LibraryDirectoryConfig {
             if (raw.isNullOrBlank()) return LibraryDirectoryConfig()
@@ -68,6 +90,16 @@ data class LibraryDirectoryConfig(
                     val uri = decodeToken(cols[2]).trim()
                     val isDefault = cols[3] == "1"
                     val kind = DefaultDirectoryKind.fromId(decodeToken(cols[4]))
+                    val authority = if (cols.size >= 6) {
+                        decodeToken(cols[5]).trim()
+                    } else {
+                        ""
+                    }
+                    val pathHint = if (cols.size >= 7) {
+                        decodeToken(cols[6]).trim()
+                    } else {
+                        ""
+                    }
                     if (id.isEmpty() || name.isEmpty()) return@mapNotNull null
                     LibraryDirectoryEntry(
                         id = id,
@@ -75,6 +107,8 @@ data class LibraryDirectoryConfig(
                         treeUri = uri,
                         isDefault = isDefault,
                         defaultKind = kind,
+                        providerAuthority = authority,
+                        pathHint = pathHint,
                     )
                 }.distinctBy { it.id }
             }

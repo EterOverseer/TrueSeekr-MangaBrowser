@@ -26,9 +26,19 @@ enum class BarZone {
     BOTTOM,
 }
 
+object HighThicknessBarSpec {
+    const val MIN_HEIGHT_DP = 8
+    const val DEFAULT_HEIGHT_DP = 24
+    const val MAX_HEIGHT_DP = 64
+    const val STEP_DP = 1
+
+    fun clamp(heightDp: Int): Int = heightDp.coerceIn(MIN_HEIGHT_DP, MAX_HEIGHT_DP)
+}
+
 data class BrowserBarDesignConfig(
     val topBars: List<BrowserBarBlock>,
     val bottomBars: List<BrowserBarBlock>,
+    val highThicknessBarHeightDp: Int = HighThicknessBarSpec.DEFAULT_HEIGHT_DP,
 ) {
     val hasBottomAddressBar: Boolean
         get() = BrowserBarBlock.ADDRESS_BAR in bottomBars
@@ -37,18 +47,20 @@ data class BrowserBarDesignConfig(
         if (block in topBars) BarZone.TOP else BarZone.BOTTOM
 
     fun encode(): String =
-        "v1|t=${topBars.joinToString(",") { it.id }}|b=${bottomBars.joinToString(",") { it.id }}"
+        "v1|t=${topBars.joinToString(",") { it.id }}|b=${bottomBars.joinToString(",") { it.id }}|ht=${HighThicknessBarSpec.clamp(highThicknessBarHeightDp)}"
 
     companion object {
         fun defaultConfig(): BrowserBarDesignConfig = BrowserBarDesignConfig(
             topBars = listOf(BrowserBarBlock.TAB_STRIP, BrowserBarBlock.ADDRESS_BAR),
             bottomBars = listOf(BrowserBarBlock.BUTTON_BAR),
+            highThicknessBarHeightDp = HighThicknessBarSpec.DEFAULT_HEIGHT_DP,
         )
 
         fun decode(raw: String?): BrowserBarDesignConfig {
             if (raw.isNullOrBlank()) return defaultConfig()
             var parsedTop: List<BrowserBarBlock>? = null
             var parsedBottom: List<BrowserBarBlock>? = null
+            var parsedHighThickness: Int? = null
             raw.split("|").forEach { part ->
                 when {
                     part.startsWith("t=") -> {
@@ -68,6 +80,10 @@ data class BrowserBarDesignConfig(
                             content.split(",").mapNotNull { BrowserBarBlock.fromId(it) }
                         }
                     }
+
+                    part.startsWith("ht=") -> {
+                        parsedHighThickness = part.removePrefix("ht=").toIntOrNull()
+                    }
                 }
             }
             val defaults = defaultConfig()
@@ -75,6 +91,7 @@ data class BrowserBarDesignConfig(
                 BrowserBarDesignConfig(
                     topBars = parsedTop ?: defaults.topBars,
                     bottomBars = parsedBottom ?: defaults.bottomBars,
+                    highThicknessBarHeightDp = parsedHighThickness ?: defaults.highThicknessBarHeightDp,
                 ),
             )
         }
@@ -84,6 +101,7 @@ data class BrowserBarDesignConfig(
          * - Every BrowserBarBlock exists exactly once across topBars + bottomBars.
          * - BUTTON_BAR always remains in the bottom zone (cannot be moved to top zone).
          * - TAB_STRIP and ADDRESS_BAR may be in either zone, in any order (including TAB_STRIP below BUTTON_BAR).
+         * - highThicknessBarHeightDp is clamped within [8, 64] dp.
          */
         fun sanitize(config: BrowserBarDesignConfig): BrowserBarDesignConfig {
             val seen = mutableSetOf<BrowserBarBlock>()
@@ -121,6 +139,7 @@ data class BrowserBarDesignConfig(
             return BrowserBarDesignConfig(
                 topBars = cleanTop,
                 bottomBars = cleanBottom,
+                highThicknessBarHeightDp = HighThicknessBarSpec.clamp(config.highThicknessBarHeightDp),
             )
         }
 
@@ -138,7 +157,13 @@ data class BrowserBarDesignConfig(
             val destination = if (targetZone == BarZone.TOP) nextTop else nextBottom
             val idx = (targetIndex ?: destination.size).coerceIn(0, destination.size)
             destination.add(idx, block)
-            return sanitize(BrowserBarDesignConfig(topBars = nextTop, bottomBars = nextBottom))
+            return sanitize(
+                BrowserBarDesignConfig(
+                    topBars = nextTop,
+                    bottomBars = nextBottom,
+                    highThicknessBarHeightDp = config.highThicknessBarHeightDp,
+                ),
+            )
         }
 
         fun reorderWithinZone(

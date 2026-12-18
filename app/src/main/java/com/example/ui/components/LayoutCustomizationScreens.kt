@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
@@ -38,6 +39,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -73,6 +75,8 @@ import com.example.browser.BrowserBarBlock
 import com.example.browser.BrowserBarDesignConfig
 import com.example.browser.BrowserCustomLayoutConfig
 import com.example.browser.BrowserCustomLayoutManager
+import com.example.browser.HighThicknessBarSpec
+import kotlin.math.roundToInt
 
 @Composable
 fun CustomLayoutScreen(
@@ -584,151 +588,275 @@ fun CustomDesignScreen(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
             )
 
-            // Interactive phone-like preview frame
-            Surface(
-                shape = RoundedCornerShape(22.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
+            // Interactive phone-like preview frame + HighThickness Bar Height control
+            Column(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                    .verticalScroll(rememberScrollState()),
             ) {
-                Column(
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
                     modifier = Modifier
-                        .fillMaxSize()
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                        .fillMaxWidth()
+                        .heightIn(min = 380.dp)
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
                 ) {
-                    // TOP ZONE
-                    DesignZoneContainer(
-                        title = stringResource(R.string.custom_design_top_zone),
-                        blocks = draft.topBars,
-                        zone = BarZone.TOP,
-                        isHighlighted = hoveredZone == BarZone.TOP && draggedBlock?.canPlaceInTopZone == true,
-                        isErrorHighlight = hoveredZone == BarZone.TOP && draggedBlock?.canPlaceInTopZone == false,
-                        draggedBlock = draggedBlock,
-                        dragDeltaY = dragDeltaY,
-                        onZoneBounds = { zoneBounds[BarZone.TOP] = it },
-                        onBlockBounds = { block, rect -> blockBounds[block] = rect },
-                        onDragStart = { block, localOffset ->
-                            val rect = blockBounds[block] ?: Rect.Zero
-                            draggedBlock = block
-                            dragDeltaY = 0f
-                            invalidTopAttempt = false
-                            dragPointerInWindow = Offset(rect.left + localOffset.x, rect.top + localOffset.y)
-                        },
-                        onDragMove = { block, dragAmount ->
-                            val next = (dragPointerInWindow ?: Offset.Zero) + dragAmount
-                            dragPointerInWindow = next
-                            dragDeltaY += dragAmount.y
-                            val zone = determineTargetZone(next.y)
-                            hoveredZone = zone
-                            invalidTopAttempt = (zone == BarZone.TOP && !block.canPlaceInTopZone)
-                        },
-                        onDragFinish = { block ->
-                            val ptr = dragPointerInWindow
-                            if (ptr != null) {
-                                val targetZone = determineTargetZone(ptr.y)
-                                if (targetZone == BarZone.TOP && !block.canPlaceInTopZone) {
-                                    invalidTopAttempt = true
-                                } else {
-                                    val idx = computeDropIndex(targetZone, ptr.y, block)
-                                    draft = BrowserBarDesignConfig.moveBlock(
-                                        config = draft,
-                                        block = block,
-                                        targetZone = targetZone,
-                                        targetIndex = idx,
-                                    )
-                                }
-                            }
-                            draggedBlock = null
-                            dragPointerInWindow = null
-                            dragDeltaY = 0f
-                            hoveredZone = null
-                        },
-                    )
-
-                    // WEBVIEW MIDDLE MOCK AREA
-                    Box(
+                    Column(
                         modifier = Modifier
-                            .weight(1f)
                             .fillMaxWidth()
-                            .background(
-                                color = MaterialTheme.colorScheme.background,
-                                shape = RoundedCornerShape(14.dp),
-                            ),
-                        contentAlignment = Alignment.Center,
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Icon(
-                                imageVector = Icons.Rounded.Web,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f),
-                                modifier = Modifier.size(34.dp),
-                            )
-                            Spacer(modifier = Modifier.height(6.dp))
+                        // TOP ZONE
+                        DesignZoneContainer(
+                            title = stringResource(R.string.custom_design_top_zone),
+                            blocks = draft.topBars,
+                            zone = BarZone.TOP,
+                            isHighlighted = hoveredZone == BarZone.TOP && draggedBlock?.canPlaceInTopZone == true,
+                            isErrorHighlight = hoveredZone == BarZone.TOP && draggedBlock?.canPlaceInTopZone == false,
+                            draggedBlock = draggedBlock,
+                            dragDeltaY = dragDeltaY,
+                            onZoneBounds = { zoneBounds[BarZone.TOP] = it },
+                            onBlockBounds = { block, rect -> blockBounds[block] = rect },
+                            onDragStart = { block, localOffset ->
+                                val rect = blockBounds[block] ?: Rect.Zero
+                                draggedBlock = block
+                                dragDeltaY = 0f
+                                invalidTopAttempt = false
+                                dragPointerInWindow = Offset(rect.left + localOffset.x, rect.top + localOffset.y)
+                            },
+                            onDragMove = { block, dragAmount ->
+                                val next = (dragPointerInWindow ?: Offset.Zero) + dragAmount
+                                dragPointerInWindow = next
+                                dragDeltaY += dragAmount.y
+                                val zone = determineTargetZone(next.y)
+                                hoveredZone = zone
+                                invalidTopAttempt = (zone == BarZone.TOP && !block.canPlaceInTopZone)
+                            },
+                            onDragFinish = { block ->
+                                val ptr = dragPointerInWindow
+                                if (ptr != null) {
+                                    val targetZone = determineTargetZone(ptr.y)
+                                    if (targetZone == BarZone.TOP && !block.canPlaceInTopZone) {
+                                        invalidTopAttempt = true
+                                    } else {
+                                        val idx = computeDropIndex(targetZone, ptr.y, block)
+                                        draft = BrowserBarDesignConfig.moveBlock(
+                                            config = draft,
+                                            block = block,
+                                            targetZone = targetZone,
+                                            targetIndex = idx,
+                                        )
+                                    }
+                                }
+                                draggedBlock = null
+                                dragPointerInWindow = null
+                                dragDeltaY = 0f
+                                hoveredZone = null
+                            },
+                        )
+
+                        // WEBVIEW MIDDLE MOCK AREA
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 96.dp)
+                                .background(
+                                    color = MaterialTheme.colorScheme.background,
+                                    shape = RoundedCornerShape(14.dp),
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.padding(vertical = 18.dp, horizontal = 12.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Web,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f),
+                                    modifier = Modifier.size(30.dp),
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = stringResource(R.string.custom_design_webview_preview),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center,
+                                )
+                            }
+                        }
+
+                        // Live Full-Width HighThicknessBar Preview (height adjusted immediately, 100% width)
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
                             Text(
-                                text = stringResource(R.string.custom_design_webview_preview),
-                                style = MaterialTheme.typography.labelLarge,
+                                text = "${stringResource(R.string.cd_high_thickness_bar)} (${draft.highThicknessBarHeightDp} dp)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.background,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                HighThicknessBar(
+                                    heightDp = draft.highThicknessBarHeightDp,
+                                    modifier = Modifier.testTag("high_thickness_bar_preview"),
+                                )
+                            }
+                        }
+
+                        // BOTTOM ZONE
+                        DesignZoneContainer(
+                            title = stringResource(R.string.custom_design_bottom_zone),
+                            blocks = draft.bottomBars,
+                            zone = BarZone.BOTTOM,
+                            isHighlighted = hoveredZone == BarZone.BOTTOM,
+                            isErrorHighlight = false,
+                            draggedBlock = draggedBlock,
+                            dragDeltaY = dragDeltaY,
+                            onZoneBounds = { zoneBounds[BarZone.BOTTOM] = it },
+                            onBlockBounds = { block, rect -> blockBounds[block] = rect },
+                            onDragStart = { block, localOffset ->
+                                val rect = blockBounds[block] ?: Rect.Zero
+                                draggedBlock = block
+                                dragDeltaY = 0f
+                                invalidTopAttempt = false
+                                dragPointerInWindow = Offset(rect.left + localOffset.x, rect.top + localOffset.y)
+                            },
+                            onDragMove = { block, dragAmount ->
+                                val next = (dragPointerInWindow ?: Offset.Zero) + dragAmount
+                                dragPointerInWindow = next
+                                dragDeltaY += dragAmount.y
+                                val zone = determineTargetZone(next.y)
+                                hoveredZone = zone
+                                invalidTopAttempt = (zone == BarZone.TOP && !block.canPlaceInTopZone)
+                            },
+                            onDragFinish = { block ->
+                                val ptr = dragPointerInWindow
+                                if (ptr != null) {
+                                    val targetZone = determineTargetZone(ptr.y)
+                                    if (targetZone == BarZone.TOP && !block.canPlaceInTopZone) {
+                                        invalidTopAttempt = true
+                                    } else {
+                                        val idx = computeDropIndex(targetZone, ptr.y, block)
+                                        draft = BrowserBarDesignConfig.moveBlock(
+                                            config = draft,
+                                            block = block,
+                                            targetZone = targetZone,
+                                            targetIndex = idx,
+                                        )
+                                    }
+                                }
+                                draggedBlock = null
+                                dragPointerInWindow = null
+                                dragDeltaY = 0f
+                                hoveredZone = null
+                            },
+                        )
+                    }
+                }
+
+                // HighThickness Bar Height Slider Card
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.custom_design_high_thickness_label),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                            ) {
+                                Text(
+                                    text = stringResource(
+                                        R.string.custom_design_high_thickness_value,
+                                        draft.highThicknessBarHeightDp,
+                                    ),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier
+                                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                                        .testTag("high_thickness_bar_value"),
+                                )
+                            }
+                        }
+
+                        Slider(
+                            value = draft.highThicknessBarHeightDp.toFloat(),
+                            onValueChange = { raw ->
+                                val clamped = HighThicknessBarSpec.clamp(raw.roundToInt())
+                                draft = draft.copy(highThicknessBarHeightDp = clamped)
+                            },
+                            valueRange = HighThicknessBarSpec.MIN_HEIGHT_DP.toFloat()..HighThicknessBarSpec.MAX_HEIGHT_DP.toFloat(),
+                            steps = HighThicknessBarSpec.MAX_HEIGHT_DP - HighThicknessBarSpec.MIN_HEIGHT_DP - 1,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("high_thickness_bar_slider"),
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.custom_design_high_thickness_min),
+                                style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center,
+                            )
+                            TextButton(
+                                onClick = {
+                                    draft = draft.copy(
+                                        highThicknessBarHeightDp = HighThicknessBarSpec.DEFAULT_HEIGHT_DP,
+                                    )
+                                },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("high_thickness_bar_reset"),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.custom_design_high_thickness_reset),
+                                    style = MaterialTheme.typography.labelMedium,
+                                )
+                            }
+                            Text(
+                                text = stringResource(R.string.custom_design_high_thickness_max),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }
-
-                    // BOTTOM ZONE
-                    DesignZoneContainer(
-                        title = stringResource(R.string.custom_design_bottom_zone),
-                        blocks = draft.bottomBars,
-                        zone = BarZone.BOTTOM,
-                        isHighlighted = hoveredZone == BarZone.BOTTOM,
-                        isErrorHighlight = false,
-                        draggedBlock = draggedBlock,
-                        dragDeltaY = dragDeltaY,
-                        onZoneBounds = { zoneBounds[BarZone.BOTTOM] = it },
-                        onBlockBounds = { block, rect -> blockBounds[block] = rect },
-                        onDragStart = { block, localOffset ->
-                            val rect = blockBounds[block] ?: Rect.Zero
-                            draggedBlock = block
-                            dragDeltaY = 0f
-                            invalidTopAttempt = false
-                            dragPointerInWindow = Offset(rect.left + localOffset.x, rect.top + localOffset.y)
-                        },
-                        onDragMove = { block, dragAmount ->
-                            val next = (dragPointerInWindow ?: Offset.Zero) + dragAmount
-                            dragPointerInWindow = next
-                            dragDeltaY += dragAmount.y
-                            val zone = determineTargetZone(next.y)
-                            hoveredZone = zone
-                            invalidTopAttempt = (zone == BarZone.TOP && !block.canPlaceInTopZone)
-                        },
-                        onDragFinish = { block ->
-                            val ptr = dragPointerInWindow
-                            if (ptr != null) {
-                                val targetZone = determineTargetZone(ptr.y)
-                                if (targetZone == BarZone.TOP && !block.canPlaceInTopZone) {
-                                    invalidTopAttempt = true
-                                } else {
-                                    val idx = computeDropIndex(targetZone, ptr.y, block)
-                                    draft = BrowserBarDesignConfig.moveBlock(
-                                        config = draft,
-                                        block = block,
-                                        targetZone = targetZone,
-                                        targetIndex = idx,
-                                    )
-                                }
-                            }
-                            draggedBlock = null
-                            dragPointerInWindow = null
-                            dragDeltaY = 0f
-                            hoveredZone = null
-                        },
-                    )
                 }
-            }
 
-            Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(10.dp))
+            }
         }
     }
 }

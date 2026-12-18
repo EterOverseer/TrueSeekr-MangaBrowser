@@ -300,6 +300,64 @@ class AdFilterController private constructor(
         }
     }
 
+    data class FilterListPreferenceSpec(
+        val name: String,
+        val url: String,
+        val isEnabled: Boolean,
+    )
+
+    fun exportFilterPreferences(): List<FilterListPreferenceSpec> {
+        return uiState.value.filters.map { item ->
+            FilterListPreferenceSpec(
+                name = item.name,
+                url = item.url,
+                isEnabled = item.isEnabled,
+            )
+        }
+    }
+
+    fun applyFilterPreferences(
+        items: List<FilterListPreferenceSpec>,
+        replaceExisting: Boolean,
+    ) {
+        if (items.isEmpty()) return
+        val filter = adFilter ?: return
+        runOnMain {
+            val vm = filter.viewModel
+            val currentMap = vm.filters.value ?: linkedMapOf()
+            val byUrl = currentMap.values.associateBy { it.url.trim() }
+            val importedUrls = items.map { it.url.trim() }.filter { UrlUtils.isHttpOrHttps(it) }.toSet()
+
+            if (replaceExisting) {
+                currentMap.values
+                    .filter { it.url !in DEFAULT_FILTER_URLS && it.url.trim() !in importedUrls }
+                    .forEach { vm.removeFilter(it.id) }
+            }
+
+            items.forEach { spec ->
+                val cleanUrl = spec.url.trim()
+                if (!UrlUtils.isHttpOrHttps(cleanUrl)) return@forEach
+                val existing = byUrl[cleanUrl]
+                if (existing != null) {
+                    if (spec.isEnabled && !existing.hasDownloaded()) {
+                        if (!existing.downloadState.isRunning) {
+                            vm.download(existing.id)
+                        }
+                    } else if (existing.isEnabled != spec.isEnabled) {
+                        vm.setFilterEnabled(existing.id, spec.isEnabled, true)
+                    }
+                } else {
+                    val added = vm.addFilter(spec.name.trim(), cleanUrl)
+                    if (spec.isEnabled) {
+                        vm.download(added.id)
+                    } else {
+                        vm.setFilterEnabled(added.id, false, true)
+                    }
+                }
+            }
+        }
+    }
+
     private fun runOnMain(block: () -> Unit) {
         if (Looper.myLooper() == Looper.getMainLooper()) {
             block()

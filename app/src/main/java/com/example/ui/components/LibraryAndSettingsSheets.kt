@@ -26,6 +26,8 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.FileDownload
+import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
@@ -77,6 +79,7 @@ import com.example.data.db.CustomBlockRuleEntity
 import com.example.data.db.HistoryEntity
 import com.example.data.prefs.BrowserSettingsState
 import com.example.manga.SafLibrarySaver
+import com.example.ui.PendingImportConfirmation
 import io.github.edsuns.adfilter.DownloadState
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -541,11 +544,14 @@ fun SettingsBottomSheet(
     onSelectMenuStyle: (MenuStyle) -> Unit = {},
     onToggleMenuAnimation: (Boolean) -> Unit = {},
     onSelectMenuAnimationSpeed: (MenuAnimationSpeed) -> Unit = {},
+    onToggleConfirmBeforeExitingGroup: (Boolean) -> Unit = {},
     onOpenCustomLayout: () -> Unit = {},
     onOpenCustomDesign: () -> Unit = {},
     onChooseMangaLibraryFolder: () -> Unit,
     onChooseConverterOutputFolder: () -> Unit,
     onResetConverterOutputFolder: () -> Unit,
+    onExportBackup: () -> Unit = {},
+    onImportBackup: () -> Unit = {},
     onClearHistory: () -> Unit,
     onClearCache: () -> Unit,
     onClearCookies: () -> Unit,
@@ -757,6 +763,15 @@ fun SettingsBottomSheet(
                     )
                 }
             }
+
+            Spacer(modifier = Modifier.height(6.dp))
+            SettingsSwitchItem(
+                title = stringResource(R.string.settings_confirm_exit_group),
+                subtitle = stringResource(R.string.settings_confirm_exit_group_desc),
+                checked = settings.confirmBeforeExitingGroup,
+                onCheckedChange = onToggleConfirmBeforeExitingGroup,
+                testTag = "settings_confirm_exit_group_switch",
+            )
 
             Spacer(modifier = Modifier.height(8.dp))
             OutlinedButton(
@@ -1136,6 +1151,63 @@ fun SettingsBottomSheet(
             )
             Spacer(modifier = Modifier.height(10.dp))
 
+            Text(
+                text = stringResource(R.string.settings_backup_section),
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = stringResource(R.string.settings_backup_section_desc),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                FilledTonalButton(
+                    onClick = onExportBackup,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("settings_export_data_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.FileUpload,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.settings_export_data),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                OutlinedButton(
+                    onClick = onImportBackup,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("settings_import_data_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.FileDownload,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.settings_import_data),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
             OutlinedButton(
                 onClick = onClearHistory,
                 modifier = Modifier
@@ -1181,6 +1253,124 @@ fun SettingsBottomSheet(
             Spacer(modifier = Modifier.height(18.dp))
         }
     }
+}
+
+@Composable
+fun ImportBackupConfirmDialog(
+    pending: PendingImportConfirmation,
+    onConfirmMerge: () -> Unit,
+    onConfirmReplace: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val s = pending.summary
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.backup_import_confirm_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = stringResource(R.string.backup_import_confirm_file, pending.fileName),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Text(
+                    text = stringResource(
+                        R.string.backup_import_summary_bookmarks,
+                        s.bookmarksCount,
+                        s.historyCount,
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Text(
+                    text = stringResource(
+                        R.string.backup_import_summary_tabs_groups,
+                        s.tabsCount,
+                        s.tabGroupsCount,
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Text(
+                    text = stringResource(
+                        R.string.backup_import_summary_manga,
+                        s.seriesPresetsCount,
+                        s.mangaTagsCount,
+                        s.readingProgressCount,
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Text(
+                    text = stringResource(
+                        R.string.backup_import_summary_directories_filters,
+                        s.directoriesCount,
+                        s.adFilterListsCount,
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Text(
+                    text = stringResource(
+                        R.string.backup_import_summary_rules_settings,
+                        s.siteSettingsCount + s.customBlockRulesCount,
+                        s.settingsCount,
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                if (pending.directoriesNeedingReconnectionCount > 0) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("backup_import_reconnect_warning"),
+                    ) {
+                        Text(
+                            text = stringResource(
+                                R.string.backup_import_directory_reconnect_warning,
+                                pending.directoriesNeedingReconnectionCount,
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = stringResource(R.string.backup_import_mode_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Button(
+                    onClick = onConfirmMerge,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("backup_import_merge_button"),
+                ) {
+                    Text(stringResource(R.string.backup_import_merge))
+                }
+                OutlinedButton(
+                    onClick = onConfirmReplace,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("backup_import_replace_button"),
+                ) {
+                    Text(
+                        text = stringResource(R.string.backup_import_replace),
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("backup_import_cancel_button"),
+            ) {
+                Text(stringResource(R.string.action_cancel))
+            }
+        },
+    )
 }
 
 @Composable

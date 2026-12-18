@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FolderCopy
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.Workspaces
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -87,6 +88,7 @@ fun TabStripBar(
     onUngroup: (Long) -> Unit,
     onCloseGroup: (Long) -> Unit,
     onApplyDrop: (draggedTabId: Long, action: TabStripDropAction) -> Unit,
+    onOpenGroupOrganizer: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val itemBounds = remember { mutableStateMapOf<String, Rect>() }
@@ -363,6 +365,16 @@ fun TabStripBar(
                                         expanded = menuOpen,
                                         onDismissRequest = { menuOpen = false },
                                     ) {
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.group_management_open)) },
+                                            leadingIcon = {
+                                                Icon(Icons.Rounded.Workspaces, contentDescription = null)
+                                            },
+                                            onClick = {
+                                                menuOpen = false
+                                                onOpenGroupOrganizer()
+                                            },
+                                        )
                                         DropdownMenuItem(
                                             text = { Text(stringResource(R.string.tab_group_rename)) },
                                             leadingIcon = {
