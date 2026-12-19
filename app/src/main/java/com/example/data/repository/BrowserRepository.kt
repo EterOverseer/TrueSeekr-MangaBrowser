@@ -36,6 +36,8 @@ import com.example.data.db.CustomBlockRuleEntity
 import com.example.data.db.DownloadEntity
 import com.example.data.db.HistoryEntity
 import com.example.data.db.MangaTagEntity
+import com.example.data.db.ProcessActivityLogEntity
+import com.example.data.db.ProcessJobEntity
 import com.example.data.db.ReadingProgressEntity
 import com.example.data.db.SeriesPresetEntity
 import com.example.data.db.SiteSettingEntity
@@ -61,6 +63,8 @@ class BrowserRepository(
     private val mangaTagDao = database.mangaTagDao()
     private val readingProgressDao = database.readingProgressDao()
     private val customBlockRuleDao = database.customBlockRuleDao()
+    private val processJobDao = database.processJobDao()
+    private val processActivityLogDao = database.processActivityLogDao()
 
     val tabs: Flow<List<TabEntity>> = tabDao.observeAll()
     val tabGroups: Flow<List<TabGroupEntity>> = tabGroupDao.observeAll()
@@ -72,6 +76,8 @@ class BrowserRepository(
     val readingProgressMap: Flow<Map<String, ReadingProgressEntity>> =
         readingProgressDao.observeAll().map { list -> list.associateBy { it.chapterKey } }
     val customBlockRules: Flow<List<CustomBlockRuleEntity>> = customBlockRuleDao.observeAll()
+    val processJobs: Flow<List<ProcessJobEntity>> = processJobDao.observeAll()
+    val processActivityLogs: Flow<List<ProcessActivityLogEntity>> = processActivityLogDao.observeRecent()
     val activeTabId: Flow<Long> = preferences.activeTabId
     val settings: Flow<BrowserSettingsState> = preferences.settings
 
@@ -288,6 +294,59 @@ class BrowserRepository(
 
     suspend fun setConfirmBeforeExitingGroup(enabled: Boolean) =
         preferences.setConfirmBeforeExitingGroup(enabled)
+
+    suspend fun setProcessCenterEnabled(enabled: Boolean) =
+        preferences.setProcessCenterEnabled(enabled)
+
+    suspend fun setProcessCenterShowCapsuleWhenIdle(show: Boolean) =
+        preferences.setProcessCenterShowCapsuleWhenIdle(show)
+
+    suspend fun setProcessCenterGlassStyle(glass: Boolean) =
+        preferences.setProcessCenterGlassStyle(glass)
+
+    suspend fun setProcessCenterCompactRows(compact: Boolean) =
+        preferences.setProcessCenterCompactRows(compact)
+
+    suspend fun setProcessCenterAutoCollapseOnComplete(autoCollapse: Boolean) =
+        preferences.setProcessCenterAutoCollapseOnComplete(autoCollapse)
+
+    suspend fun setProcessCenterShowCompletedInCapsule(show: Boolean) =
+        preferences.setProcessCenterShowCompletedInCapsule(show)
+
+    suspend fun setProcessCenterAnimationsEnabled(enabled: Boolean) =
+        preferences.setProcessCenterAnimationsEnabled(enabled)
+
+    suspend fun setProcessCenterLogRetentionDays(days: Int) =
+        preferences.setProcessCenterLogRetentionDays(days)
+
+    suspend fun upsertProcessJob(job: ProcessJobEntity) = processJobDao.upsert(job)
+
+    suspend fun getProcessJobById(jobId: String): ProcessJobEntity? = processJobDao.getById(jobId)
+
+    suspend fun getUnfinishedProcessJobsOnce(): List<ProcessJobEntity> =
+        processJobDao.getUnfinishedOnce()
+
+    suspend fun getAllProcessJobsOnce(): List<ProcessJobEntity> = processJobDao.getAllOnce()
+
+    suspend fun pruneFinishedProcessJobsOlderThan(cutoffUtcMs: Long): Int =
+        processJobDao.pruneFinishedOlderThan(cutoffUtcMs)
+
+    suspend fun clearFinishedProcessJobs(): Int = processJobDao.clearFinished()
+
+    suspend fun insertProcessActivityLog(log: ProcessActivityLogEntity): Long =
+        processActivityLogDao.insert(log)
+
+    suspend fun getRecentProcessActivityLogsOnce(limit: Int = 2000): List<ProcessActivityLogEntity> =
+        processActivityLogDao.getRecentOnce(limit)
+
+    suspend fun getProcessLogsForJobOnce(jobId: String): List<ProcessActivityLogEntity> =
+        processActivityLogDao.getByJobIdOnce(jobId)
+
+    suspend fun pruneProcessActivityLogsOlderThan(cutoffUtcMs: Long): Int =
+        processActivityLogDao.deleteOlderThanPreservingUnfinished(cutoffUtcMs)
+
+    suspend fun clearFinishedProcessActivityLogs(): Int =
+        processActivityLogDao.clearFinishedLogs()
 
     suspend fun exportBackupSnapshot(
         appVersionName: String = "",
@@ -744,6 +803,14 @@ class BrowserRepository(
                 preferences.setBarDesignConfig(sanitizedDesign)
                 preferences.setLibraryGridView(baseNext.libraryGridView)
                 preferences.setConfirmBeforeExitingGroup(baseNext.confirmBeforeExitingGroup)
+                preferences.setProcessCenterEnabled(baseNext.processCenterEnabled)
+                preferences.setProcessCenterShowCapsuleWhenIdle(baseNext.processCenterShowCapsuleWhenIdle)
+                preferences.setProcessCenterGlassStyle(baseNext.processCenterGlassStyle)
+                preferences.setProcessCenterCompactRows(baseNext.processCenterCompactRows)
+                preferences.setProcessCenterAutoCollapseOnComplete(baseNext.processCenterAutoCollapseOnComplete)
+                preferences.setProcessCenterShowCompletedInCapsule(baseNext.processCenterShowCompletedInCapsule)
+                preferences.setProcessCenterAnimationsEnabled(baseNext.processCenterAnimationsEnabled)
+                preferences.setProcessCenterLogRetentionDays(baseNext.processCenterLogRetentionDays)
             } else {
                 val mergedDirs = if (snapshot.directories.isNotEmpty()) {
                     BrowserDataBackupCodec.mergeDirectories(currentDirs, snapshot.directories)

@@ -128,4 +128,65 @@ data class CustomBlockRuleEntity(
     val createdAt: Long = System.currentTimeMillis(),
 )
 
+@Entity(
+    tableName = "process_jobs",
+    indices = [
+        Index(value = ["status"]),
+        Index(value = ["createdAtUtcMs"]),
+        Index(value = ["jobType"]),
+    ],
+)
+data class ProcessJobEntity(
+    @PrimaryKey val jobId: String,
+    val jobType: String,
+    val displayName: String,
+    val description: String = "",
+    val sourceLocation: String = "",
+    val destinationLocation: String = "",
+    val createdAtUtcMs: Long,
+    val startedAtUtcMs: Long = 0L,
+    val updatedAtUtcMs: Long,
+    val completedAtUtcMs: Long = 0L,
+    val status: String,
+    val currentStage: String = "",
+    val progressPercent: Int? = null,
+    val completedItems: Int = 0,
+    val totalItems: Int = 0,
+    val failedItems: Int = 0,
+    val skippedItems: Int = 0,
+    val warningItems: Int = 0,
+    val currentFile: String = "",
+    val errorMessage: String = "",
+    val supportsPause: Boolean = false,
+    val cancelRequested: Boolean = false,
+    val isDestructive: Boolean = false,
+    val checkpointJson: String = "",
+    val retryPayloadJson: String = "",
+    val dedupeKey: String = "",
+)
+
+@Entity(
+    tableName = "process_activity_logs",
+    indices = [
+        Index(value = ["jobId"]),
+        Index(value = ["timestampUtcMs"]),
+        Index(value = ["severity"]),
+        Index(value = ["operationType"]),
+    ],
+)
+data class ProcessActivityLogEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val jobId: String = "",
+    val timestampUtcMs: Long,
+    val operationType: String,
+    val category: String,
+    val severity: String,
+    val sourceRef: String = "",
+    val destinationRef: String = "",
+    val fileName: String = "",
+    val description: String,
+    val result: String = "",
+    val technicalDetails: String = "",
+)
+
 

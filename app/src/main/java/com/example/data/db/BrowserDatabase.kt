@@ -19,8 +19,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         MangaTagEntity::class,
         ReadingProgressEntity::class,
         CustomBlockRuleEntity::class,
+        ProcessJobEntity::class,
+        ProcessActivityLogEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = false,
 )
 abstract class BrowserDatabase : RoomDatabase() {
@@ -34,12 +36,14 @@ abstract class BrowserDatabase : RoomDatabase() {
     abstract fun mangaTagDao(): MangaTagDao
     abstract fun readingProgressDao(): ReadingProgressDao
     abstract fun customBlockRuleDao(): CustomBlockRuleDao
+    abstract fun processJobDao(): ProcessJobDao
+    abstract fun processActivityLogDao(): ProcessActivityLogDao
 
     companion object {
         @Volatile
         private var instance: BrowserDatabase? = null
 
-        private val MIGRATION_2_3 = object : Migration(2, 3) {
+        val MIGRATION_2_3 = object : Migration(2, 3) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(
                     """
@@ -55,7 +59,7 @@ abstract class BrowserDatabase : RoomDatabase() {
             }
         }
 
-        private val MIGRATION_3_4 = object : Migration(3, 4) {
+        val MIGRATION_3_4 = object : Migration(3, 4) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(
                     """
@@ -74,7 +78,7 @@ abstract class BrowserDatabase : RoomDatabase() {
             }
         }
 
-        private val MIGRATION_4_5 = object : Migration(4, 5) {
+        val MIGRATION_4_5 = object : Migration(4, 5) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(
                     """
@@ -93,13 +97,77 @@ abstract class BrowserDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `process_jobs` (
+                        `jobId` TEXT NOT NULL,
+                        `jobType` TEXT NOT NULL,
+                        `displayName` TEXT NOT NULL,
+                        `description` TEXT NOT NULL,
+                        `sourceLocation` TEXT NOT NULL,
+                        `destinationLocation` TEXT NOT NULL,
+                        `createdAtUtcMs` INTEGER NOT NULL,
+                        `startedAtUtcMs` INTEGER NOT NULL,
+                        `updatedAtUtcMs` INTEGER NOT NULL,
+                        `completedAtUtcMs` INTEGER NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `currentStage` TEXT NOT NULL,
+                        `progressPercent` INTEGER,
+                        `completedItems` INTEGER NOT NULL,
+                        `totalItems` INTEGER NOT NULL,
+                        `failedItems` INTEGER NOT NULL,
+                        `skippedItems` INTEGER NOT NULL,
+                        `warningItems` INTEGER NOT NULL,
+                        `currentFile` TEXT NOT NULL,
+                        `errorMessage` TEXT NOT NULL,
+                        `supportsPause` INTEGER NOT NULL,
+                        `cancelRequested` INTEGER NOT NULL,
+                        `isDestructive` INTEGER NOT NULL,
+                        `checkpointJson` TEXT NOT NULL,
+                        `retryPayloadJson` TEXT NOT NULL,
+                        `dedupeKey` TEXT NOT NULL,
+                        PRIMARY KEY(`jobId`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_process_jobs_status` ON `process_jobs` (`status`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_process_jobs_createdAtUtcMs` ON `process_jobs` (`createdAtUtcMs`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_process_jobs_jobType` ON `process_jobs` (`jobType`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `process_activity_logs` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `jobId` TEXT NOT NULL,
+                        `timestampUtcMs` INTEGER NOT NULL,
+                        `operationType` TEXT NOT NULL,
+                        `category` TEXT NOT NULL,
+                        `severity` TEXT NOT NULL,
+                        `sourceRef` TEXT NOT NULL,
+                        `destinationRef` TEXT NOT NULL,
+                        `fileName` TEXT NOT NULL,
+                        `description` TEXT NOT NULL,
+                        `result` TEXT NOT NULL,
+                        `technicalDetails` TEXT NOT NULL
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_process_activity_logs_jobId` ON `process_activity_logs` (`jobId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_process_activity_logs_timestampUtcMs` ON `process_activity_logs` (`timestampUtcMs`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_process_activity_logs_severity` ON `process_activity_logs` (`severity`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_process_activity_logs_operationType` ON `process_activity_logs` (`operationType`)")
+            }
+        }
+
         fun getInstance(context: Context): BrowserDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
                     context.applicationContext,
                     BrowserDatabase::class.java,
                     "trueseekr_browser.db",
-                ).addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                ).addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     .fallbackToDestructiveMigration(dropAllTables = false)
                     .build()
                     .also { instance = it }

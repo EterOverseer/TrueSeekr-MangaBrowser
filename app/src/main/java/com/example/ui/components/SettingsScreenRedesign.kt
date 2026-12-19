@@ -225,6 +225,15 @@ internal fun RedesignedSettingsScreen(
     onClearCookies: () -> Unit,
     onClearAllData: () -> Unit,
     onDismiss: () -> Unit,
+    onOpenProcessCenter: () -> Unit = {},
+    onToggleProcessCenterEnabled: (Boolean) -> Unit = {},
+    onToggleProcessCenterIdleCapsule: (Boolean) -> Unit = {},
+    onToggleProcessCenterGlassStyle: (Boolean) -> Unit = {},
+    onToggleProcessCenterCompactRows: (Boolean) -> Unit = {},
+    onToggleProcessCenterAutoCollapse: (Boolean) -> Unit = {},
+    onToggleProcessCenterCompletedCount: (Boolean) -> Unit = {},
+    onToggleProcessCenterAnimations: (Boolean) -> Unit = {},
+    onSetProcessCenterRetentionDays: (Int) -> Unit = {},
 ) {
     val context = LocalContext.current
     val palette = rememberSettingsPalette(settings.darkThemeEnabled)
@@ -606,6 +615,15 @@ internal fun RedesignedSettingsScreen(
                                 onToggleConfirmBeforeExitingGroup = onToggleConfirmBeforeExitingGroup,
                                 onOpenCustomLayout = onOpenCustomLayout,
                                 onOpenCustomDesign = onOpenCustomDesign,
+                                onOpenProcessCenter = onOpenProcessCenter,
+                                onToggleProcessCenterEnabled = onToggleProcessCenterEnabled,
+                                onToggleProcessCenterIdleCapsule = onToggleProcessCenterIdleCapsule,
+                                onToggleProcessCenterGlassStyle = onToggleProcessCenterGlassStyle,
+                                onToggleProcessCenterCompactRows = onToggleProcessCenterCompactRows,
+                                onToggleProcessCenterAutoCollapse = onToggleProcessCenterAutoCollapse,
+                                onToggleProcessCenterCompletedCount = onToggleProcessCenterCompletedCount,
+                                onToggleProcessCenterAnimations = onToggleProcessCenterAnimations,
+                                onSetProcessCenterRetentionDays = onSetProcessCenterRetentionDays,
                             )
                         }
 
@@ -1075,6 +1093,15 @@ private fun SettingsAppearanceSection(
     onToggleConfirmBeforeExitingGroup: (Boolean) -> Unit,
     onOpenCustomLayout: () -> Unit,
     onOpenCustomDesign: () -> Unit,
+    onOpenProcessCenter: () -> Unit = {},
+    onToggleProcessCenterEnabled: (Boolean) -> Unit = {},
+    onToggleProcessCenterIdleCapsule: (Boolean) -> Unit = {},
+    onToggleProcessCenterGlassStyle: (Boolean) -> Unit = {},
+    onToggleProcessCenterCompactRows: (Boolean) -> Unit = {},
+    onToggleProcessCenterAutoCollapse: (Boolean) -> Unit = {},
+    onToggleProcessCenterCompletedCount: (Boolean) -> Unit = {},
+    onToggleProcessCenterAnimations: (Boolean) -> Unit = {},
+    onSetProcessCenterRetentionDays: (Int) -> Unit = {},
 ) {
     SettingsCardContainer(palette) {
         Text(
@@ -1210,6 +1237,122 @@ private fun SettingsAppearanceSection(
         testTag = "settings_custom_design_button",
         onClick = onOpenCustomDesign,
     )
+
+    SettingsCardContainer(palette) {
+        Text(
+            text = stringResource(R.string.pc_settings_title),
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = palette.textPrimary,
+        )
+        SettingsStyledSwitchRow(
+            palette = palette,
+            title = stringResource(R.string.pc_settings_enabled),
+            subtitle = stringResource(R.string.pc_settings_enabled_desc),
+            checked = settings.processCenterEnabled,
+            onCheckedChange = onToggleProcessCenterEnabled,
+            testTag = "settings_pc_enabled_switch",
+        )
+        SettingsStyledSwitchRow(
+            palette = palette,
+            title = stringResource(R.string.pc_settings_idle_capsule),
+            subtitle = stringResource(R.string.pc_settings_idle_capsule_desc),
+            checked = settings.processCenterShowCapsuleWhenIdle,
+            onCheckedChange = onToggleProcessCenterIdleCapsule,
+            testTag = "settings_pc_idle_capsule_switch",
+        )
+        SettingsStyledSwitchRow(
+            palette = palette,
+            title = stringResource(R.string.pc_settings_glass),
+            subtitle = stringResource(R.string.pc_settings_glass_desc),
+            checked = settings.processCenterGlassStyle,
+            onCheckedChange = onToggleProcessCenterGlassStyle,
+            testTag = "settings_pc_glass_switch",
+        )
+        SettingsStyledSwitchRow(
+            palette = palette,
+            title = stringResource(R.string.pc_settings_compact),
+            subtitle = stringResource(R.string.pc_settings_compact_desc),
+            checked = settings.processCenterCompactRows,
+            onCheckedChange = onToggleProcessCenterCompactRows,
+            testTag = "settings_pc_compact_switch",
+        )
+        SettingsStyledSwitchRow(
+            palette = palette,
+            title = stringResource(R.string.pc_settings_auto_collapse),
+            subtitle = stringResource(R.string.pc_settings_auto_collapse_desc),
+            checked = settings.processCenterAutoCollapseOnComplete,
+            onCheckedChange = onToggleProcessCenterAutoCollapse,
+            testTag = "settings_pc_auto_collapse_switch",
+        )
+        SettingsStyledSwitchRow(
+            palette = palette,
+            title = stringResource(R.string.pc_settings_completed_count),
+            subtitle = stringResource(R.string.pc_settings_completed_count_desc),
+            checked = settings.processCenterShowCompletedInCapsule,
+            onCheckedChange = onToggleProcessCenterCompletedCount,
+            testTag = "settings_pc_completed_count_switch",
+        )
+        SettingsStyledSwitchRow(
+            palette = palette,
+            title = stringResource(R.string.pc_settings_animations),
+            subtitle = stringResource(R.string.pc_settings_animations_desc),
+            checked = settings.processCenterAnimationsEnabled,
+            onCheckedChange = onToggleProcessCenterAnimations,
+            testTag = "settings_pc_animations_switch",
+        )
+        Text(
+            text = stringResource(R.string.pc_settings_retention, settings.processCenterLogRetentionDays),
+            style = MaterialTheme.typography.labelLarge,
+            color = palette.textPrimary,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            listOf(30, 90, 180, 365).forEach { days ->
+                val selected = settings.processCenterLogRetentionDays == days
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (selected) palette.accent.copy(alpha = 0.16f) else palette.cardElevated,
+                    border = BorderStroke(1.dp, if (selected) palette.accent else palette.border),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .clickable { onSetProcessCenterRetentionDays(days) }
+                        .testTag("settings_pc_retention_$days"),
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp)) {
+                        Text(
+                            text = "${days}d",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (selected) palette.accent else palette.textPrimary,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        )
+                    }
+                }
+            }
+        }
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = palette.accent.copy(alpha = 0.14f),
+            border = BorderStroke(1.dp, palette.accent.copy(alpha = 0.45f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clickable(onClick = onOpenProcessCenter)
+                .testTag("settings_pc_open_now_button"),
+        ) {
+            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(10.dp)) {
+                Text(
+                    text = stringResource(R.string.pc_settings_open_now),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = palette.accent,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
+    }
 }
 
 @Composable

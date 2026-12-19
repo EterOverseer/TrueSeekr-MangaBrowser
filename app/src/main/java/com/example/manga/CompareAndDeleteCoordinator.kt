@@ -130,6 +130,7 @@ class CompareAndDeleteCoordinator(
     private val repository: BrowserRepository,
     private val onNotify: (String) -> Unit,
     private val onLibraryChanged: () -> Unit,
+    private val processCenter: com.example.process.GlobalProcessCenter? = null,
 ) {
     private val _state = MutableStateFlow(CompareAndDeleteUiState())
     val state: StateFlow<CompareAndDeleteUiState> = _state.asStateFlow()
@@ -458,71 +459,144 @@ class CompareAndDeleteCoordinator(
             var failedCount = 0
             val failureDetails = mutableListOf<String>()
             val deletedIds = mutableSetOf<String>()
+            val pcJob = processCenter?.startJobOrNull(
+                com.example.process.JobSubmissionRequest(
+                    type = com.example.process.ProcessJobType.DELETE,
+                    displayName = "Compare & Delete (${targets.size})",
+                    sourceLocation = snapshot.sourceFolderName,
+                    destinationLocation = snapshot.destFolderName,
+                    totalItems = targets.size,
+                    isDestructive = true,
+                    dedupeKey = "compare_delete_${snapshot.sourceTreeUri.hashCode()}",
+                    resourceKeys = targets.map { it.sourceUri.toString() }.toSet(),
+                    onCancelRequested = { deleteJob?.cancel() },
+                ),
+            )
 
-            for (item in targets) {
-                val destUri = item.matchedDestUri
-                if (destUri == null) {
-                    failedCount++
-                    failureDetails.add("${item.sourceFileName}: ไม่พบไฟล์ CBZ ปลายทาง")
-                    continue
-                }
-                // Guardrail: never allow deleting a destination URI or a URI outside MangaFolder
-                if (item.sourceUri == destUri) {
-                    failedCount++
-                    failureDetails.add("${item.sourceFileName}: ยกเลิกเพื่อความปลอดภัย (ต้นทางและปลายทางเป็นไฟล์เดียวกัน)")
-                    continue
-                }
-                if (snapshot.destTreeUri.isNotBlank() &&
-                    item.sourceUri.toString().startsWith(snapshot.destTreeUri) &&
-                    !snapshot.sourceTreeUri.equals(snapshot.destTreeUri, ignoreCase = false)
-                ) {
-                    failedCount++
-                    failureDetails.add("${item.sourceFileName}: ปฏิเสธการลบไฟล์ใน CBZ Converter Path")
-                    continue
-                }
+            try {
+                for (item in targets) {
+                    if (pcJob != null && processCenter?.isCancelRequested(pcJob.jobId) == true) break
+                    pcJob?.let {
+                        processCenter?.updateProgress(
+                            jobId = it.jobId,
+                            completedItems = deletedCount,
+                            failedItems = failedCount,
+                            totalItems = targets.size,
+                            currentStage = "Verifying & deleting source",
+                            currentFile = item.sourceFileName,
+                        )
+                    }
+                    val destUri = item.matchedDestUri
+                    if (destUri == null) {
+                        failedCount++
+                        failureDetails.add("${item.sourceFileName}: ไม่พบไฟล์ CBZ ปลายทาง")
+                        continue
+                    }
+                    // Guardrail: never allow deleting a destination URI or a URI outside MangaFolder
+                    if (item.sourceUri == destUri) {
+                        failedCount++
+                        failureDetails.add("${item.sourceFileName}: ยกเลิกเพื่อความปลอดภัย (ต้นทางและปลายทางเป็นไฟล์เดียวกัน)")
+                        continue
+                    }
+                    if (snapshot.destTreeUri.isNotBlank() &&
+                        item.sourceUri.toString().startsWith(snapshot.destTreeUri) &&
+                        !snapshot.sourceTreeUri.equals(snapshot.destTreeUri, ignoreCase = false)
+                    ) {
+                        failedCount++
+                        failureDetails.add("${item.sourceFileName}: ปฏิเสธการลบไฟล์ใน CBZ Converter Path")
+                        continue
+                    }
 
-                // Step A: Re-verify destination CBZ exists and opens with exact matching content fingerprint
-                val dstFp = ContentFingerprintEngine.computeFingerprint(
-                    context = context,
-                    docUri = destUri,
-                    fileType = LibraryFileType.CBZ,
-                    tempDir = tempDir,
-                )
-                if (dstFp == null) {
-                    failedCount++
-                    failureDetails.add("${item.sourceFileName}: ไฟล์ CBZ ปลายทางหายไปหรือเปิดอ่านไม่ได้แล้ว")
-                    continue
-                }
+                    // Step A: Re-verify destination CBZ exists and opens with exact matching content fingerprint
+                    val dstFp = ContentFingerprintEngine.computeFingerprint(
+                        context = context,
+                        docUri = destUri,
+                        fileType = LibraryFileType.CBZ,
+                        tempDir = tempDir,
+                    )
+                    if (dstFp == null) {
+                        failedCount++
+                        failureDetails.add("${item.sourceFileName}: ไฟล์ CBZ ปลายทางหายไปหรือเปิดอ่านไม่ได้แล้ว")
+                        continue
+                    }
 
-                // Step B: Re-verify source file content fingerprint still matches destination
-                val srcFp = ContentFingerprintEngine.computeFingerprint(
-                    context = context,
-                    docUri = item.sourceUri,
-                    fileType = item.sourceFileType,
-                    tempDir = tempDir,
-                )
-                if (srcFp == null) {
-                    failedCount++
-                    failureDetails.add("${item.sourceFileName}: ไม่สามารถอ่านไฟล์ต้นทางเพื่อยืนยันซ้ำได้")
-                    continue
-                }
+                    // Step B: Re-verify source file content fingerprint still matches destination
+                    val srcFp = ContentFingerprintEngine.computeFingerprint(
+                        context = context,
+                        docUri = item.sourceUri,
+                        fileType = item.sourceFileType,
+                        tempDir = tempDir,
+                    )
+                    if (srcFp == null) {
+                        failedCount++
+                        failureDetails.add("${item.sourceFileName}: ไม่สามารถอ่านไฟล์ต้นทางเพื่อยืนยันซ้ำได้")
+                        continue
+                    }
 
-                val recheck = ContentFingerprintEngine.compareFingerprints(srcFp, dstFp)
-                if (recheck.classification != MatchClassification.EXACT_MATCH) {
-                    failedCount++
-                    failureDetails.add("${item.sourceFileName}: ยกเลิกการลบเพราะเนื้อหาไม่ตรงกับปลายทาง 100% แล้ว")
-                    continue
-                }
+                    val recheck = ContentFingerprintEngine.compareFingerprints(srcFp, dstFp)
+                    if (recheck.classification != MatchClassification.EXACT_MATCH) {
+                        failedCount++
+                        failureDetails.add("${item.sourceFileName}: ยกเลิกการลบเพราะเนื้อหาไม่ตรงกับปลายทาง 100% แล้ว")
+                        continue
+                    }
 
-                // Step C: Delete ONLY the verified MangaFolder source file
-                val deleted = SafLibrarySaver.deleteSafDocument(context, item.sourceUri)
-                if (deleted) {
-                    deletedCount++
-                    deletedIds.add(item.id)
-                } else {
-                    failedCount++
-                    failureDetails.add("${item.sourceFileName}: ระบบไม่อนุญาตให้ลบไฟล์ต้นทาง")
+                    // Step C: Delete ONLY the verified MangaFolder source file
+                    val deleted = SafLibrarySaver.deleteSafDocument(context, item.sourceUri)
+                    if (deleted) {
+                        deletedCount++
+                        deletedIds.add(item.id)
+                        pcJob?.let {
+                            processCenter?.logEvent(
+                                jobId = it.jobId,
+                                severity = com.example.process.ProcessLogSeverity.SUCCESS,
+                                sourceRef = snapshot.sourceFolderName,
+                                destinationRef = snapshot.destFolderName,
+                                fileName = item.sourceFileName,
+                                description = "Deleted verified duplicate source: ${item.sourceFileName}",
+                                result = "Matched ${item.matchedDestFileName}",
+                            )
+                        }
+                    } else {
+                        failedCount++
+                        failureDetails.add("${item.sourceFileName}: ระบบไม่อนุญาตให้ลบไฟล์ต้นทาง")
+                        pcJob?.let {
+                            processCenter?.logEvent(
+                                jobId = it.jobId,
+                                severity = com.example.process.ProcessLogSeverity.ERROR,
+                                sourceRef = snapshot.sourceFolderName,
+                                fileName = item.sourceFileName,
+                                description = "Failed to delete source: ${item.sourceFileName}",
+                                result = "SAF delete denied",
+                            )
+                        }
+                    }
                 }
+                pcJob?.let {
+                    processCenter?.completeJob(
+                        jobId = it.jobId,
+                        finalStatus = when {
+                            failedCount > 0 && deletedCount == 0 -> com.example.process.ProcessJobStatus.FAILED
+                            failedCount > 0 -> com.example.process.ProcessJobStatus.COMPLETED_WITH_WARNINGS
+                            else -> com.example.process.ProcessJobStatus.COMPLETED
+                        },
+                        completedItems = deletedCount,
+                        totalItems = targets.size,
+                        failedItems = failedCount,
+                        summaryMessage = "Compare & Delete: $deletedCount deleted, $failedCount failed",
+                    )
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                pcJob?.let {
+                    processCenter?.completeJob(
+                        jobId = it.jobId,
+                        finalStatus = com.example.process.ProcessJobStatus.CANCELLED,
+                        completedItems = deletedCount,
+                        totalItems = targets.size,
+                        failedItems = failedCount,
+                        summaryMessage = "Compare & Delete cancelled",
+                    )
+                }
+                throw e
             }
 
             _state.update { cur ->

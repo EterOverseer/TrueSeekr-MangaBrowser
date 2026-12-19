@@ -99,6 +99,7 @@ class ReFixCoordinator(
     private val repository: BrowserRepository,
     private val onNotify: (String) -> Unit,
     private val onCompleted: () -> Unit,
+    private val processCenter: com.example.process.GlobalProcessCenter? = null,
 ) {
     private val _state = MutableStateFlow(ReFixUiState())
     val state: StateFlow<ReFixUiState> = _state.asStateFlow()
@@ -251,9 +252,27 @@ class ReFixCoordinator(
                 var totalPdfPagesConverted = 0
                 var totalDeletedFolders = 0
 
+                val pcJob = processCenter?.startJobOrNull(
+                    com.example.process.JobSubmissionRequest(
+                        type = com.example.process.ProcessJobType.RE_FIX,
+                        displayName = "Re-Fix (${folders.size} folders)",
+                        sourceLocation = cur.excluderDisplay,
+                        destinationLocation = cur.outputDisplay,
+                        totalItems = folders.size,
+                        supportsPause = true,
+                        isDestructive = deleteAfterVerified,
+                        dedupeKey = "refix_batch_${excluderUriStr.hashCode()}",
+                        resourceKeys = folders.map { it.id }.toSet(),
+                        onCancelRequested = { cancelRequested = true },
+                    ),
+                )
+
                 try {
                     for ((idx, topFolder) in folders.withIndex()) {
-                        if (cancelRequested || MangaBackgroundWorkCoordinator.isCancelRequested(jobId)) {
+                        pcJob?.let { processCenter?.awaitIfPaused(it.jobId) }
+                        if (cancelRequested || MangaBackgroundWorkCoordinator.isCancelRequested(jobId) ||
+                            (pcJob != null && processCenter?.isCancelRequested(pcJob.jobId) == true)
+                        ) {
                             cancelRequested = true
                             break
                         }
@@ -272,6 +291,16 @@ class ReFixCoordinator(
                             total = folders.size,
                             currentLabel = topFolder.folderName,
                         )
+                        pcJob?.let {
+                            processCenter?.updateProgress(
+                                jobId = it.jobId,
+                                completedItems = totalSucceeded,
+                                failedItems = totalFailed,
+                                totalItems = folders.size,
+                                currentStage = "Recovering folder",
+                                currentFile = topFolder.folderName,
+                            )
+                        }
 
                         val folderWorkDir = File(workRoot, "folder_$idx").apply { mkdirs() }
                         val res = try {
@@ -298,8 +327,29 @@ class ReFixCoordinator(
                         allResults.add(res)
                         if (res.status == ReFixFolderStatus.SUCCEEDED_VERIFIED) {
                             totalSucceeded++
+                            pcJob?.let {
+                                processCenter?.logEvent(
+                                    jobId = it.jobId,
+                                    severity = com.example.process.ProcessLogSeverity.SUCCESS,
+                                    sourceRef = cur.excluderDisplay,
+                                    destinationRef = res.outputPath,
+                                    fileName = topFolder.folderName,
+                                    description = "Re-Fix verified: ${topFolder.folderName}",
+                                    result = "Recovered ${res.imagesRecoveredCount} img / ${res.pdfPagesConvertedCount} pdf",
+                                )
+                            }
                         } else {
                             totalFailed++
+                            pcJob?.let {
+                                processCenter?.logEvent(
+                                    jobId = it.jobId,
+                                    severity = com.example.process.ProcessLogSeverity.ERROR,
+                                    sourceRef = cur.excluderDisplay,
+                                    fileName = topFolder.folderName,
+                                    description = "Re-Fix failed: ${topFolder.folderName}",
+                                    result = res.failureReason,
+                                )
+                            }
                         }
                         totalUnreadable += res.unreadableFilesCount
                         totalImagesRecovered += res.imagesRecoveredCount
@@ -319,6 +369,33 @@ class ReFixCoordinator(
                             )
                         }
                     }
+                    pcJob?.let {
+                        processCenter?.completeJob(
+                            jobId = it.jobId,
+                            finalStatus = when {
+                                cancelRequested -> com.example.process.ProcessJobStatus.CANCELLED
+                                totalFailed > 0 && totalSucceeded == 0 -> com.example.process.ProcessJobStatus.FAILED
+                                totalFailed > 0 -> com.example.process.ProcessJobStatus.COMPLETED_WITH_WARNINGS
+                                else -> com.example.process.ProcessJobStatus.COMPLETED
+                            },
+                            completedItems = totalSucceeded,
+                            totalItems = folders.size,
+                            failedItems = totalFailed,
+                            summaryMessage = "Re-Fix: $totalSucceeded succeeded, $totalFailed failed",
+                        )
+                    }
+                } catch (e: CancellationException) {
+                    pcJob?.let {
+                        processCenter?.completeJob(
+                            jobId = it.jobId,
+                            finalStatus = com.example.process.ProcessJobStatus.CANCELLED,
+                            completedItems = totalSucceeded,
+                            totalItems = folders.size,
+                            failedItems = totalFailed,
+                            summaryMessage = "Re-Fix cancelled",
+                        )
+                    }
+                    throw e
                 } finally {
                     MangaBackgroundWorkCoordinator.releaseJob(context, jobId)
                     workRoot.deleteRecursively()

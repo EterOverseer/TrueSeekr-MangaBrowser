@@ -101,6 +101,7 @@ class SeriesMoveCasCoordinator(
     private val repository: BrowserRepository,
     private val onNotify: (String) -> Unit,
     private val onBatchCompleted: () -> Unit,
+    private val processCenter: com.example.process.GlobalProcessCenter? = null,
 ) {
     private val _state = MutableStateFlow(SeriesMoveCasUiState())
     val state: StateFlow<SeriesMoveCasUiState> = _state.asStateFlow()
@@ -318,84 +319,174 @@ class SeriesMoveCasCoordinator(
             var stickyConflictAction: BatchConflictAction? = null
             var cancelled = false
             tempDir.mkdirs()
+            val jobType = if (operationLabel.contains("CAS", ignoreCase = true) ||
+                operationLabel.contains("Create As Series", ignoreCase = true)
+            ) {
+                com.example.process.ProcessJobType.CAS
+            } else {
+                com.example.process.ProcessJobType.MOVE
+            }
+            val pcJob = processCenter?.startJobOrNull(
+                com.example.process.JobSubmissionRequest(
+                    type = jobType,
+                    displayName = "$operationLabel → $destSeriesDisplayName (${chapters.size})",
+                    sourceLocation = chapters.firstOrNull()?.seriesFolder.orEmpty(),
+                    destinationLocation = destSeriesDisplayName,
+                    totalItems = chapters.size,
+                    supportsPause = true,
+                    isDestructive = false,
+                    dedupeKey = "${jobType.id}_${destFolderName.lowercase()}",
+                    resourceKeys = chapters.map { it.documentUri.toString() }.toSet(),
+                    onCancelRequested = {
+                        cancelled = true
+                        conflictDeferred?.complete(BatchConflictAction.CANCEL to true)
+                    },
+                ),
+            )
 
-            for ((idx, chapter) in chapters.withIndex()) {
-                if (cancelled) {
-                    skipped++
-                    continue
-                }
-                _state.update {
-                    it.copy(
-                        progressCurrent = idx + 1,
-                        progressText = "กำลังดำเนินการ (${idx + 1}/${chapters.size}): ${chapter.fileName}",
-                    )
-                }
-                if (!chapter.isCbz) {
-                    skipped++
-                    continue
-                }
-
-                val rootTreeUri = Uri.parse(destRootTreeUri)
-                var targetFileName = chapter.fileName
-                val existingConflict = withContext(Dispatchers.IO) {
-                    findChildDocIgnoreCase(rootTreeUri, destFolderDocUri, targetFileName)
-                }
-
-                if (existingConflict != null && existingConflict.first != chapter.documentUri) {
-                    val chosenAction = stickyConflictAction ?: run {
-                        val existingNames = withContext(Dispatchers.IO) {
-                            listChildNamesLower(rootTreeUri, destFolderDocUri)
-                        }
-                        val suggested = buildUniqueConflictFileName(targetFileName, existingNames)
-                        val deferred = CompletableDeferred<Pair<BatchConflictAction, Boolean>>()
-                        conflictDeferred = deferred
-                        _state.update {
-                            it.copy(
-                                activeConflict = BatchConflictPrompt(
-                                    fileName = targetFileName,
-                                    destinationSeriesName = destSeriesDisplayName,
-                                    suggestedRename = suggested,
-                                ),
-                            )
-                        }
-                        val (action, applyAll) = deferred.await()
-                        if (applyAll) stickyConflictAction = action
-                        action
+            try {
+                for ((idx, chapter) in chapters.withIndex()) {
+                    pcJob?.let { processCenter?.awaitIfPaused(it.jobId) }
+                    if (cancelled || (pcJob != null && processCenter?.isCancelRequested(pcJob.jobId) == true)) {
+                        cancelled = true
+                        skipped++
+                        continue
+                    }
+                    _state.update {
+                        it.copy(
+                            progressCurrent = idx + 1,
+                            progressText = "กำลังดำเนินการ (${idx + 1}/${chapters.size}): ${chapter.fileName}",
+                        )
+                    }
+                    pcJob?.let {
+                        processCenter?.updateProgress(
+                            jobId = it.jobId,
+                            completedItems = succeeded,
+                            failedItems = failed,
+                            skippedItems = skipped,
+                            totalItems = chapters.size,
+                            currentStage = operationLabel,
+                            currentFile = chapter.fileName,
+                        )
+                    }
+                    if (!chapter.isCbz) {
+                        skipped++
+                        continue
                     }
 
-                    when (chosenAction) {
-                        BatchConflictAction.CANCEL -> {
-                            cancelled = true
-                            skipped++
-                            continue
-                        }
-                        BatchConflictAction.SKIP -> {
-                            skipped++
-                            continue
-                        }
-                        BatchConflictAction.RENAME -> {
+                    val rootTreeUri = Uri.parse(destRootTreeUri)
+                    var targetFileName = chapter.fileName
+                    val existingConflict = withContext(Dispatchers.IO) {
+                        findChildDocIgnoreCase(rootTreeUri, destFolderDocUri, targetFileName)
+                    }
+
+                    if (existingConflict != null && existingConflict.first != chapter.documentUri) {
+                        val chosenAction = stickyConflictAction ?: run {
                             val existingNames = withContext(Dispatchers.IO) {
                                 listChildNamesLower(rootTreeUri, destFolderDocUri)
                             }
-                            targetFileName = buildUniqueConflictFileName(targetFileName, existingNames)
+                            val suggested = buildUniqueConflictFileName(targetFileName, existingNames)
+                            val deferred = CompletableDeferred<Pair<BatchConflictAction, Boolean>>()
+                            conflictDeferred = deferred
+                            _state.update {
+                                it.copy(
+                                    activeConflict = BatchConflictPrompt(
+                                        fileName = targetFileName,
+                                        destinationSeriesName = destSeriesDisplayName,
+                                        suggestedRename = suggested,
+                                    ),
+                                )
+                            }
+                            val (action, applyAll) = deferred.await()
+                            if (applyAll) stickyConflictAction = action
+                            action
+                        }
+
+                        when (chosenAction) {
+                            BatchConflictAction.CANCEL -> {
+                                cancelled = true
+                                skipped++
+                                continue
+                            }
+                            BatchConflictAction.SKIP -> {
+                                skipped++
+                                continue
+                            }
+                            BatchConflictAction.RENAME -> {
+                                val existingNames = withContext(Dispatchers.IO) {
+                                    listChildNamesLower(rootTreeUri, destFolderDocUri)
+                                }
+                                targetFileName = buildUniqueConflictFileName(targetFileName, existingNames)
+                            }
+                        }
+                    }
+
+                    val errorMsg = rebuildVerifyAndMoveSingleCbz(
+                        chapter = chapter,
+                        destRootTreeUri = destRootTreeUri,
+                        destFolderDocUri = destFolderDocUri,
+                        destSeriesDisplayName = destSeriesDisplayName,
+                        targetFileName = targetFileName,
+                        inPlaceSameDocument = existingConflict?.first == chapter.documentUri,
+                    )
+                    if (errorMsg == null) {
+                        succeeded++
+                        pcJob?.let {
+                            processCenter?.logEvent(
+                                jobId = it.jobId,
+                                severity = com.example.process.ProcessLogSeverity.SUCCESS,
+                                sourceRef = chapter.seriesFolder,
+                                destinationRef = destSeriesDisplayName,
+                                fileName = targetFileName,
+                                description = "$operationLabel verified: $targetFileName",
+                                result = "Moved & updated ComicInfo <Series>",
+                            )
+                        }
+                    } else {
+                        failed++
+                        failureDetails.add("${chapter.fileName}: $errorMsg")
+                        pcJob?.let {
+                            processCenter?.logEvent(
+                                jobId = it.jobId,
+                                severity = com.example.process.ProcessLogSeverity.ERROR,
+                                sourceRef = chapter.seriesFolder,
+                                destinationRef = destSeriesDisplayName,
+                                fileName = chapter.fileName,
+                                description = "$operationLabel failed: ${chapter.fileName}",
+                                result = errorMsg,
+                            )
                         }
                     }
                 }
-
-                val errorMsg = rebuildVerifyAndMoveSingleCbz(
-                    chapter = chapter,
-                    destRootTreeUri = destRootTreeUri,
-                    destFolderDocUri = destFolderDocUri,
-                    destSeriesDisplayName = destSeriesDisplayName,
-                    targetFileName = targetFileName,
-                    inPlaceSameDocument = existingConflict?.first == chapter.documentUri,
-                )
-                if (errorMsg == null) {
-                    succeeded++
-                } else {
-                    failed++
-                    failureDetails.add("${chapter.fileName}: $errorMsg")
+                pcJob?.let {
+                    processCenter?.completeJob(
+                        jobId = it.jobId,
+                        finalStatus = when {
+                            cancelled -> com.example.process.ProcessJobStatus.CANCELLED
+                            failed > 0 && succeeded == 0 -> com.example.process.ProcessJobStatus.FAILED
+                            failed > 0 -> com.example.process.ProcessJobStatus.COMPLETED_WITH_WARNINGS
+                            else -> com.example.process.ProcessJobStatus.COMPLETED
+                        },
+                        completedItems = succeeded,
+                        totalItems = chapters.size,
+                        failedItems = failed,
+                        skippedItems = skipped,
+                        summaryMessage = "$operationLabel: $succeeded ok, $skipped skipped, $failed failed",
+                    )
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                pcJob?.let {
+                    processCenter?.completeJob(
+                        jobId = it.jobId,
+                        finalStatus = com.example.process.ProcessJobStatus.CANCELLED,
+                        completedItems = succeeded,
+                        totalItems = chapters.size,
+                        failedItems = failed,
+                        skippedItems = skipped,
+                        summaryMessage = "$operationLabel cancelled",
+                    )
+                }
+                throw e
             }
 
             _state.update {

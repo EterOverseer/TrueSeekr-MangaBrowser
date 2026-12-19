@@ -76,6 +76,7 @@ class CbzReformatCoordinator(
     private val onNotify: (String) -> Unit,
     private val onRequestOutputFolderPicker: () -> Unit,
     private val onReformatCompleted: () -> Unit,
+    private val processCenter: com.example.process.GlobalProcessCenter? = null,
 ) {
     private val _state = MutableStateFlow(CbzReformatUiState())
     val state: StateFlow<CbzReformatUiState> = _state.asStateFlow()
@@ -285,10 +286,25 @@ class CbzReformatCoordinator(
             // Map of folder Uri -> depth in tree (only ancestors of files actually moved away)
             val touchedFoldersByDepth = linkedMapOf<Uri, Int>()
             var stoppedEarly = false
+            val pcJob = processCenter?.startJobOrNull(
+                com.example.process.JobSubmissionRequest(
+                    type = com.example.process.ProcessJobType.RE_FORMATTED,
+                    displayName = "CBZ Re-Formatted (${selectedItems.size})",
+                    sourceLocation = snapshot.targetFolderDisplay,
+                    destinationLocation = snapshot.targetFolderDisplay,
+                    totalItems = selectedItems.size,
+                    supportsPause = true,
+                    isDestructive = true,
+                    dedupeKey = "cbz_reformat_${outputUriString.hashCode()}",
+                    resourceKeys = selectedItems.map { it.safEntry.documentUri.toString() }.toSet(),
+                    onCancelRequested = { requestStopAfterCurrentFile() },
+                ),
+            )
 
             try {
                 for ((idx, entry) in selectedItems.withIndex()) {
-                    if (stopAfterCurrentFlag) {
+                    pcJob?.let { processCenter?.awaitIfPaused(it.jobId) }
+                    if (stopAfterCurrentFlag || (pcJob != null && processCenter?.isCancelRequested(pcJob.jobId) == true)) {
                         stoppedEarly = true
                         for (remIdx in idx until selectedItems.size) {
                             val rem = selectedItems[remIdx]
@@ -308,6 +324,17 @@ class CbzReformatCoordinator(
                         it.copy(
                             processedCount = idx,
                             currentFileLabel = entry.plan.input.relativePath,
+                        )
+                    }
+                    pcJob?.let {
+                        processCenter?.updateProgress(
+                            jobId = it.jobId,
+                            completedItems = moved.size,
+                            failedItems = failed.size,
+                            skippedItems = skipped.size,
+                            totalItems = selectedItems.size,
+                            currentStage = "Reformatting",
+                            currentFile = entry.plan.input.relativePath,
                         )
                     }
 
@@ -485,6 +512,34 @@ class CbzReformatCoordinator(
                         emptyFoldersDeletedCount = deletedEmptyCount,
                     )
                 }
+                pcJob?.let {
+                    processCenter?.completeJob(
+                        jobId = it.jobId,
+                        finalStatus = when {
+                            stoppedEarly -> com.example.process.ProcessJobStatus.CANCELLED
+                            failed.isNotEmpty() -> com.example.process.ProcessJobStatus.COMPLETED_WITH_WARNINGS
+                            else -> com.example.process.ProcessJobStatus.COMPLETED
+                        },
+                        completedItems = moved.size,
+                        totalItems = selectedItems.size,
+                        failedItems = failed.size,
+                        skippedItems = skipped.size,
+                        summaryMessage = "Re-Formatted: ${moved.size} moved, ${skipped.size} skipped, ${failed.size} failed",
+                    )
+                }
+            } catch (e: CancellationException) {
+                pcJob?.let {
+                    processCenter?.completeJob(
+                        jobId = it.jobId,
+                        finalStatus = com.example.process.ProcessJobStatus.CANCELLED,
+                        completedItems = moved.size,
+                        totalItems = selectedItems.size,
+                        failedItems = failed.size,
+                        skippedItems = skipped.size,
+                        summaryMessage = "CBZ Re-Formatted cancelled",
+                    )
+                }
+                throw e
             } finally {
                 workRoot.deleteRecursively()
             }

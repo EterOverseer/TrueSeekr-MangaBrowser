@@ -231,4 +231,96 @@ interface CustomBlockRuleDao {
     suspend fun clearAll()
 }
 
+@Dao
+interface ProcessJobDao {
+    @Query("SELECT * FROM process_jobs ORDER BY createdAtUtcMs DESC LIMIT 300")
+    fun observeAll(): Flow<List<ProcessJobEntity>>
+
+    @Query("SELECT * FROM process_jobs ORDER BY createdAtUtcMs DESC")
+    suspend fun getAllOnce(): List<ProcessJobEntity>
+
+    @Query("SELECT * FROM process_jobs WHERE jobId = :jobId LIMIT 1")
+    suspend fun getById(jobId: String): ProcessJobEntity?
+
+    @Query(
+        """
+        SELECT * FROM process_jobs
+        WHERE status IN ('QUEUED', 'RUNNING', 'PAUSE_REQUESTED', 'PAUSED', 'CANCEL_REQUESTED', 'CANCELLING')
+        ORDER BY createdAtUtcMs ASC
+        """,
+    )
+    suspend fun getUnfinishedOnce(): List<ProcessJobEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(job: ProcessJobEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(jobs: List<ProcessJobEntity>)
+
+    @Query("DELETE FROM process_jobs WHERE jobId = :jobId")
+    suspend fun deleteById(jobId: String)
+
+    @Query(
+        """
+        DELETE FROM process_jobs
+        WHERE status IN ('COMPLETED', 'COMPLETED_WITH_WARNINGS', 'FAILED', 'CANCELLED')
+          AND completedAtUtcMs > 0
+          AND completedAtUtcMs < :cutoffUtcMs
+        """,
+    )
+    suspend fun pruneFinishedOlderThan(cutoffUtcMs: Long): Int
+
+    @Query(
+        """
+        DELETE FROM process_jobs
+        WHERE status IN ('COMPLETED', 'COMPLETED_WITH_WARNINGS', 'FAILED', 'CANCELLED')
+        """,
+    )
+    suspend fun clearFinished(): Int
+}
+
+@Dao
+interface ProcessActivityLogDao {
+    @Query("SELECT * FROM process_activity_logs ORDER BY timestampUtcMs DESC, id DESC LIMIT 1000")
+    fun observeRecent(): Flow<List<ProcessActivityLogEntity>>
+
+    @Query("SELECT * FROM process_activity_logs WHERE jobId = :jobId ORDER BY timestampUtcMs ASC, id ASC")
+    fun observeByJobId(jobId: String): Flow<List<ProcessActivityLogEntity>>
+
+    @Query("SELECT * FROM process_activity_logs ORDER BY timestampUtcMs DESC, id DESC LIMIT :limit")
+    suspend fun getRecentOnce(limit: Int = 2000): List<ProcessActivityLogEntity>
+
+    @Query("SELECT * FROM process_activity_logs WHERE jobId = :jobId ORDER BY timestampUtcMs ASC, id ASC")
+    suspend fun getByJobIdOnce(jobId: String): List<ProcessActivityLogEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(log: ProcessActivityLogEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(logs: List<ProcessActivityLogEntity>)
+
+    @Query(
+        """
+        DELETE FROM process_activity_logs
+        WHERE timestampUtcMs < :cutoffUtcMs
+          AND jobId NOT IN (
+              SELECT jobId FROM process_jobs
+              WHERE status IN ('QUEUED', 'RUNNING', 'PAUSE_REQUESTED', 'PAUSED', 'CANCEL_REQUESTED', 'CANCELLING', 'NEEDS_ATTENTION')
+          )
+        """,
+    )
+    suspend fun deleteOlderThanPreservingUnfinished(cutoffUtcMs: Long): Int
+
+    @Query(
+        """
+        DELETE FROM process_activity_logs
+        WHERE jobId NOT IN (
+            SELECT jobId FROM process_jobs
+            WHERE status IN ('QUEUED', 'RUNNING', 'PAUSE_REQUESTED', 'PAUSED', 'CANCEL_REQUESTED', 'CANCELLING', 'NEEDS_ATTENTION')
+        )
+        """,
+    )
+    suspend fun clearFinishedLogs(): Int
+}
+
 

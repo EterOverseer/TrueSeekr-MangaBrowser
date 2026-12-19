@@ -58,7 +58,39 @@ object MangaBackgroundWorkCoordinator {
     @Volatile
     private var cancelListener: (() -> Unit)? = null
 
-    fun isAnyJobRunning(): Boolean = synchronized(lock) { _activeJob.value != null }
+    @Volatile
+    private var processCenterSummary: com.example.process.ProcessCenterNotificationSummary? = null
+
+    @Volatile
+    private var processCenterCancelListener: ((String) -> Unit)? = null
+
+    fun syncFromProcessCenter(
+        context: Context,
+        summary: com.example.process.ProcessCenterNotificationSummary,
+        onCancelPrimaryJob: ((String) -> Unit)? = null,
+    ) {
+        val shouldStart: Boolean
+        val shouldStop: Boolean
+        synchronized(lock) {
+            processCenterSummary = summary
+            processCenterCancelListener = onCancelPrimaryJob
+            val hasLegacy = _activeJob.value != null
+            shouldStart = summary.hasActiveJobs || hasLegacy
+            shouldStop = !summary.hasActiveJobs && !hasLegacy
+        }
+        if (shouldStart) {
+            MangaBackgroundWorkService.startOrUpdate(context)
+        } else if (shouldStop) {
+            MangaBackgroundWorkService.stop(context)
+        }
+    }
+
+    internal fun currentProcessCenterSummary(): com.example.process.ProcessCenterNotificationSummary? =
+        synchronized(lock) { processCenterSummary }
+
+    fun isAnyJobRunning(): Boolean = synchronized(lock) {
+        _activeJob.value != null || (processCenterSummary?.hasActiveJobs == true)
+    }
 
     fun tryAcquireJob(
         context: Context,
@@ -112,12 +144,22 @@ object MangaBackgroundWorkCoordinator {
     }
 
     fun requestCancel() {
-        val listener = synchronized(lock) {
-            val cur = _activeJob.value ?: return
-            _activeJob.value = cur.copy(cancelRequested = true)
-            cancelListener
+        val legacyListener: (() -> Unit)?
+        val pcJobId: String?
+        val pcCancel: ((String) -> Unit)?
+        synchronized(lock) {
+            val cur = _activeJob.value
+            if (cur != null) {
+                _activeJob.value = cur.copy(cancelRequested = true)
+            }
+            legacyListener = cancelListener
+            pcJobId = processCenterSummary?.takeIf { it.hasActiveJobs }?.primaryJobId
+            pcCancel = processCenterCancelListener
         }
-        listener?.invoke()
+        legacyListener?.invoke()
+        if (!pcJobId.isNullOrBlank() && pcCancel != null) {
+            pcCancel(pcJobId)
+        }
     }
 
     fun isCancelRequested(jobId: String): Boolean = synchronized(lock) {
@@ -126,17 +168,17 @@ object MangaBackgroundWorkCoordinator {
     }
 
     fun releaseJob(context: Context, jobId: String) {
-        var released = false
+        var shouldStop = false
         synchronized(lock) {
             val cur = _activeJob.value
             if (cur != null && cur.jobId == jobId) {
                 _activeJob.value = null
                 cancelListener = null
                 clearCheckpointLocked(context)
-                released = true
+                shouldStop = processCenterSummary?.hasActiveJobs != true
             }
         }
-        if (released) {
+        if (shouldStop) {
             MangaBackgroundWorkService.stop(context)
         }
     }
@@ -189,9 +231,8 @@ class MangaBackgroundWorkService : Service() {
         when (intent?.action) {
             ACTION_CANCEL -> {
                 MangaBackgroundWorkCoordinator.requestCancel()
-                val status = MangaBackgroundWorkCoordinator.activeJob.value
-                if (status != null) {
-                    val notification = buildNotification(status)
+                val notification = buildCurrentNotification()
+                if (notification != null) {
                     promoteForeground(notification)
                 }
             }
@@ -202,17 +243,79 @@ class MangaBackgroundWorkService : Service() {
             }
 
             else -> {
-                val status = MangaBackgroundWorkCoordinator.activeJob.value
-                if (status == null) {
+                val notification = buildCurrentNotification()
+                if (notification == null) {
                     ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
                     stopSelf()
                 } else {
-                    val notification = buildNotification(status)
                     promoteForeground(notification)
                 }
             }
         }
         return START_NOT_STICKY
+    }
+
+    private fun buildCurrentNotification(): Notification? {
+        val pc = MangaBackgroundWorkCoordinator.currentProcessCenterSummary()
+        if (pc != null && pc.hasActiveJobs) {
+            return buildProcessCenterNotification(pc)
+        }
+        val legacy = MangaBackgroundWorkCoordinator.activeJob.value
+        return legacy?.let { buildNotification(it) }
+    }
+
+    private fun buildProcessCenterNotification(
+        summary: com.example.process.ProcessCenterNotificationSummary,
+    ): Notification {
+        ensureNotificationChannel(this)
+        val openIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val contentPendingIntent = PendingIntent.getActivity(
+            this,
+            1001,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val cancelIntent = Intent(this, MangaBackgroundWorkService::class.java).apply {
+            action = ACTION_CANCEL
+        }
+        val cancelPendingIntent = PendingIntent.getService(
+            this,
+            1002,
+            cancelIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val title = if (summary.activeCount > 1) {
+            "${summary.activeCount} active tasks • ${summary.primaryTitle}"
+        } else {
+            summary.primaryTitle.ifBlank { getString(R.string.app_name) }
+        }
+        val contentText = when {
+            summary.stageOrFile.isNotBlank() && summary.progressPercent != null ->
+                "${summary.progressPercent}% • ${summary.stageOrFile}"
+            summary.stageOrFile.isNotBlank() -> summary.stageOrFile
+            summary.progressPercent != null -> "${summary.progressPercent}%"
+            else -> "Running in background"
+        }
+        val max = 100
+        val progress = summary.progressPercent?.coerceIn(0, 100) ?: 0
+        val indeterminate = summary.progressPercent == null
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(title)
+            .setContentText(contentText)
+            .setOnlyAlertOnce(true)
+            .setOngoing(true)
+            .setContentIntent(contentPendingIntent)
+            .setProgress(max, progress, indeterminate)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .addAction(
+                android.R.drawable.ic_menu_close_clear_cancel,
+                getString(R.string.bg_work_cancel_action),
+                cancelPendingIntent,
+            )
+            .build()
     }
 
     private fun promoteForeground(notification: Notification) {

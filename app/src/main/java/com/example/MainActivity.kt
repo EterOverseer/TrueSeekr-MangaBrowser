@@ -162,6 +162,7 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
     val seriesMoveCasState by viewModel.seriesMoveCasState.collectAsStateWithLifecycle()
     val adFilterState by viewModel.adFilterState.collectAsStateWithLifecycle()
     val customBlockRules by viewModel.customBlockRules.collectAsStateWithLifecycle()
+    val processCenterState by viewModel.processCenterState.collectAsStateWithLifecycle()
     val longPressTarget by viewModel.longPressTarget.collectAsStateWithLifecycle()
     val directoryDialogState by viewModel.directoryDialogState.collectAsStateWithLifecycle()
     val pendingImportConfirmation by viewModel.pendingImportConfirmation.collectAsStateWithLifecycle()
@@ -200,6 +201,14 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
     ) { exportUri ->
         if (exportUri != null) {
             viewModel.onBackupExportUriPicked(exportUri)
+        }
+    }
+
+    val processLogExportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/plain"),
+    ) { exportUri ->
+        if (exportUri != null) {
+            viewModel.onProcessLogsExportUriPicked(exportUri)
         }
     }
 
@@ -309,6 +318,13 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
                 is BrowserUiEvent.LaunchBackupExportPicker -> {
                     try {
                         backupExportLauncher.launch(event.suggestedFileName)
+                    } catch (_: Exception) {
+                    }
+                }
+
+                is BrowserUiEvent.LaunchProcessLogExportPicker -> {
+                    try {
+                        processLogExportLauncher.launch(event.suggestedFileName)
                     } catch (_: Exception) {
                     }
                 }
@@ -662,6 +678,15 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
             onClearCookies = { viewModel.clearCookies() },
             onClearAllData = { viewModel.clearAllBrowsingData() },
             onDismiss = { viewModel.closeSheet() },
+            onOpenProcessCenter = { viewModel.processCenter.expandPanel() },
+            onToggleProcessCenterEnabled = { viewModel.setProcessCenterEnabled(it) },
+            onToggleProcessCenterIdleCapsule = { viewModel.setProcessCenterShowCapsuleWhenIdle(it) },
+            onToggleProcessCenterGlassStyle = { viewModel.setProcessCenterGlassStyle(it) },
+            onToggleProcessCenterCompactRows = { viewModel.setProcessCenterCompactRows(it) },
+            onToggleProcessCenterAutoCollapse = { viewModel.setProcessCenterAutoCollapseOnComplete(it) },
+            onToggleProcessCenterCompletedCount = { viewModel.setProcessCenterShowCompletedInCapsule(it) },
+            onToggleProcessCenterAnimations = { viewModel.setProcessCenterAnimationsEnabled(it) },
+            onSetProcessCenterRetentionDays = { viewModel.setProcessCenterLogRetentionDays(it) },
         )
 
         BrowserSheet.CUSTOM_LAYOUT -> CustomLayoutScreen(
@@ -1055,4 +1080,14 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
             onContinueLimited = { viewModel.dismissInitialSetupAllowLimited() },
         )
     }
+
+    com.example.ui.components.GlobalProcessCenterOverlay(
+        processCenter = viewModel.processCenter,
+        state = processCenterState,
+        settings = state.settings,
+        suppressCapsuleInReader = readerState.isOpen,
+        onRequestExportLogs = { viewModel.requestExportProcessLogs() },
+        onClearFinishedLogs = { viewModel.clearFinishedProcessLogs() },
+        onClearFinishedHistory = { viewModel.clearFinishedProcessHistory() },
+    )
 }

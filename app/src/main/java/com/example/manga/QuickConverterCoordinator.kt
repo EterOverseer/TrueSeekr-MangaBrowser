@@ -167,6 +167,7 @@ class QuickConverterCoordinator(
     private val repository: BrowserRepository,
     private val onNotify: (String) -> Unit,
     private val onBatchCompleted: () -> Unit,
+    private val processCenter: com.example.process.GlobalProcessCenter? = null,
 ) {
     private val _state = MutableStateFlow(QuickConverterUiState())
     val state: StateFlow<QuickConverterUiState> = _state.asStateFlow()
@@ -574,9 +575,30 @@ class QuickConverterCoordinator(
             val processedByFolder = HashMap<String, Int>()
             var deletedSources = 0
 
+            val pcJob = processCenter?.startJobOrNull(
+                com.example.process.JobSubmissionRequest(
+                    type = com.example.process.ProcessJobType.CBZ_CONVERSION,
+                    displayName = "Quick Converter (${selectedItems.size})",
+                    sourceLocation = initialFolders.joinToString(", ") { it.folderName },
+                    destinationLocation = SafLibrarySaver.formatTreeDisplayName(context, outputTreeUriString),
+                    totalItems = selectedItems.size,
+                    supportsPause = true,
+                    isDestructive = deleteSourceAfterVerified,
+                    dedupeKey = "quick_converter_batch",
+                    resourceKeys = selectedItems.map { it.documentUri.toString() }.toSet(),
+                    onCancelRequested = {
+                        cancelRequested = true
+                        MangaBackgroundWorkCoordinator.requestCancel()
+                    },
+                ),
+            )
+
             try {
                 for ((index, item) in selectedItems.withIndex()) {
-                    if (cancelRequested || MangaBackgroundWorkCoordinator.isCancelRequested(jobId)) {
+                    pcJob?.let { processCenter?.awaitIfPaused(it.jobId) }
+                    if (cancelRequested || MangaBackgroundWorkCoordinator.isCancelRequested(jobId) ||
+                        (pcJob != null && processCenter?.isCancelRequested(pcJob.jobId) == true)
+                    ) {
                         cancelRequested = true
                         _state.update { it.copy(wasCancelled = true) }
                         break
@@ -601,6 +623,17 @@ class QuickConverterCoordinator(
                         total = selectedItems.size,
                         currentLabel = displaySourceLabel,
                     )
+                    pcJob?.let {
+                        processCenter?.updateProgress(
+                            jobId = it.jobId,
+                            completedItems = converted.size,
+                            failedItems = failed.size,
+                            skippedItems = skipped.size,
+                            totalItems = selectedItems.size,
+                            currentStage = "Converting to CBZ",
+                            currentFile = displaySourceLabel,
+                        )
+                    }
 
                     val targetFileName = MangaMetadataUtils.buildOptionalChapterFileName(
                         series = item.seriesName,
@@ -1234,6 +1267,35 @@ class QuickConverterCoordinator(
                         )
                     }
                 }
+                pcJob?.let {
+                    processCenter?.completeJob(
+                        jobId = it.jobId,
+                        finalStatus = when {
+                            cancelRequested -> com.example.process.ProcessJobStatus.CANCELLED
+                            failed.isNotEmpty() && converted.isEmpty() -> com.example.process.ProcessJobStatus.FAILED
+                            failed.isNotEmpty() -> com.example.process.ProcessJobStatus.COMPLETED_WITH_WARNINGS
+                            else -> com.example.process.ProcessJobStatus.COMPLETED
+                        },
+                        completedItems = converted.size,
+                        totalItems = selectedItems.size,
+                        failedItems = failed.size,
+                        skippedItems = skipped.size,
+                        summaryMessage = "Quick Converter: ${converted.size} converted, ${skipped.size} skipped, ${failed.size} failed",
+                    )
+                }
+            } catch (e: CancellationException) {
+                pcJob?.let {
+                    processCenter?.completeJob(
+                        jobId = it.jobId,
+                        finalStatus = com.example.process.ProcessJobStatus.CANCELLED,
+                        completedItems = converted.size,
+                        totalItems = selectedItems.size,
+                        failedItems = failed.size,
+                        skippedItems = skipped.size,
+                        summaryMessage = "Quick Converter cancelled",
+                    )
+                }
+                throw e
             } finally {
                 MangaBackgroundWorkCoordinator.releaseJob(context, jobId)
                 jobRootDir.deleteRecursively()

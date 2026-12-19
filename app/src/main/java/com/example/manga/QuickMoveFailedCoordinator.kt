@@ -79,6 +79,7 @@ class QuickMoveFailedCoordinator(
     private val repository: BrowserRepository,
     private val onNotify: (String) -> Unit,
     private val onCompleted: () -> Unit,
+    private val processCenter: com.example.process.GlobalProcessCenter? = null,
 ) {
     private val _state = MutableStateFlow(QuickMoveFailedUiState())
     val state: StateFlow<QuickMoveFailedUiState> = _state.asStateFlow()
@@ -215,24 +216,98 @@ class QuickMoveFailedCoordinator(
             var movedCount = 0
             var failedCount = 0
             val failureDetails = mutableListOf<String>()
+            val pcJob = processCenter?.startJobOrNull(
+                com.example.process.JobSubmissionRequest(
+                    type = com.example.process.ProcessJobType.MOVE_FAILED_FILES,
+                    displayName = "Quick Move Failed (${current.failedItems.size})",
+                    sourceLocation = current.scannedDirectoryName,
+                    destinationLocation = current.excluderFolderName,
+                    totalItems = current.failedItems.size,
+                    isDestructive = true,
+                    dedupeKey = "quick_move_failed_${current.scannedTreeUri.hashCode()}",
+                    resourceKeys = current.failedItems.map { it.documentUri.toString() }.toSet(),
+                    onCancelRequested = { moveJob?.cancel() },
+                ),
+            )
 
-            for ((idx, item) in current.failedItems.withIndex()) {
-                _state.update {
-                    it.copy(
-                        progressText = "กำลังย้าย (${idx + 1}/${current.failedItems.size}): ${item.fileName}",
+            try {
+                for ((idx, item) in current.failedItems.withIndex()) {
+                    if (pcJob != null && processCenter?.isCancelRequested(pcJob.jobId) == true) break
+                    _state.update {
+                        it.copy(
+                            progressText = "กำลังย้าย (${idx + 1}/${current.failedItems.size}): ${item.fileName}",
+                        )
+                    }
+                    pcJob?.let {
+                        processCenter?.updateProgress(
+                            jobId = it.jobId,
+                            completedItems = movedCount,
+                            failedItems = failedCount,
+                            totalItems = current.failedItems.size,
+                            currentStage = "Moving failed file",
+                            currentFile = item.fileName,
+                        )
+                    }
+                    val result = moveSingleFailedFileVerified(
+                        item = item,
+                        sourceFolderName = current.scannedDirectoryName,
+                        excluderTreeUri = current.excluderTreeUri,
+                    )
+                    if (result == null) {
+                        movedCount++
+                        pcJob?.let {
+                            processCenter?.logEvent(
+                                jobId = it.jobId,
+                                severity = com.example.process.ProcessLogSeverity.SUCCESS,
+                                sourceRef = current.scannedDirectoryName,
+                                destinationRef = current.excluderFolderName,
+                                fileName = item.fileName,
+                                description = "Moved failed file to Excluder: ${item.fileName}",
+                                result = item.failureReason,
+                            )
+                        }
+                    } else {
+                        failedCount++
+                        failureDetails.add("${item.fileName}: $result")
+                        pcJob?.let {
+                            processCenter?.logEvent(
+                                jobId = it.jobId,
+                                severity = com.example.process.ProcessLogSeverity.ERROR,
+                                sourceRef = current.scannedDirectoryName,
+                                destinationRef = current.excluderFolderName,
+                                fileName = item.fileName,
+                                description = "Failed to move file: ${item.fileName}",
+                                result = result,
+                            )
+                        }
+                    }
+                }
+                pcJob?.let {
+                    processCenter?.completeJob(
+                        jobId = it.jobId,
+                        finalStatus = when {
+                            failedCount > 0 && movedCount == 0 -> com.example.process.ProcessJobStatus.FAILED
+                            failedCount > 0 -> com.example.process.ProcessJobStatus.COMPLETED_WITH_WARNINGS
+                            else -> com.example.process.ProcessJobStatus.COMPLETED
+                        },
+                        completedItems = movedCount,
+                        totalItems = current.failedItems.size,
+                        failedItems = failedCount,
+                        summaryMessage = "Quick Move Failed: $movedCount moved, $failedCount failed",
                     )
                 }
-                val result = moveSingleFailedFileVerified(
-                    item = item,
-                    sourceFolderName = current.scannedDirectoryName,
-                    excluderTreeUri = current.excluderTreeUri,
-                )
-                if (result == null) {
-                    movedCount++
-                } else {
-                    failedCount++
-                    failureDetails.add("${item.fileName}: $result")
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                pcJob?.let {
+                    processCenter?.completeJob(
+                        jobId = it.jobId,
+                        finalStatus = com.example.process.ProcessJobStatus.CANCELLED,
+                        completedItems = movedCount,
+                        totalItems = current.failedItems.size,
+                        failedItems = failedCount,
+                        summaryMessage = "Quick Move Failed cancelled",
+                    )
                 }
+                throw e
             }
 
             _state.update {

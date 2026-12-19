@@ -564,6 +564,15 @@ fun SettingsBottomSheet(
     onClearCookies: () -> Unit,
     onClearAllData: () -> Unit,
     onDismiss: () -> Unit,
+    onOpenProcessCenter: () -> Unit = {},
+    onToggleProcessCenterEnabled: (Boolean) -> Unit = {},
+    onToggleProcessCenterIdleCapsule: (Boolean) -> Unit = {},
+    onToggleProcessCenterGlassStyle: (Boolean) -> Unit = {},
+    onToggleProcessCenterCompactRows: (Boolean) -> Unit = {},
+    onToggleProcessCenterAutoCollapse: (Boolean) -> Unit = {},
+    onToggleProcessCenterCompletedCount: (Boolean) -> Unit = {},
+    onToggleProcessCenterAnimations: (Boolean) -> Unit = {},
+    onSetProcessCenterRetentionDays: (Int) -> Unit = {},
 ) {
     RedesignedSettingsScreen(
         settings = settings,
@@ -598,6 +607,15 @@ fun SettingsBottomSheet(
         onClearCookies = onClearCookies,
         onClearAllData = onClearAllData,
         onDismiss = onDismiss,
+        onOpenProcessCenter = onOpenProcessCenter,
+        onToggleProcessCenterEnabled = onToggleProcessCenterEnabled,
+        onToggleProcessCenterIdleCapsule = onToggleProcessCenterIdleCapsule,
+        onToggleProcessCenterGlassStyle = onToggleProcessCenterGlassStyle,
+        onToggleProcessCenterCompactRows = onToggleProcessCenterCompactRows,
+        onToggleProcessCenterAutoCollapse = onToggleProcessCenterAutoCollapse,
+        onToggleProcessCenterCompletedCount = onToggleProcessCenterCompletedCount,
+        onToggleProcessCenterAnimations = onToggleProcessCenterAnimations,
+        onSetProcessCenterRetentionDays = onSetProcessCenterRetentionDays,
     )
 }
 

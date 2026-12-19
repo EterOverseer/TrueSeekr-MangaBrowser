@@ -63,6 +63,7 @@ class MangaLibraryCoordinator(
     private val context: Context,
     private val scope: CoroutineScope,
     private val repository: BrowserRepository,
+    private val processCenter: com.example.process.GlobalProcessCenter? = null,
 ) {
     private val _libraryState = MutableStateFlow(MangaLibraryUiState())
     val libraryState: StateFlow<MangaLibraryUiState> = _libraryState.asStateFlow()
@@ -296,16 +297,52 @@ class MangaLibraryCoordinator(
             }
 
             val cbzOnlyForSelected = selectedEntry?.defaultKind == DefaultDirectoryKind.DESTINATION
-            val result = CbzLibraryScanner.scanLibrary(
-                context = context,
-                libraryTreeUriString = effectiveUri,
-                cbzOnly = cbzOnlyForSelected,
+            val scanJobRecord = processCenter?.startJobOrNull(
+                com.example.process.JobSubmissionRequest(
+                    type = com.example.process.ProcessJobType.SCAN,
+                    displayName = "Scan ${displayName.ifBlank { "Library" }}",
+                    sourceLocation = effectiveUri,
+                    dedupeKey = "library_scan_${resolvedId.orEmpty()}",
+                    onCancelRequested = { scanJob?.cancel() },
+                ),
             )
+            val result = try {
+                CbzLibraryScanner.scanLibrary(
+                    context = context,
+                    libraryTreeUriString = effectiveUri,
+                    cbzOnly = cbzOnlyForSelected,
+                )
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                scanJobRecord?.let {
+                    processCenter?.completeJob(
+                        jobId = it.jobId,
+                        finalStatus = com.example.process.ProcessJobStatus.CANCELLED,
+                        summaryMessage = "Library scan cancelled: $displayName",
+                    )
+                }
+                throw e
+            }
             val canWrite = SafLibrarySaver.hasValidTreePermission(context, effectiveUri)
             val errorMsg = if (effectiveUri.isNotBlank() && !result.hasValidLibraryPermission) {
                 context.getString(R.string.library_directory_inaccessible)
             } else {
                 null
+            }
+            val totalChaptersFound = result.seriesGroups.sumOf { it.chapters.size }
+            scanJobRecord?.let {
+                processCenter?.completeJob(
+                    jobId = it.jobId,
+                    finalStatus = if (errorMsg != null) {
+                        com.example.process.ProcessJobStatus.COMPLETED_WITH_WARNINGS
+                    } else {
+                        com.example.process.ProcessJobStatus.COMPLETED
+                    },
+                    completedItems = totalChaptersFound,
+                    totalItems = totalChaptersFound,
+                    warningItems = if (errorMsg != null) 1 else 0,
+                    summaryMessage = "Scanned ${result.seriesGroups.size} series ($totalChaptersFound items) in $displayName",
+                    errorMessage = errorMsg.orEmpty(),
+                )
             }
 
             _libraryState.update {

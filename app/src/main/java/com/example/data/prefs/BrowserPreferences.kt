@@ -46,6 +46,14 @@ data class BrowserSettingsState(
     val barHeights: Map<BrowserBarBlock, Int> = BarHeightRegistry.defaultHeightsMap(),
     val libraryGridView: Boolean = false,
     val confirmBeforeExitingGroup: Boolean = true,
+    val processCenterEnabled: Boolean = true,
+    val processCenterShowCapsuleWhenIdle: Boolean = false,
+    val processCenterGlassStyle: Boolean = true,
+    val processCenterCompactRows: Boolean = false,
+    val processCenterAutoCollapseOnComplete: Boolean = true,
+    val processCenterShowCompletedInCapsule: Boolean = true,
+    val processCenterAnimationsEnabled: Boolean = true,
+    val processCenterLogRetentionDays: Int = 90,
 ) {
     fun barHeightFor(block: BrowserBarBlock): Int =
         BarHeightRegistry.clamp(
@@ -82,6 +90,14 @@ class BrowserPreferences(private val context: Context) {
             }
         val LIBRARY_GRID_VIEW = booleanPreferencesKey("library_grid_view")
         val CONFIRM_BEFORE_EXITING_GROUP = booleanPreferencesKey("confirm_before_exiting_group")
+        val PROCESS_CENTER_ENABLED = booleanPreferencesKey("process_center_enabled")
+        val PROCESS_CENTER_SHOW_CAPSULE_WHEN_IDLE = booleanPreferencesKey("process_center_show_capsule_when_idle")
+        val PROCESS_CENTER_GLASS_STYLE = booleanPreferencesKey("process_center_glass_style")
+        val PROCESS_CENTER_COMPACT_ROWS = booleanPreferencesKey("process_center_compact_rows")
+        val PROCESS_CENTER_AUTO_COLLAPSE_ON_COMPLETE = booleanPreferencesKey("process_center_auto_collapse_on_complete")
+        val PROCESS_CENTER_SHOW_COMPLETED_IN_CAPSULE = booleanPreferencesKey("process_center_show_completed_in_capsule")
+        val PROCESS_CENTER_ANIMATIONS_ENABLED = booleanPreferencesKey("process_center_animations_enabled")
+        val PROCESS_CENTER_LOG_RETENTION_DAYS = intPreferencesKey("process_center_log_retention_days")
 
         val ALL_DECLARED_KEY_NAMES: Set<String> = setOf(
             ACTIVE_TAB_ID.name,
@@ -105,6 +121,14 @@ class BrowserPreferences(private val context: Context) {
             BAR_DESIGN_CONFIG.name,
             LIBRARY_GRID_VIEW.name,
             CONFIRM_BEFORE_EXITING_GROUP.name,
+            PROCESS_CENTER_ENABLED.name,
+            PROCESS_CENTER_SHOW_CAPSULE_WHEN_IDLE.name,
+            PROCESS_CENTER_GLASS_STYLE.name,
+            PROCESS_CENTER_COMPACT_ROWS.name,
+            PROCESS_CENTER_AUTO_COLLAPSE_ON_COMPLETE.name,
+            PROCESS_CENTER_SHOW_COMPLETED_IN_CAPSULE.name,
+            PROCESS_CENTER_ANIMATIONS_ENABLED.name,
+            PROCESS_CENTER_LOG_RETENTION_DAYS.name,
         ) + BAR_HEIGHT_KEYS.values.map { it.name }
     }
 
@@ -144,6 +168,14 @@ class BrowserPreferences(private val context: Context) {
             barHeights = synchronizedDesign.barHeights,
             libraryGridView = prefs[Keys.LIBRARY_GRID_VIEW] ?: false,
             confirmBeforeExitingGroup = prefs[Keys.CONFIRM_BEFORE_EXITING_GROUP] ?: true,
+            processCenterEnabled = prefs[Keys.PROCESS_CENTER_ENABLED] ?: true,
+            processCenterShowCapsuleWhenIdle = prefs[Keys.PROCESS_CENTER_SHOW_CAPSULE_WHEN_IDLE] ?: false,
+            processCenterGlassStyle = prefs[Keys.PROCESS_CENTER_GLASS_STYLE] ?: true,
+            processCenterCompactRows = prefs[Keys.PROCESS_CENTER_COMPACT_ROWS] ?: false,
+            processCenterAutoCollapseOnComplete = prefs[Keys.PROCESS_CENTER_AUTO_COLLAPSE_ON_COMPLETE] ?: true,
+            processCenterShowCompletedInCapsule = prefs[Keys.PROCESS_CENTER_SHOW_COMPLETED_IN_CAPSULE] ?: true,
+            processCenterAnimationsEnabled = prefs[Keys.PROCESS_CENTER_ANIMATIONS_ENABLED] ?: true,
+            processCenterLogRetentionDays = (prefs[Keys.PROCESS_CENTER_LOG_RETENTION_DAYS] ?: 90).coerceIn(7, 365),
         )
     }
 
@@ -244,6 +276,38 @@ class BrowserPreferences(private val context: Context) {
 
     suspend fun setConfirmBeforeExitingGroup(enabled: Boolean) {
         context.browserDataStore.edit { it[Keys.CONFIRM_BEFORE_EXITING_GROUP] = enabled }
+    }
+
+    suspend fun setProcessCenterEnabled(enabled: Boolean) {
+        context.browserDataStore.edit { it[Keys.PROCESS_CENTER_ENABLED] = enabled }
+    }
+
+    suspend fun setProcessCenterShowCapsuleWhenIdle(show: Boolean) {
+        context.browserDataStore.edit { it[Keys.PROCESS_CENTER_SHOW_CAPSULE_WHEN_IDLE] = show }
+    }
+
+    suspend fun setProcessCenterGlassStyle(glass: Boolean) {
+        context.browserDataStore.edit { it[Keys.PROCESS_CENTER_GLASS_STYLE] = glass }
+    }
+
+    suspend fun setProcessCenterCompactRows(compact: Boolean) {
+        context.browserDataStore.edit { it[Keys.PROCESS_CENTER_COMPACT_ROWS] = compact }
+    }
+
+    suspend fun setProcessCenterAutoCollapseOnComplete(autoCollapse: Boolean) {
+        context.browserDataStore.edit { it[Keys.PROCESS_CENTER_AUTO_COLLAPSE_ON_COMPLETE] = autoCollapse }
+    }
+
+    suspend fun setProcessCenterShowCompletedInCapsule(show: Boolean) {
+        context.browserDataStore.edit { it[Keys.PROCESS_CENTER_SHOW_COMPLETED_IN_CAPSULE] = show }
+    }
+
+    suspend fun setProcessCenterAnimationsEnabled(enabled: Boolean) {
+        context.browserDataStore.edit { it[Keys.PROCESS_CENTER_ANIMATIONS_ENABLED] = enabled }
+    }
+
+    suspend fun setProcessCenterLogRetentionDays(days: Int) {
+        context.browserDataStore.edit { it[Keys.PROCESS_CENTER_LOG_RETENTION_DAYS] = days.coerceIn(7, 365) }
     }
 
     companion object {

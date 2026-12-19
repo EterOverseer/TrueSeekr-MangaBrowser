@@ -178,6 +178,7 @@ sealed interface BrowserUiEvent {
     data object LaunchSafFolderPicker : BrowserUiEvent
     data object LaunchZipPicker : BrowserUiEvent
     data class LaunchBackupExportPicker(val suggestedFileName: String) : BrowserUiEvent
+    data class LaunchProcessLogExportPicker(val suggestedFileName: String) : BrowserUiEvent
     data object LaunchBackupImportPicker : BrowserUiEvent
     data object ClearAddressBarFocus : BrowserUiEvent
 }
@@ -254,10 +255,29 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     val mangaState: StateFlow<MangaCaptureUiState> = mangaCoordinator.state
 
+    val processCenter = com.example.process.GlobalProcessCenter(
+        store = com.example.process.RepositoryProcessPersistenceStore(repository),
+        scope = viewModelScope,
+        onNotificationSummaryChanged = { summary ->
+            com.example.manga.MangaBackgroundWorkCoordinator.syncFromProcessCenter(
+                context = appContext,
+                summary = summary,
+                onCancelPrimaryJob = { jobId -> cancelProcessJob(jobId) },
+            )
+        },
+    )
+
+    val processCenterState: StateFlow<com.example.process.ProcessCenterUiState> = processCenter.uiState
+
+    private fun cancelProcessJob(jobId: String) {
+        processCenter.requestCancel(jobId)
+    }
+
     val libraryCoordinator = MangaLibraryCoordinator(
         context = appContext,
         scope = viewModelScope,
         repository = repository,
+        processCenter = processCenter,
     )
 
     val libraryState: StateFlow<MangaLibraryUiState> = libraryCoordinator.libraryState
@@ -273,6 +293,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 libraryCoordinator.refreshLibrary()
             }
         },
+        processCenter = processCenter,
     )
 
     val quickConverterState: StateFlow<QuickConverterUiState> = quickConverterCoordinator.state
@@ -302,6 +323,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 libraryCoordinator.refreshLibrary()
             }
         },
+        processCenter = processCenter,
     )
 
     val cbzReformatState: StateFlow<CbzReformatUiState> = cbzReformatCoordinator.state
@@ -316,6 +338,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 libraryCoordinator.refreshLibrary()
             }
         },
+        processCenter = processCenter,
     )
 
     val reFixState: StateFlow<ReFixUiState> = reFixCoordinator.state
@@ -339,6 +362,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 libraryCoordinator.refreshLibrary()
             }
         },
+        processCenter = processCenter,
     )
 
     val compareAndDeleteState: StateFlow<CompareAndDeleteUiState> =
@@ -354,6 +378,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 libraryCoordinator.refreshLibrary()
             }
         },
+        processCenter = processCenter,
     )
 
     val quickMoveFailedState: StateFlow<QuickMoveFailedUiState> =
@@ -370,6 +395,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 libraryCoordinator.refreshLibrary()
             }
         },
+        processCenter = processCenter,
     )
 
     val seriesMoveCasState: StateFlow<SeriesMoveCasUiState> =
@@ -518,6 +544,19 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             // Sync initial settings & per-site overrides into engines
             val initialSettings = repository.settings.first()
+            processCenter.applyPreferences(
+                autoCollapseOnComplete = initialSettings.processCenterAutoCollapseOnComplete,
+                logRetentionDays = initialSettings.processCenterLogRetentionDays,
+            )
+            processCenter.initializeAndRecoverOnStartup()
+            viewModelScope.launch {
+                repository.settings.collect { latest ->
+                    processCenter.applyPreferences(
+                        autoCollapseOnComplete = latest.processCenterAutoCollapseOnComplete,
+                        logRetentionDays = latest.processCenterLogRetentionDays,
+                    )
+                }
+            }
             adBlockEngine.globalEnabled = initialSettings.globalAdBlockEnabled
             adFilterController.setGlobalEnabled(initialSettings.globalAdBlockEnabled)
             popupRedirectGuard.enabled = initialSettings.popupBlockerEnabled
@@ -1154,6 +1193,71 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun setProcessCenterEnabled(enabled: Boolean) {
+        viewModelScope.launch { repository.setProcessCenterEnabled(enabled) }
+    }
+
+    fun setProcessCenterShowCapsuleWhenIdle(show: Boolean) {
+        viewModelScope.launch { repository.setProcessCenterShowCapsuleWhenIdle(show) }
+    }
+
+    fun setProcessCenterGlassStyle(glass: Boolean) {
+        viewModelScope.launch { repository.setProcessCenterGlassStyle(glass) }
+    }
+
+    fun setProcessCenterCompactRows(compact: Boolean) {
+        viewModelScope.launch { repository.setProcessCenterCompactRows(compact) }
+    }
+
+    fun setProcessCenterAutoCollapseOnComplete(autoCollapse: Boolean) {
+        viewModelScope.launch { repository.setProcessCenterAutoCollapseOnComplete(autoCollapse) }
+    }
+
+    fun setProcessCenterShowCompletedInCapsule(show: Boolean) {
+        viewModelScope.launch { repository.setProcessCenterShowCompletedInCapsule(show) }
+    }
+
+    fun setProcessCenterAnimationsEnabled(enabled: Boolean) {
+        viewModelScope.launch { repository.setProcessCenterAnimationsEnabled(enabled) }
+    }
+
+    fun setProcessCenterLogRetentionDays(days: Int) {
+        viewModelScope.launch { repository.setProcessCenterLogRetentionDays(days) }
+    }
+
+    fun requestExportProcessLogs() {
+        val stamp = SimpleDateFormat("yyyy-MM-dd_HHmm", Locale.US).format(Date())
+        _events.tryEmit(
+            BrowserUiEvent.LaunchProcessLogExportPicker("TrueSeekr-ProcessLogs-$stamp.txt"),
+        )
+    }
+
+    fun onProcessLogsExportUriPicked(uri: Uri) {
+        viewModelScope.launch {
+            try {
+                val text = processCenter.buildExportLogsText()
+                withContext(Dispatchers.IO) {
+                    val out = appContext.contentResolver.openOutputStream(uri, "wt")
+                        ?: appContext.contentResolver.openOutputStream(uri)
+                        ?: error("Cannot open output stream")
+                    out.use { it.write(text.toByteArray(Charsets.UTF_8)) }
+                }
+                processCenter.showFeedback(appContext.getString(R.string.pc_logs_export_success))
+                _events.tryEmit(BrowserUiEvent.ShowMessage(appContext.getString(R.string.pc_logs_export_success)))
+            } catch (_: Exception) {
+                _events.tryEmit(BrowserUiEvent.ShowMessage(appContext.getString(R.string.pc_logs_export_failed)))
+            }
+        }
+    }
+
+    fun clearFinishedProcessLogs() {
+        viewModelScope.launch { processCenter.clearFinishedLogs() }
+    }
+
+    fun clearFinishedProcessHistory() {
+        viewModelScope.launch { processCenter.clearFinishedHistory() }
+    }
+
     fun requestExportBackup() {
         val stamp = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
         _events.tryEmit(
@@ -1163,7 +1267,21 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     fun onBackupExportUriPicked(uri: Uri) {
         viewModelScope.launch {
+            val pcJob = processCenter.startJobOrNull(
+                com.example.process.JobSubmissionRequest(
+                    type = com.example.process.ProcessJobType.EXPORT,
+                    displayName = "Backup Export",
+                    destinationLocation = resolveUriDisplayName(uri),
+                    dedupeKey = "backup_export",
+                ),
+            )
             try {
+                pcJob?.let {
+                    processCenter.updateProgress(
+                        jobId = it.jobId,
+                        currentStage = "Collecting backup data",
+                    )
+                }
                 val zipBytes = withContext(Dispatchers.IO) {
                     val filterPrefs = adFilterController.exportFilterPreferences().map { spec ->
                         BackupAdFilterRecord(
@@ -1179,6 +1297,13 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     )
                     BrowserBackupZipCodec.encodeToZipBytes(snapshot)
                 }
+                pcJob?.let {
+                    processCenter.updateProgress(
+                        jobId = it.jobId,
+                        currentStage = "Writing backup archive",
+                        progressPercent = 70,
+                    )
+                }
                 withContext(Dispatchers.IO) {
                     val outStream = appContext.contentResolver.openOutputStream(uri, "wt")
                         ?: appContext.contentResolver.openOutputStream(uri)
@@ -1188,10 +1313,29 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                         stream.flush()
                     }
                 }
+                pcJob?.let {
+                    processCenter.completeJob(
+                        jobId = it.jobId,
+                        finalStatus = com.example.process.ProcessJobStatus.COMPLETED,
+                        completedItems = 1,
+                        totalItems = 1,
+                        summaryMessage = "Backup exported (${zipBytes.size} bytes)",
+                    )
+                }
                 _events.tryEmit(
                     BrowserUiEvent.ShowMessage(appContext.getString(R.string.backup_export_success)),
                 )
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                pcJob?.let {
+                    processCenter.completeJob(
+                        jobId = it.jobId,
+                        finalStatus = com.example.process.ProcessJobStatus.FAILED,
+                        failedItems = 1,
+                        totalItems = 1,
+                        summaryMessage = "Backup export failed",
+                        errorMessage = e.message.orEmpty(),
+                    )
+                }
                 _events.tryEmit(
                     BrowserUiEvent.ShowMessage(appContext.getString(R.string.backup_export_failed)),
                 )
@@ -1278,7 +1422,37 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val pending = _pendingImportConfirmation.value ?: return
         _pendingImportConfirmation.value = null
         viewModelScope.launch {
+            val submission = processCenter.submitJob(
+                com.example.process.JobSubmissionRequest(
+                    type = com.example.process.ProcessJobType.IMPORT,
+                    displayName = "Backup Import (${mode.name})",
+                    sourceLocation = pending.fileName,
+                    isDestructive = (mode == ImportMode.REPLACE),
+                    isExclusiveDatabaseJob = true,
+                    dedupeKey = "backup_import",
+                ),
+            )
+            val pcJob = when (submission) {
+                is com.example.process.JobSubmissionResult.Accepted -> submission.job
+                is com.example.process.JobSubmissionResult.ConcurrencyLimitReached -> {
+                    _events.tryEmit(BrowserUiEvent.ShowMessage(submission.reason))
+                    return@launch
+                }
+                is com.example.process.JobSubmissionResult.DuplicateBlocked -> {
+                    _events.tryEmit(BrowserUiEvent.ShowMessage(submission.reason))
+                    return@launch
+                }
+                is com.example.process.JobSubmissionResult.ResourceConflict -> {
+                    _events.tryEmit(BrowserUiEvent.ShowMessage(submission.reason))
+                    return@launch
+                }
+            }
             try {
+                processCenter.updateProgress(
+                    jobId = pcJob.jobId,
+                    currentStage = "Applying backup (${mode.name})",
+                    progressPercent = 40,
+                )
                 val report = withContext(Dispatchers.IO) {
                     repository.applyBackupSnapshot(
                         snapshot = pending.snapshot,
@@ -1323,6 +1497,18 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 if (libraryState.value.isLibraryOpen) {
                     libraryCoordinator.refreshLibrary(selectDefaultOnOpen = (mode == ImportMode.REPLACE))
                 }
+                processCenter.completeJob(
+                    jobId = pcJob.jobId,
+                    finalStatus = if (report.directoriesNeedingReconnection > 0) {
+                        com.example.process.ProcessJobStatus.COMPLETED_WITH_WARNINGS
+                    } else {
+                        com.example.process.ProcessJobStatus.COMPLETED
+                    },
+                    completedItems = 1,
+                    totalItems = 1,
+                    warningItems = report.directoriesNeedingReconnection,
+                    summaryMessage = "Backup imported (${report.importedBookmarks} bookmarks, ${report.importedTabs} tabs, ${report.importedHistory} history)",
+                )
                 _events.tryEmit(
                     BrowserUiEvent.ShowMessage(
                         appContext.getString(
@@ -1334,7 +1520,15 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                         ),
                     ),
                 )
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                processCenter.completeJob(
+                    jobId = pcJob.jobId,
+                    finalStatus = com.example.process.ProcessJobStatus.FAILED,
+                    failedItems = 1,
+                    totalItems = 1,
+                    summaryMessage = "Backup import failed",
+                    errorMessage = e.message.orEmpty(),
+                )
                 _events.tryEmit(
                     BrowserUiEvent.ShowMessage(appContext.getString(R.string.backup_import_apply_failed)),
                 )

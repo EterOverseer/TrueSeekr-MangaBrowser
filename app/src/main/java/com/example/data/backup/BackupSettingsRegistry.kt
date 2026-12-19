@@ -97,6 +97,14 @@ object BackupSettingsRegistry {
         "barDesignConfigEncoded",
         "libraryGridView",
         "confirmBeforeExitingGroup",
+        "processCenterEnabled",
+        "processCenterShowCapsuleWhenIdle",
+        "processCenterGlassStyle",
+        "processCenterCompactRows",
+        "processCenterAutoCollapseOnComplete",
+        "processCenterShowCompletedInCapsule",
+        "processCenterAnimationsEnabled",
+        "processCenterLogRetentionDays",
     )
 
     private val barHeightDescriptors: List<BackupSettingDescriptor> =
@@ -302,6 +310,78 @@ object BackupSettingsRegistry {
                 state.copy(confirmBeforeExitingGroup = v)
             },
         ),
+        BackupSettingDescriptor(
+            backupKey = "processCenterEnabled",
+            prefKeyName = "process_center_enabled",
+            extract = { it.processCenterEnabled },
+            apply = { state, raw ->
+                val v = asBooleanOrNull(raw) ?: return@BackupSettingDescriptor state
+                state.copy(processCenterEnabled = v)
+            },
+        ),
+        BackupSettingDescriptor(
+            backupKey = "processCenterShowCapsuleWhenIdle",
+            prefKeyName = "process_center_show_capsule_when_idle",
+            extract = { it.processCenterShowCapsuleWhenIdle },
+            apply = { state, raw ->
+                val v = asBooleanOrNull(raw) ?: return@BackupSettingDescriptor state
+                state.copy(processCenterShowCapsuleWhenIdle = v)
+            },
+        ),
+        BackupSettingDescriptor(
+            backupKey = "processCenterGlassStyle",
+            prefKeyName = "process_center_glass_style",
+            extract = { it.processCenterGlassStyle },
+            apply = { state, raw ->
+                val v = asBooleanOrNull(raw) ?: return@BackupSettingDescriptor state
+                state.copy(processCenterGlassStyle = v)
+            },
+        ),
+        BackupSettingDescriptor(
+            backupKey = "processCenterCompactRows",
+            prefKeyName = "process_center_compact_rows",
+            extract = { it.processCenterCompactRows },
+            apply = { state, raw ->
+                val v = asBooleanOrNull(raw) ?: return@BackupSettingDescriptor state
+                state.copy(processCenterCompactRows = v)
+            },
+        ),
+        BackupSettingDescriptor(
+            backupKey = "processCenterAutoCollapseOnComplete",
+            prefKeyName = "process_center_auto_collapse_on_complete",
+            extract = { it.processCenterAutoCollapseOnComplete },
+            apply = { state, raw ->
+                val v = asBooleanOrNull(raw) ?: return@BackupSettingDescriptor state
+                state.copy(processCenterAutoCollapseOnComplete = v)
+            },
+        ),
+        BackupSettingDescriptor(
+            backupKey = "processCenterShowCompletedInCapsule",
+            prefKeyName = "process_center_show_completed_in_capsule",
+            extract = { it.processCenterShowCompletedInCapsule },
+            apply = { state, raw ->
+                val v = asBooleanOrNull(raw) ?: return@BackupSettingDescriptor state
+                state.copy(processCenterShowCompletedInCapsule = v)
+            },
+        ),
+        BackupSettingDescriptor(
+            backupKey = "processCenterAnimationsEnabled",
+            prefKeyName = "process_center_animations_enabled",
+            extract = { it.processCenterAnimationsEnabled },
+            apply = { state, raw ->
+                val v = asBooleanOrNull(raw) ?: return@BackupSettingDescriptor state
+                state.copy(processCenterAnimationsEnabled = v)
+            },
+        ),
+        BackupSettingDescriptor(
+            backupKey = "processCenterLogRetentionDays",
+            prefKeyName = "process_center_log_retention_days",
+            extract = { it.processCenterLogRetentionDays },
+            apply = { state, raw ->
+                val v = asIntOrNull(raw) ?: return@BackupSettingDescriptor state
+                state.copy(processCenterLogRetentionDays = v.coerceIn(7, 365))
+            },
+        ),
     ) + barHeightDescriptors
 
     fun registeredPrefKeyNames(): Set<String> = descriptors.map { it.prefKeyName }.toSet()
@@ -347,6 +427,14 @@ object BackupSettingsRegistry {
         record.barDesignConfigEncoded?.let { raw["barDesignConfigEncoded"] = it }
         record.libraryGridView?.let { raw["libraryGridView"] = it }
         record.confirmBeforeExitingGroup?.let { raw["confirmBeforeExitingGroup"] = it }
+        record.processCenterEnabled?.let { raw["processCenterEnabled"] = it }
+        record.processCenterShowCapsuleWhenIdle?.let { raw["processCenterShowCapsuleWhenIdle"] = it }
+        record.processCenterGlassStyle?.let { raw["processCenterGlassStyle"] = it }
+        record.processCenterCompactRows?.let { raw["processCenterCompactRows"] = it }
+        record.processCenterAutoCollapseOnComplete?.let { raw["processCenterAutoCollapseOnComplete"] = it }
+        record.processCenterShowCompletedInCapsule?.let { raw["processCenterShowCompletedInCapsule"] = it }
+        record.processCenterAnimationsEnabled?.let { raw["processCenterAnimationsEnabled"] = it }
+        record.processCenterLogRetentionDays?.let { raw["processCenterLogRetentionDays"] = it.coerceIn(7, 365) }
         record.extraValues.forEach { (k, v) ->
             if (k !in raw && v != null) {
                 val barSpec = BarHeightRegistry.specs.firstOrNull { it.backupKey == k }
@@ -394,6 +482,14 @@ object BackupSettingsRegistry {
             barDesignConfigEncoded = clean["barDesignConfigEncoded"] as? String,
             libraryGridView = asBooleanOrNull(clean["libraryGridView"]),
             confirmBeforeExitingGroup = asBooleanOrNull(clean["confirmBeforeExitingGroup"]),
+            processCenterEnabled = asBooleanOrNull(clean["processCenterEnabled"]),
+            processCenterShowCapsuleWhenIdle = asBooleanOrNull(clean["processCenterShowCapsuleWhenIdle"]),
+            processCenterGlassStyle = asBooleanOrNull(clean["processCenterGlassStyle"]),
+            processCenterCompactRows = asBooleanOrNull(clean["processCenterCompactRows"]),
+            processCenterAutoCollapseOnComplete = asBooleanOrNull(clean["processCenterAutoCollapseOnComplete"]),
+            processCenterShowCompletedInCapsule = asBooleanOrNull(clean["processCenterShowCompletedInCapsule"]),
+            processCenterAnimationsEnabled = asBooleanOrNull(clean["processCenterAnimationsEnabled"]),
+            processCenterLogRetentionDays = asIntOrNull(clean["processCenterLogRetentionDays"])?.coerceIn(7, 365),
             extraValues = extras,
         )
     }

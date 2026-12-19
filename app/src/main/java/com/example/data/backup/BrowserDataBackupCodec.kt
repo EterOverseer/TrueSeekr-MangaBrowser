@@ -168,6 +168,14 @@ data class BackupSettingsRecord(
     val barDesignConfigEncoded: String? = null,
     val libraryGridView: Boolean? = null,
     val confirmBeforeExitingGroup: Boolean? = null,
+    val processCenterEnabled: Boolean? = null,
+    val processCenterShowCapsuleWhenIdle: Boolean? = null,
+    val processCenterGlassStyle: Boolean? = null,
+    val processCenterCompactRows: Boolean? = null,
+    val processCenterAutoCollapseOnComplete: Boolean? = null,
+    val processCenterShowCompletedInCapsule: Boolean? = null,
+    val processCenterAnimationsEnabled: Boolean? = null,
+    val processCenterLogRetentionDays: Int? = null,
     val extraValues: Map<String, Any?> = emptyMap(),
 ) {
     companion object {
@@ -196,6 +204,14 @@ data class BackupSettingsRecord(
                 barDesignConfigEncoded = state.barDesignConfig.encode(),
                 libraryGridView = state.libraryGridView,
                 confirmBeforeExitingGroup = state.confirmBeforeExitingGroup,
+                processCenterEnabled = state.processCenterEnabled,
+                processCenterShowCapsuleWhenIdle = state.processCenterShowCapsuleWhenIdle,
+                processCenterGlassStyle = state.processCenterGlassStyle,
+                processCenterCompactRows = state.processCenterCompactRows,
+                processCenterAutoCollapseOnComplete = state.processCenterAutoCollapseOnComplete,
+                processCenterShowCompletedInCapsule = state.processCenterShowCompletedInCapsule,
+                processCenterAnimationsEnabled = state.processCenterAnimationsEnabled,
+                processCenterLogRetentionDays = state.processCenterLogRetentionDays,
                 extraValues = dynamicBarHeights,
             )
         }
