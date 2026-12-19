@@ -42,6 +42,8 @@ data class MangaLibraryUiState(
     val gridScrollIndex: Int = 0,
     val gridScrollOffset: Int = 0,
     val selectedGridSeriesFolder: String? = null,
+    val isSelectionMode: Boolean = false,
+    val selectedChapterKeys: Set<String> = emptySet(),
 )
 
 data class MangaReaderUiState(
@@ -99,7 +101,13 @@ class MangaLibraryCoordinator(
     }
 
     fun closeLibrary() {
-        _libraryState.update { it.copy(isLibraryOpen = false) }
+        _libraryState.update {
+            it.copy(
+                isLibraryOpen = false,
+                isSelectionMode = false,
+                selectedChapterKeys = emptySet(),
+            )
+        }
     }
 
     fun updateSearchQuery(query: String) {
@@ -158,12 +166,75 @@ class MangaLibraryCoordinator(
                 gridScrollIndex = 0,
                 gridScrollOffset = 0,
                 selectedGridSeriesFolder = null,
+                isSelectionMode = false,
+                selectedChapterKeys = emptySet(),
             )
         }
         scope.launch {
             repository.setSelectedLibraryDirectoryId(entryId)
         }
         refreshLibrary(selectDefaultOnOpen = false)
+    }
+
+    fun toggleSelectionMode() {
+        _libraryState.update { cur ->
+            val entering = !cur.isSelectionMode
+            cur.copy(
+                isSelectionMode = entering,
+                selectedChapterKeys = emptySet(),
+                expandedSeriesFolders = if (entering && cur.expandedSeriesFolders.isEmpty()) {
+                    cur.seriesGroups.map { it.seriesFolder }.toSet()
+                } else {
+                    cur.expandedSeriesFolders
+                },
+            )
+        }
+    }
+
+    fun exitSelectionMode() {
+        _libraryState.update {
+            it.copy(
+                isSelectionMode = false,
+                selectedChapterKeys = emptySet(),
+            )
+        }
+    }
+
+    fun toggleChapterSelection(chapter: CbzChapterItem) {
+        if (!chapter.isCbz) return
+        _libraryState.update { cur ->
+            if (!cur.isSelectionMode) return@update cur
+            val updated = if (chapter.chapterKey in cur.selectedChapterKeys) {
+                cur.selectedChapterKeys - chapter.chapterKey
+            } else {
+                cur.selectedChapterKeys + chapter.chapterKey
+            }
+            cur.copy(selectedChapterKeys = updated)
+        }
+    }
+
+    fun toggleSelectAllCbzChapters() {
+        _libraryState.update { cur ->
+            if (!cur.isSelectionMode) return@update cur
+            val allCbzKeys = cur.seriesGroups
+                .flatMap { it.chapters }
+                .filter { it.isCbz }
+                .map { it.chapterKey }
+                .toSet()
+            val updated = if (allCbzKeys.isNotEmpty() && cur.selectedChapterKeys.containsAll(allCbzKeys)) {
+                emptySet()
+            } else {
+                allCbzKeys
+            }
+            cur.copy(selectedChapterKeys = updated)
+        }
+    }
+
+    fun getSelectedCbzChapters(): List<CbzChapterItem> {
+        val state = _libraryState.value
+        return state.seriesGroups
+            .flatMap { it.chapters }
+            .filter { it.isCbz && it.chapterKey in state.selectedChapterKeys }
     }
 
     fun activeSelectedTreeUri(): String = _libraryState.value.selectedEffectiveTreeUri

@@ -747,4 +747,71 @@
     <string name="settings_theme_dark_label">โหมดมืด</string>
     <string name="settings_theme_light_label">โหมดสว่าง</string>
     <string name="settings_subtitle_brand">TrueSeekr Browser</string>
+
+    <!-- Compare & Delete -->
+    <string name="compare_delete_menu_item">Compare &amp; Delete</string>
+    <string name="compare_delete_title">Compare &amp; Delete</string>
+    <string name="compare_filter_exact">Exact Matches (%1$d)</string>
+    <string name="compare_filter_probable">Probable Matches (%1$d)</string>
+    <string name="compare_filter_inspection">Inspection (%1$d)</string>
+    <string name="compare_filter_no_match">No Match (%1$d)</string>
+    <string name="compare_status_exact">Exact Content Match</string>
+    <string name="compare_status_probable">Probable Match</string>
+    <string name="compare_status_inspection">Inspection Required</string>
+    <string name="compare_status_no_match">No Match</string>
+    <string name="compare_select_all_exact">เลือก Exact ทั้งหมด</string>
+    <string name="compare_delete_selected_button">ลบต้นฉบับ (%1$d)</string>
+    <string name="compare_delete_confirm_title">ยืนยันลบไฟล์ต้นฉบับ?</string>
+    <string name="compare_delete_confirm_msg">ระบบจะลบเฉพาะไฟล์ต้นฉบับที่เลือกใน MangaFolder จำนวน %1$d ไฟล์ หลังจากตรวจสอบซ้ำว่าไฟล์ CBZ ปลายทางยังเปิดอ่านได้และมีเนื้อหาตรงกัน 100%% เท่านั้น (ไม่ลบไฟล์ CBZ ใน CBZ Converter Path)</string>
+    <string name="compare_delete_confirm_action">ยืนยันลบต้นฉบับ</string>
+    <string name="compare_delete_summary_title">สรุปผลการลบไฟล์ต้นฉบับ</string>
+    <string name="compare_delete_summary_counts">ลบสำเร็จ: %1$d ไฟล์ • ล้มเหลว/ยกเลิก: %2$d ไฟล์</string>
+    <string name="compare_preview_button">ดูตัวอย่างเทียบ</string>
+    <string name="compare_preview_title">ตัวอย่างเปรียบเทียบหน้าแรก</string>
+    <string name="compare_preview_source_label">ต้นฉบับ (MangaFolder)</string>
+    <string name="compare_preview_dest_label">ปลายทาง (CBZ)</string>
+    <string name="compare_empty_filter">ไม่มีรายการในหมวดนี้</string>
+    <string name="compare_probable_safety_note">เพื่อความปลอดภัย ไม่อนุญาตให้ลบอัตโนมัติจากความคล้ายเพียงอย่างเดียว กรุณาตรวจสอบก่อน</string>
+    <string name="compare_rescan_action">สแกนใหม่</string>
+
+    <!-- Quick Move Failed File -->
+    <string name="quick_move_failed_menu_item">Quick Move Failed File</string>
+    <string name="quick_move_failed_title">Quick Move Failed File</string>
+    <string name="quick_move_failed_disabled_excluder">ไม่สามารถใช้ใน Excluder Manga ได้</string>
+    <string name="quick_move_failed_disabled_inaccessible">ไม่สามารถเข้าถึงโฟลเดอร์นี้ได้</string>
+    <string name="quick_move_failed_summary_header">โฟลเดอร์ที่สแกน: %1$s</string>
+    <string name="quick_move_failed_counts">สแกนแล้ว: %1$d ไฟล์ • เสียหาย: %2$d ไฟล์</string>
+    <string name="quick_move_failed_skipped_io">ข้ามเนื่องจากปัญหาสิทธิ์/I/O: %1$d ไฟล์</string>
+    <string name="quick_move_failed_none_found">ไม่พบไฟล์ที่เสียหายในโฟลเดอร์นี้</string>
+    <string name="quick_move_failed_confirm_action">ย้ายไป Excluder Manga (%1$d)</string>
+    <string name="quick_move_failed_result_title">สรุปการย้ายไฟล์เสีย</string>
+    <string name="quick_move_failed_result_counts">ย้ายสำเร็จ: %1$d ไฟล์ • ล้มเหลว: %2$d ไฟล์</string>
+
+    <!-- Multi-select, Move & Create As Series (CAS) -->
+    <string name="library_multiselect_cd">โหมดเลือกหลายไฟล์ CBZ</string>
+    <string name="library_multiselect_count">เลือก %1$d CBZ</string>
+    <string name="library_multiselect_select_all">เลือก CBZ ทั้งหมด</string>
+    <string name="library_multiselect_move">Move</string>
+    <string name="library_multiselect_cas">CAS</string>
+    <string name="library_multiselect_cancel">ยกเลิก</string>
+    <string name="library_move_dialog_title">ย้ายไปโฟลเดอร์ซีรีส์ (Move)</string>
+    <string name="library_move_dialog_subtitle">เลือกโฟลเดอร์ซีรีส์ปลายทางสำหรับ %1$d ไฟล์ CBZ (อัปเดตเฉพาะ Series ใน ComicInfo.xml)</string>
+    <string name="library_move_no_folders">ยังไม่มีโฟลเดอร์ซีรีส์ในรากที่เข้าถึงได้ กรุณาใช้ Create As Series หรือเชื่อมต่อโฟลเดอร์</string>
+    <string name="library_cas_dialog_title">Create As Series (CAS)</string>
+    <string name="library_cas_dialog_subtitle">สร้างโฟลเดอร์ซีรีส์ใหม่และย้าย %1$d ไฟล์ CBZ เข้าไปพร้อมอัปเดต Series ใน ComicInfo.xml</string>
+    <string name="library_cas_name_label">ชื่อซีรีส์ใหม่</string>
+    <string name="library_cas_name_hint">เช่น One Piece</string>
+    <string name="library_cas_root_label">เลือกโฟลเดอร์รากปลายทาง</string>
+    <string name="library_cas_confirm_create">สร้างและย้าย</string>
+    <string name="library_cas_merge_existing">ย้ายรวมเข้าโฟลเดอร์เดิม</string>
+    <string name="library_conflict_title">พบชื่อไฟล์ซ้ำในปลายทาง</string>
+    <string name="library_conflict_msg">ในซีรีส์ \"%1$s\" มีไฟล์ \"%2$s\" อยู่แล้ว กรุณาเลือกวิธีจัดการ</string>
+    <string name="library_conflict_rename">เปลี่ยนชื่อ (%1$s)</string>
+    <string name="library_conflict_skip">ข้ามไฟล์นี้</string>
+    <string name="library_conflict_apply_all">ใช้ตัวเลือกนี้กับไฟล์ที่เหลือ</string>
+    <string name="library_batch_summary_title">สรุปผล %1$s</string>
+    <string name="library_batch_summary_dest">ซีรีส์ปลายทาง: %1$s</string>
+    <string name="library_batch_summary_counts">สำเร็จ: %1$d • ล้มเหลว: %2$d • ข้าม: %3$d</string>
+    <string name="library_batch_processing_title">กำลังดำเนินการ (%1$d/%2$d)</string>
+    <string name="library_open_saf_folder">เลือกโฟลเดอร์ผ่านระบบ (SAF)</string>
 </resources>

@@ -67,6 +67,8 @@ import com.example.data.repository.BrowserRepository
 import com.example.manga.CbzChapterItem
 import com.example.manga.CbzReformatCoordinator
 import com.example.manga.CbzReformatUiState
+import com.example.manga.CompareAndDeleteCoordinator
+import com.example.manga.CompareAndDeleteUiState
 import com.example.manga.DefaultDirectoryKind
 import com.example.manga.DirectoryAccessStatus
 import com.example.manga.DirectoryHealthChecker
@@ -75,6 +77,10 @@ import com.example.manga.DirectoryMutationResult
 import com.example.manga.ExcluderViewerCoordinator
 import com.example.manga.ExcluderViewerUiState
 import com.example.manga.ImageInspector
+import com.example.manga.QuickMoveFailedCoordinator
+import com.example.manga.QuickMoveFailedUiState
+import com.example.manga.SeriesMoveCasCoordinator
+import com.example.manga.SeriesMoveCasUiState
 import com.example.manga.LibraryDirectoryEntry
 import com.example.manga.LibraryDirectoryManager
 import com.example.manga.LibrarySeriesGroup
@@ -322,6 +328,84 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     )
 
     val excluderViewerState: StateFlow<ExcluderViewerUiState> = excluderViewerCoordinator.state
+
+    val compareAndDeleteCoordinator = CompareAndDeleteCoordinator(
+        context = appContext,
+        scope = viewModelScope,
+        repository = repository,
+        onNotify = { msg -> _events.tryEmit(BrowserUiEvent.ShowMessage(msg)) },
+        onLibraryChanged = {
+            if (libraryState.value.isLibraryOpen) {
+                libraryCoordinator.refreshLibrary()
+            }
+        },
+    )
+
+    val compareAndDeleteState: StateFlow<CompareAndDeleteUiState> =
+        compareAndDeleteCoordinator.state
+
+    val quickMoveFailedCoordinator = QuickMoveFailedCoordinator(
+        context = appContext,
+        scope = viewModelScope,
+        repository = repository,
+        onNotify = { msg -> _events.tryEmit(BrowserUiEvent.ShowMessage(msg)) },
+        onCompleted = {
+            if (libraryState.value.isLibraryOpen) {
+                libraryCoordinator.refreshLibrary()
+            }
+        },
+    )
+
+    val quickMoveFailedState: StateFlow<QuickMoveFailedUiState> =
+        quickMoveFailedCoordinator.state
+
+    val seriesMoveCasCoordinator = SeriesMoveCasCoordinator(
+        context = appContext,
+        scope = viewModelScope,
+        repository = repository,
+        onNotify = { msg -> _events.tryEmit(BrowserUiEvent.ShowMessage(msg)) },
+        onBatchCompleted = {
+            libraryCoordinator.exitSelectionMode()
+            if (libraryState.value.isLibraryOpen) {
+                libraryCoordinator.refreshLibrary()
+            }
+        },
+    )
+
+    val seriesMoveCasState: StateFlow<SeriesMoveCasUiState> =
+        seriesMoveCasCoordinator.state
+
+    fun openCompareAndDelete() {
+        val current = libraryState.value
+        val selectedEntry = current.directories.firstOrNull { it.id == current.selectedDirectoryId }
+        if (selectedEntry?.defaultKind != DefaultDirectoryKind.DESTINATION) return
+        compareAndDeleteCoordinator.openAndStartScan()
+    }
+
+    fun openQuickMoveFailed() {
+        val current = libraryState.value
+        val selectedEntry = current.directories.firstOrNull { it.id == current.selectedDirectoryId }
+        quickMoveFailedCoordinator.openAndScan(
+            currentDirectory = selectedEntry,
+            currentTreeUri = current.selectedEffectiveTreeUri,
+        )
+    }
+
+    fun openMoveSelectedCbz() {
+        val selected = libraryCoordinator.getSelectedCbzChapters()
+        seriesMoveCasCoordinator.openMovePicker(
+            selectedChapters = selected,
+            currentTreeUri = libraryState.value.selectedEffectiveTreeUri,
+        )
+    }
+
+    fun openCasSelectedCbz() {
+        val selected = libraryCoordinator.getSelectedCbzChapters()
+        seriesMoveCasCoordinator.openCasDialog(
+            selectedChapters = selected,
+            currentTreeUri = libraryState.value.selectedEffectiveTreeUri,
+        )
+    }
 
     private val _longPressTarget = MutableStateFlow<WebLongPressTarget?>(null)
     val longPressTarget: StateFlow<WebLongPressTarget?> = _longPressTarget.asStateFlow()
@@ -2541,6 +2625,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         cbzReformatCoordinator.cleanupAllTemp()
         reFixCoordinator.cleanupAllTemp()
         excluderViewerCoordinator.cleanupTemp()
+        compareAndDeleteCoordinator.cleanupTemp()
+        quickMoveFailedCoordinator.cleanupTemp()
+        seriesMoveCasCoordinator.cleanupTemp()
         libraryCoordinator.cleanupReaderTemp()
         webViews.values.forEach {
             it.stopLoading()

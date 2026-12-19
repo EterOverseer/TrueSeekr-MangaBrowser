@@ -63,6 +63,7 @@ import com.example.ui.components.BrowserBottomBar
 import com.example.ui.components.BrowserMenuSheet
 import com.example.ui.components.BrowserTopBar
 import com.example.ui.components.CbzReformatDialog
+import com.example.ui.components.CompareAndDeleteScreen
 import com.example.ui.components.CustomDesignScreen
 import com.example.ui.components.CustomLayoutScreen
 import com.example.ui.components.DownloadsBottomSheet
@@ -76,8 +77,10 @@ import com.example.ui.components.MangaLibraryScreen
 import com.example.ui.components.MangaReaderScreen
 import com.example.ui.components.PopupBlockedBanner
 import com.example.ui.components.QuickConverterDialog
+import com.example.ui.components.QuickMoveFailedDialog
 import com.example.ui.components.ReFixDialog
 import com.example.ui.components.SeriesEditDialog
+import com.example.ui.components.SeriesMoveCasDialogs
 import com.example.ui.components.SettingsBottomSheet
 import com.example.ui.components.ShieldDetailsSheet
 import com.example.ui.components.TabStripBar
@@ -154,6 +157,9 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
     val cbzReformatState by viewModel.cbzReformatState.collectAsStateWithLifecycle()
     val reFixState by viewModel.reFixState.collectAsStateWithLifecycle()
     val excluderViewerState by viewModel.excluderViewerState.collectAsStateWithLifecycle()
+    val compareAndDeleteState by viewModel.compareAndDeleteState.collectAsStateWithLifecycle()
+    val quickMoveFailedState by viewModel.quickMoveFailedState.collectAsStateWithLifecycle()
+    val seriesMoveCasState by viewModel.seriesMoveCasState.collectAsStateWithLifecycle()
     val adFilterState by viewModel.adFilterState.collectAsStateWithLifecycle()
     val customBlockRules by viewModel.customBlockRules.collectAsStateWithLifecycle()
     val longPressTarget by viewModel.longPressTarget.collectAsStateWithLifecycle()
@@ -707,7 +713,7 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
             cbzReformatState = cbzReformatState,
             reFixState = reFixState,
             directoryDialogState = directoryDialogState,
-            isBackEnabled = !readerState.isOpen && !excluderViewerState.isOpen,
+            isBackEnabled = !readerState.isOpen && !excluderViewerState.isOpen && !compareAndDeleteState.isOpen,
             onClose = { viewModel.libraryCoordinator.closeLibrary() },
             onSearchQueryChange = { q -> viewModel.libraryCoordinator.updateSearchQuery(q) },
             onToggleSeriesExpanded = { folderKey ->
@@ -741,6 +747,14 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
             onCbzReformatClick = { viewModel.openCbzReformat() },
             onReFixClick = { viewModel.openReFix() },
             onExcluderViewerClick = { viewModel.openExcluderViewer() },
+            onCompareAndDeleteClick = { viewModel.openCompareAndDelete() },
+            onQuickMoveFailedClick = { viewModel.openQuickMoveFailed() },
+            onToggleSelectionMode = { viewModel.libraryCoordinator.toggleSelectionMode() },
+            onExitSelectionMode = { viewModel.libraryCoordinator.exitSelectionMode() },
+            onToggleChapterSelection = { ch -> viewModel.libraryCoordinator.toggleChapterSelection(ch) },
+            onToggleSelectAllCbz = { viewModel.libraryCoordinator.toggleSelectAllCbzChapters() },
+            onMoveSelectedClick = { viewModel.openMoveSelectedCbz() },
+            onCasSelectedClick = { viewModel.openCasSelectedCbz() },
             onReopenSeriesEdit = { viewModel.seriesEditCoordinator.reopenSheet() },
             onEditSeries = { group -> viewModel.openEditSeries(group) },
             onOpenChapter = { chapter, seriesChapters ->
@@ -751,6 +765,46 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
             },
         )
     }
+
+    if (compareAndDeleteState.isOpen) {
+        CompareAndDeleteScreen(
+            state = compareAndDeleteState,
+            isBackEnabled = !readerState.isOpen,
+            onClose = { viewModel.compareAndDeleteCoordinator.close() },
+            onRescan = { viewModel.compareAndDeleteCoordinator.openAndStartScan() },
+            onSelectFilter = { filter -> viewModel.compareAndDeleteCoordinator.selectFilter(filter) },
+            onToggleSelectItem = { item -> viewModel.compareAndDeleteCoordinator.toggleSelectItem(item) },
+            onToggleSelectAllExact = { viewModel.compareAndDeleteCoordinator.toggleSelectAllExact() },
+            onPreviewItem = { item -> viewModel.compareAndDeleteCoordinator.openPreview(item) },
+            onDismissPreview = { viewModel.compareAndDeleteCoordinator.dismissPreview() },
+            onRequestDelete = { viewModel.compareAndDeleteCoordinator.requestDeleteSelected() },
+            onConfirmDelete = { viewModel.compareAndDeleteCoordinator.confirmDeleteSelectedVerifiedSources() },
+            onDismissDeleteConfirm = { viewModel.compareAndDeleteCoordinator.dismissDeleteConfirm() },
+            onDismissDeleteSummary = { viewModel.compareAndDeleteCoordinator.dismissDeleteSummary() },
+        )
+    }
+
+    QuickMoveFailedDialog(
+        state = quickMoveFailedState,
+        onConfirmMove = { viewModel.quickMoveFailedCoordinator.confirmMoveFailedFiles() },
+        onDismiss = { viewModel.quickMoveFailedCoordinator.close() },
+    )
+
+    SeriesMoveCasDialogs(
+        state = seriesMoveCasState,
+        onConfirmMoveFolder = { folder ->
+            viewModel.seriesMoveCasCoordinator.confirmMoveToExistingFolder(folder)
+        },
+        onSelectCasRoot = { uri -> viewModel.seriesMoveCasCoordinator.selectCasRoot(uri) },
+        onUpdateCasSeriesName = { name -> viewModel.seriesMoveCasCoordinator.updateCasSeriesName(name) },
+        onConfirmCas = { allowMerge -> viewModel.seriesMoveCasCoordinator.confirmCreateAsSeries(allowMerge) },
+        onResolveConflict = { action, applyAll ->
+            viewModel.seriesMoveCasCoordinator.resolveConflict(action, applyAll)
+        },
+        onDismiss = { viewModel.seriesMoveCasCoordinator.dismissDialogs() },
+        onDismissSummary = { viewModel.seriesMoveCasCoordinator.dismissSummary() },
+        onOpenSafFolderPicker = { viewModel.requestAddLibraryDirectory() },
+    )
 
     if (excluderViewerState.isOpen) {
         ExcluderMangaViewerScreen(

@@ -1,0 +1,877 @@
+package com.example.manga
+
+import android.content.Context
+import android.net.Uri
+import android.provider.DocumentsContract
+import com.example.data.repository.BrowserRepository
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.File
+import java.io.FileOutputStream
+import java.nio.charset.StandardCharsets
+import java.util.Locale
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
+
+enum class SeriesNameValidationError {
+    EMPTY,
+    INVALID_CHARS,
+    PATH_TRAVERSAL,
+    RESERVED_NAME,
+    DUPLICATE_EXISTING,
+}
+
+data class SeriesNameValidationResult(
+    val isValid: Boolean,
+    val sanitizedFolderName: String,
+    val displaySeriesName: String,
+    val error: SeriesNameValidationError? = null,
+    val message: String = "",
+)
+
+enum class BatchConflictAction {
+    RENAME,
+    SKIP,
+    CANCEL,
+}
+
+data class ExistingSeriesFolderOption(
+    val id: String,
+    val rootTreeUri: String,
+    val rootDisplayName: String,
+    val folderName: String,
+    val folderDocUri: Uri,
+)
+
+data class SeriesRootOption(
+    val entryId: String,
+    val displayName: String,
+    val treeUri: String,
+)
+
+data class BatchConflictPrompt(
+    val fileName: String,
+    val destinationSeriesName: String,
+    val suggestedRename: String,
+)
+
+data class SeriesBatchSummary(
+    val operationLabel: String,
+    val destinationSeriesName: String,
+    val succeededCount: Int,
+    val failedCount: Int,
+    val skippedCount: Int,
+    val failureDetails: List<String>,
+)
+
+data class SeriesMoveCasUiState(
+    val isMovePickerOpen: Boolean = false,
+    val isCasDialogOpen: Boolean = false,
+    val isLoadingDestinations: Boolean = false,
+    val isProcessing: Boolean = false,
+    val selectedChapters: List<CbzChapterItem> = emptyList(),
+    val existingSeriesFolders: List<ExistingSeriesFolderOption> = emptyList(),
+    val availableRoots: List<SeriesRootOption> = emptyList(),
+    val selectedRootTreeUri: String = "",
+    val casSeriesNameInput: String = "",
+    val casValidationError: String? = null,
+    val casDuplicateFolderWarning: ExistingSeriesFolderOption? = null,
+    val progressCurrent: Int = 0,
+    val progressTotal: Int = 0,
+    val progressText: String = "",
+    val activeConflict: BatchConflictPrompt? = null,
+    val summary: SeriesBatchSummary? = null,
+)
+
+class SeriesMoveCasCoordinator(
+    private val context: Context,
+    private val scope: CoroutineScope,
+    private val repository: BrowserRepository,
+    private val onNotify: (String) -> Unit,
+    private val onBatchCompleted: () -> Unit,
+) {
+    private val _state = MutableStateFlow(SeriesMoveCasUiState())
+    val state: StateFlow<SeriesMoveCasUiState> = _state.asStateFlow()
+
+    private val tempDir = File(context.cacheDir, "series_move_cas_temp")
+    private var loadJob: Job? = null
+    private var batchJob: Job? = null
+    private var conflictDeferred: CompletableDeferred<Pair<BatchConflictAction, Boolean>>? = null
+
+    fun openMovePicker(selectedChapters: List<CbzChapterItem>, currentTreeUri: String) {
+        val cbzOnly = selectedChapters.filter { it.isCbz }
+        if (cbzOnly.isEmpty()) {
+            onNotify("กรุณาเลือกไฟล์ CBZ อย่างน้อย 1 ไฟล์")
+            return
+        }
+        loadJob?.cancel()
+        _state.update {
+            SeriesMoveCasUiState(
+                isMovePickerOpen = true,
+                isLoadingDestinations = true,
+                selectedChapters = cbzOnly,
+                selectedRootTreeUri = currentTreeUri,
+            )
+        }
+        loadJob = scope.launch {
+            val (roots, folders) = loadRootsAndSeriesFolders(currentTreeUri)
+            _state.update {
+                it.copy(
+                    isLoadingDestinations = false,
+                    availableRoots = roots,
+                    existingSeriesFolders = folders,
+                    selectedRootTreeUri = roots.firstOrNull { r -> r.treeUri == currentTreeUri }?.treeUri
+                        ?: roots.firstOrNull()?.treeUri.orEmpty(),
+                )
+            }
+        }
+    }
+
+    fun openCasDialog(selectedChapters: List<CbzChapterItem>, currentTreeUri: String) {
+        val cbzOnly = selectedChapters.filter { it.isCbz }
+        if (cbzOnly.isEmpty()) {
+            onNotify("กรุณาเลือกไฟล์ CBZ อย่างน้อย 1 ไฟล์")
+            return
+        }
+        loadJob?.cancel()
+        _state.update {
+            SeriesMoveCasUiState(
+                isCasDialogOpen = true,
+                isLoadingDestinations = true,
+                selectedChapters = cbzOnly,
+                selectedRootTreeUri = currentTreeUri,
+            )
+        }
+        loadJob = scope.launch {
+            val (roots, folders) = loadRootsAndSeriesFolders(currentTreeUri)
+            _state.update {
+                it.copy(
+                    isLoadingDestinations = false,
+                    availableRoots = roots,
+                    existingSeriesFolders = folders,
+                    selectedRootTreeUri = roots.firstOrNull { r -> r.treeUri == currentTreeUri }?.treeUri
+                        ?: roots.firstOrNull()?.treeUri.orEmpty(),
+                )
+            }
+        }
+    }
+
+    fun selectCasRoot(treeUri: String) {
+        _state.update {
+            it.copy(
+                selectedRootTreeUri = treeUri,
+                casDuplicateFolderWarning = null,
+                casValidationError = null,
+            )
+        }
+    }
+
+    fun updateCasSeriesName(name: String) {
+        _state.update {
+            it.copy(
+                casSeriesNameInput = name,
+                casValidationError = null,
+                casDuplicateFolderWarning = null,
+            )
+        }
+    }
+
+    fun dismissDialogs() {
+        if (_state.value.isProcessing) return
+        loadJob?.cancel()
+        _state.update { SeriesMoveCasUiState() }
+    }
+
+    fun dismissSummary() {
+        _state.update { it.copy(summary = null) }
+    }
+
+    fun resolveConflict(action: BatchConflictAction, applyToAll: Boolean) {
+        conflictDeferred?.complete(action to applyToAll)
+        conflictDeferred = null
+        _state.update { it.copy(activeConflict = null) }
+    }
+
+    fun confirmMoveToExistingFolder(targetFolder: ExistingSeriesFolderOption) {
+        if (_state.value.isProcessing) return
+        val chapters = _state.value.selectedChapters
+        if (chapters.isEmpty()) return
+        _state.update { it.copy(isMovePickerOpen = false) }
+        executeBatch(
+            operationLabel = "Move",
+            chapters = chapters,
+            destRootTreeUri = targetFolder.rootTreeUri,
+            destFolderName = targetFolder.folderName,
+            destSeriesDisplayName = targetFolder.folderName,
+            destFolderDocUri = targetFolder.folderDocUri,
+        )
+    }
+
+    fun confirmCreateAsSeries(allowMergeExisting: Boolean = false) {
+        val current = _state.value
+        if (current.isProcessing) return
+        val rootUri = current.selectedRootTreeUri
+        if (rootUri.isBlank() || !SafLibrarySaver.hasValidTreePermission(context, rootUri)) {
+            _state.update { it.copy(casValidationError = "กรุณาเลือกโฟลเดอร์ปลายทางที่มีสิทธิ์เขียน") }
+            return
+        }
+
+        val existingInRoot = current.existingSeriesFolders.filter { it.rootTreeUri == rootUri }
+        val validation = validateSeriesName(
+            rawName = current.casSeriesNameInput,
+            existingFolderNames = if (allowMergeExisting) emptySet() else existingInRoot.map { it.folderName }.toSet(),
+        )
+        if (!validation.isValid) {
+            if (validation.error == SeriesNameValidationError.DUPLICATE_EXISTING && !allowMergeExisting) {
+                val match = existingInRoot.firstOrNull {
+                    MangaMetadataUtils.normalizeSeriesKey(it.folderName) ==
+                        MangaMetadataUtils.normalizeSeriesKey(validation.sanitizedFolderName)
+                }
+                _state.update {
+                    it.copy(
+                        casValidationError = validation.message,
+                        casDuplicateFolderWarning = match,
+                    )
+                }
+                return
+            }
+            _state.update {
+                it.copy(
+                    casValidationError = validation.message,
+                    casDuplicateFolderWarning = null,
+                )
+            }
+            return
+        }
+
+        _state.update {
+            it.copy(
+                isCasDialogOpen = false,
+                casValidationError = null,
+                casDuplicateFolderWarning = null,
+            )
+        }
+        scope.launch {
+            val folderDocUri = withContext(Dispatchers.IO) {
+                findOrCreatePhysicalFolder(rootUri, validation.sanitizedFolderName)
+            }
+            if (folderDocUri == null) {
+                _state.update {
+                    it.copy(
+                        summary = SeriesBatchSummary(
+                            operationLabel = "Create As Series",
+                            destinationSeriesName = validation.displaySeriesName,
+                            succeededCount = 0,
+                            failedCount = current.selectedChapters.size,
+                            skippedCount = 0,
+                            failureDetails = listOf("ไม่สามารถสร้างโฟลเดอร์ซีรีส์ \"${validation.sanitizedFolderName}\" ได้"),
+                        ),
+                    )
+                }
+                return@launch
+            }
+            executeBatch(
+                operationLabel = "Create As Series",
+                chapters = current.selectedChapters,
+                destRootTreeUri = rootUri,
+                destFolderName = validation.sanitizedFolderName,
+                destSeriesDisplayName = validation.displaySeriesName,
+                destFolderDocUri = folderDocUri,
+            )
+        }
+    }
+
+    private fun executeBatch(
+        operationLabel: String,
+        chapters: List<CbzChapterItem>,
+        destRootTreeUri: String,
+        destFolderName: String,
+        destSeriesDisplayName: String,
+        destFolderDocUri: Uri,
+    ) {
+        batchJob?.cancel()
+        _state.update {
+            it.copy(
+                isProcessing = true,
+                progressCurrent = 0,
+                progressTotal = chapters.size,
+                progressText = "กำลังเตรียมไฟล์…",
+            )
+        }
+        batchJob = scope.launch {
+            var succeeded = 0
+            var failed = 0
+            var skipped = 0
+            val failureDetails = mutableListOf<String>()
+            var stickyConflictAction: BatchConflictAction? = null
+            var cancelled = false
+            tempDir.mkdirs()
+
+            for ((idx, chapter) in chapters.withIndex()) {
+                if (cancelled) {
+                    skipped++
+                    continue
+                }
+                _state.update {
+                    it.copy(
+                        progressCurrent = idx + 1,
+                        progressText = "กำลังดำเนินการ (${idx + 1}/${chapters.size}): ${chapter.fileName}",
+                    )
+                }
+                if (!chapter.isCbz) {
+                    skipped++
+                    continue
+                }
+
+                val rootTreeUri = Uri.parse(destRootTreeUri)
+                var targetFileName = chapter.fileName
+                val existingConflict = withContext(Dispatchers.IO) {
+                    findChildDocIgnoreCase(rootTreeUri, destFolderDocUri, targetFileName)
+                }
+
+                if (existingConflict != null && existingConflict.first != chapter.documentUri) {
+                    val chosenAction = stickyConflictAction ?: run {
+                        val existingNames = withContext(Dispatchers.IO) {
+                            listChildNamesLower(rootTreeUri, destFolderDocUri)
+                        }
+                        val suggested = buildUniqueConflictFileName(targetFileName, existingNames)
+                        val deferred = CompletableDeferred<Pair<BatchConflictAction, Boolean>>()
+                        conflictDeferred = deferred
+                        _state.update {
+                            it.copy(
+                                activeConflict = BatchConflictPrompt(
+                                    fileName = targetFileName,
+                                    destinationSeriesName = destSeriesDisplayName,
+                                    suggestedRename = suggested,
+                                ),
+                            )
+                        }
+                        val (action, applyAll) = deferred.await()
+                        if (applyAll) stickyConflictAction = action
+                        action
+                    }
+
+                    when (chosenAction) {
+                        BatchConflictAction.CANCEL -> {
+                            cancelled = true
+                            skipped++
+                            continue
+                        }
+                        BatchConflictAction.SKIP -> {
+                            skipped++
+                            continue
+                        }
+                        BatchConflictAction.RENAME -> {
+                            val existingNames = withContext(Dispatchers.IO) {
+                                listChildNamesLower(rootTreeUri, destFolderDocUri)
+                            }
+                            targetFileName = buildUniqueConflictFileName(targetFileName, existingNames)
+                        }
+                    }
+                }
+
+                val errorMsg = rebuildVerifyAndMoveSingleCbz(
+                    chapter = chapter,
+                    destRootTreeUri = destRootTreeUri,
+                    destFolderDocUri = destFolderDocUri,
+                    destSeriesDisplayName = destSeriesDisplayName,
+                    targetFileName = targetFileName,
+                    inPlaceSameDocument = existingConflict?.first == chapter.documentUri,
+                )
+                if (errorMsg == null) {
+                    succeeded++
+                } else {
+                    failed++
+                    failureDetails.add("${chapter.fileName}: $errorMsg")
+                }
+            }
+
+            _state.update {
+                it.copy(
+                    isProcessing = false,
+                    activeConflict = null,
+                    progressText = "",
+                    summary = SeriesBatchSummary(
+                        operationLabel = operationLabel,
+                        destinationSeriesName = destSeriesDisplayName,
+                        succeededCount = succeeded,
+                        failedCount = failed,
+                        skippedCount = skipped,
+                        failureDetails = failureDetails,
+                    ),
+                )
+            }
+            if (succeeded > 0) {
+                onBatchCompleted()
+                onNotify("$operationLabel สำเร็จ $succeeded ไฟล์ → $destSeriesDisplayName")
+            }
+        }
+    }
+
+    /**
+     * Full transaction safety:
+     * 1. Copy original CBZ to local temp file.
+     * 2. Rebuild archive updating ONLY ComicInfo.xml <Series> (preserving all other tags & entries).
+     * 3. Validate XML + ZIP integrity + decode-test all images locally.
+     * 4. Write to destination physical Series folder (never silent overwrite).
+     * 5. Re-verify destination size, XML Series, ZIP integrity & image decode.
+     * 6. Delete original ONLY after verified.
+     */
+    private suspend fun rebuildVerifyAndMoveSingleCbz(
+        chapter: CbzChapterItem,
+        destRootTreeUri: String,
+        destFolderDocUri: Uri,
+        destSeriesDisplayName: String,
+        targetFileName: String,
+        inPlaceSameDocument: Boolean,
+    ): String? = withContext(Dispatchers.IO) {
+        val rawCopy = File(tempDir, "src_${System.nanoTime()}.cbz")
+        val rebuiltFile = File(tempDir, "out_${System.nanoTime()}.cbz")
+        var createdDestUri: Uri? = null
+        try {
+            val copied = context.contentResolver.openInputStream(chapter.documentUri)?.use { input ->
+                BufferedOutputStream(FileOutputStream(rawCopy)).use { out ->
+                    input.copyTo(out)
+                }
+                true
+            } ?: false
+            if (!copied || !rawCopy.exists() || rawCopy.length() <= 0L) {
+                return@withContext "ไม่สามารถคัดลอกไฟล์ต้นฉบับเพื่อดำเนินการได้"
+            }
+
+            val rebuildResult = rebuildLocalCbzSeriesOnly(
+                sourceCbz = rawCopy,
+                outputCbz = rebuiltFile,
+                newSeriesName = destSeriesDisplayName,
+            )
+            if (!rebuildResult.first) {
+                return@withContext rebuildResult.second
+            }
+
+            if (!SafLibrarySaver.verifyLocalCbzDecodable(rebuiltFile, expectedPageCount = 1)) {
+                return@withContext "ตรวจสอบภาพในไฟล์ CBZ ที่สร้างใหม่ไม่ผ่าน (ยกเลิกเพื่อรักษาต้นฉบับ)"
+            }
+
+            val targetUri = if (inPlaceSameDocument) {
+                chapter.documentUri
+            } else {
+                DocumentsContract.createDocument(
+                    context.contentResolver,
+                    destFolderDocUri,
+                    "application/vnd.comicbook+zip",
+                    targetFileName,
+                ).also { createdDestUri = it }
+                    ?: return@withContext "ไม่สามารถสร้างไฟล์ปลายทางในโฟลเดอร์ซีรีส์ได้"
+            }
+
+            val writeMode = if (inPlaceSameDocument) "wt" else "w"
+            val wroteOk = context.contentResolver.openOutputStream(targetUri, writeMode)?.use { out ->
+                BufferedInputStream(rebuiltFile.inputStream()).use { input ->
+                    input.copyTo(out)
+                    out.flush()
+                }
+                true
+            } ?: false
+            if (!wroteOk) {
+                if (createdDestUri != null) {
+                    SafLibrarySaver.deleteSafDocument(context, createdDestUri!!)
+                }
+                return@withContext "เขียนไฟล์ไปปลายทางไม่สำเร็จ"
+            }
+
+            val destValid = SafLibrarySaver.verifySafCbzFullyReadableAndDecodable(
+                context = context,
+                docUri = targetUri,
+                expectedPageCount = 1,
+                requireComicInfo = true,
+            )
+            val destSeriesMatches = verifySafComicInfoSeries(targetUri, destSeriesDisplayName)
+            if (!destValid || !destSeriesMatches) {
+                if (createdDestUri != null) {
+                    SafLibrarySaver.deleteSafDocument(context, createdDestUri!!)
+                }
+                return@withContext "ตรวจสอบไฟล์ปลายทางหรือ ComicInfo.xml ไม่ผ่าน (เก็บต้นฉบับไว้)"
+            }
+
+            if (!inPlaceSameDocument && targetUri != chapter.documentUri) {
+                val deleted = SafLibrarySaver.deleteSafDocument(context, chapter.documentUri)
+                if (!deleted) {
+                    return@withContext "บันทึกปลายทางสำเร็จแล้ว แต่ไม่สามารถลบไฟล์ต้นฉบับได้"
+                }
+            }
+            null
+        } catch (e: Throwable) {
+            if (createdDestUri != null) {
+                SafLibrarySaver.deleteSafDocument(context, createdDestUri!!)
+            }
+            e.message ?: "เกิดข้อผิดพลาดระหว่างการย้ายไฟล์"
+        } finally {
+            rawCopy.delete()
+            rebuiltFile.delete()
+        }
+    }
+
+    private fun verifySafComicInfoSeries(docUri: Uri, expectedSeries: String): Boolean {
+        return try {
+            context.contentResolver.openInputStream(docUri)?.use { rawIn ->
+                ZipInputStream(BufferedInputStream(rawIn)).use { zipIn ->
+                    while (true) {
+                        val entry = zipIn.nextEntry ?: break
+                        if (entry.name.equals("ComicInfo.xml", ignoreCase = true)) {
+                            val parsed = ComicInfoXmlBuilder.parseXml(zipIn.readBytes())
+                            return parsed?.series?.trim() == expectedSeries.trim()
+                        }
+                        zipIn.closeEntry()
+                    }
+                }
+            }
+            false
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private suspend fun loadRootsAndSeriesFolders(currentTreeUri: String): Pair<List<SeriesRootOption>, List<ExistingSeriesFolderOption>> =
+        withContext(Dispatchers.IO) {
+            val settings = repository.settings.first()
+            val config = LibraryDirectoryManager.initializeOrSync(
+                config = settings.libraryDirectoriesConfig,
+                legacyMangaLibraryUri = settings.mangaLibraryUri,
+                legacyConverterOutputUri = settings.converterOutputUri,
+                legacyExcluderMangaUri = settings.excluderMangaUri,
+            )
+            val roots = LibraryDirectoryManager.browsableEntries(config)
+                .filter { it.defaultKind != DefaultDirectoryKind.EXCLUDER_MANGA }
+                .filter { it.treeUri.isNotBlank() && SafLibrarySaver.hasValidTreePermission(context, it.treeUri) }
+                .map { SeriesRootOption(it.id, it.displayName, it.treeUri) }
+                .sortedBy { if (it.treeUri == currentTreeUri) 0 else 1 }
+
+            val folders = mutableListOf<ExistingSeriesFolderOption>()
+            for (root in roots) {
+                val rootTreeUri = Uri.parse(root.treeUri)
+                val rootDocId = DocumentsContract.getTreeDocumentId(rootTreeUri)
+                val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(rootTreeUri, rootDocId)
+                try {
+                    context.contentResolver.query(
+                        childrenUri,
+                        arrayOf(
+                            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                            DocumentsContract.Document.COLUMN_MIME_TYPE,
+                        ),
+                        null,
+                        null,
+                        null,
+                    )?.use { cursor ->
+                        val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                        val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                        val mimeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                        while (cursor.moveToNext()) {
+                            if (idIdx < 0 || nameIdx < 0 || mimeIdx < 0) continue
+                            if (cursor.getString(mimeIdx) != DocumentsContract.Document.MIME_TYPE_DIR) continue
+                            val docId = cursor.getString(idIdx) ?: continue
+                            val name = cursor.getString(nameIdx) ?: continue
+                            val docUri = DocumentsContract.buildDocumentUriUsingTree(rootTreeUri, docId)
+                            folders.add(
+                                ExistingSeriesFolderOption(
+                                    id = "${root.entryId}::$name",
+                                    rootTreeUri = root.treeUri,
+                                    rootDisplayName = root.displayName,
+                                    folderName = name,
+                                    folderDocUri = docUri,
+                                ),
+                            )
+                        }
+                    }
+                } catch (_: Throwable) {
+                    // Ignore unreadable root
+                }
+            }
+            val sortedFolders = folders.sortedWith(
+                compareBy<ExistingSeriesFolderOption> { if (it.rootTreeUri == currentTreeUri) 0 else 1 }
+                    .thenBy(NaturalSortComparator) { it.folderName },
+            )
+            roots to sortedFolders
+        }
+
+    private fun findOrCreatePhysicalFolder(rootTreeUriString: String, folderName: String): Uri? {
+        val rootTreeUri = Uri.parse(rootTreeUriString)
+        val rootDocId = DocumentsContract.getTreeDocumentId(rootTreeUri)
+        val rootDocUri = DocumentsContract.buildDocumentUriUsingTree(rootTreeUri, rootDocId)
+        val existing = findChildDocIgnoreCase(rootTreeUri, rootDocUri, folderName)
+        if (existing != null) return existing.first
+        return try {
+            DocumentsContract.createDocument(
+                context.contentResolver,
+                rootDocUri,
+                DocumentsContract.Document.MIME_TYPE_DIR,
+                folderName,
+            )
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun findChildDocIgnoreCase(rootTreeUri: Uri, parentDocUri: Uri, displayName: String): Pair<Uri, String>? {
+        val parentDocId = DocumentsContract.getDocumentId(parentDocUri)
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(rootTreeUri, parentDocId)
+        return try {
+            context.contentResolver.query(
+                childrenUri,
+                arrayOf(
+                    DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                    DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                ),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                var ignoreCase: Pair<Uri, String>? = null
+                while (cursor.moveToNext()) {
+                    if (idIdx < 0 || nameIdx < 0) continue
+                    val name = cursor.getString(nameIdx) ?: continue
+                    val docId = cursor.getString(idIdx) ?: continue
+                    val uri = DocumentsContract.buildDocumentUriUsingTree(rootTreeUri, docId)
+                    if (name == displayName) return uri to name
+                    if (ignoreCase == null && name.equals(displayName, ignoreCase = true)) {
+                        ignoreCase = uri to name
+                    }
+                }
+                ignoreCase
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun listChildNamesLower(rootTreeUri: Uri, parentDocUri: Uri): Set<String> {
+        val parentDocId = DocumentsContract.getDocumentId(parentDocUri)
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(rootTreeUri, parentDocId)
+        val names = mutableSetOf<String>()
+        try {
+            context.contentResolver.query(
+                childrenUri,
+                arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                while (cursor.moveToNext()) {
+                    if (nameIdx >= 0) {
+                        cursor.getString(nameIdx)?.lowercase(Locale.US)?.let(names::add)
+                    }
+                }
+            }
+        } catch (_: Throwable) {
+        }
+        return names
+    }
+
+    fun cleanupTemp() {
+        conflictDeferred?.cancel()
+        conflictDeferred = null
+        tempDir.deleteRecursively()
+    }
+
+    companion object {
+        private val INVALID_FS_CHARS = Regex("[\\\\/:*?\"<>|\\u0000-\\u001F]")
+        private val RESERVED_NAMES = setOf(
+            "CON", "PRN", "AUX", "NUL",
+            "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+            "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+        )
+
+        /**
+         * Pure JVM validator for Create As Series (CAS) names.
+         */
+        fun validateSeriesName(
+            rawName: String,
+            existingFolderNames: Set<String> = emptySet(),
+        ): SeriesNameValidationResult {
+            val trimmed = rawName.trim()
+            if (trimmed.isEmpty()) {
+                return SeriesNameValidationResult(
+                    isValid = false,
+                    sanitizedFolderName = "",
+                    displaySeriesName = "",
+                    error = SeriesNameValidationError.EMPTY,
+                    message = "กรุณาระบุชื่อซีรีส์",
+                )
+            }
+            if (trimmed == "." || trimmed == ".." || trimmed.contains("../") || trimmed.contains("..\\")) {
+                return SeriesNameValidationResult(
+                    isValid = false,
+                    sanitizedFolderName = "",
+                    displaySeriesName = trimmed,
+                    error = SeriesNameValidationError.PATH_TRAVERSAL,
+                    message = "ชื่อซีรีส์ต้องไม่มีรูปแบบพาธที่ไม่อนุญาต (เช่น ..)",
+                )
+            }
+            if (INVALID_FS_CHARS.containsMatchIn(trimmed)) {
+                return SeriesNameValidationResult(
+                    isValid = false,
+                    sanitizedFolderName = MangaMetadataUtils.sanitizeFilename(trimmed, fallback = "Series"),
+                    displaySeriesName = trimmed,
+                    error = SeriesNameValidationError.INVALID_CHARS,
+                    message = "ชื่อซีรีส์มีอักขระที่ไม่สามารถใช้เป็นชื่อโฟลเดอร์ได้ (\\ / : * ? \" < > |)",
+                )
+            }
+            val upperBase = trimmed.substringBefore('.').uppercase(Locale.US)
+            if (upperBase in RESERVED_NAMES) {
+                return SeriesNameValidationResult(
+                    isValid = false,
+                    sanitizedFolderName = "",
+                    displaySeriesName = trimmed,
+                    error = SeriesNameValidationError.RESERVED_NAME,
+                    message = "ชื่อนี้เป็นชื่อสงวนของระบบ กรุณาใช้ชื่ออื่น",
+                )
+            }
+
+            val sanitized = MangaMetadataUtils.sanitizeFilename(trimmed, fallback = "Series")
+            val normalizedTarget = MangaMetadataUtils.normalizeSeriesKey(sanitized)
+            val duplicate = existingFolderNames.any {
+                MangaMetadataUtils.normalizeSeriesKey(it) == normalizedTarget
+            }
+            if (duplicate) {
+                return SeriesNameValidationResult(
+                    isValid = false,
+                    sanitizedFolderName = sanitized,
+                    displaySeriesName = trimmed,
+                    error = SeriesNameValidationError.DUPLICATE_EXISTING,
+                    message = "มีโฟลเดอร์ซีรีส์ \"$sanitized\" อยู่แล้ว กรุณาเลือกย้ายรวมหรือใช้ชื่อใหม่",
+                )
+            }
+
+            return SeriesNameValidationResult(
+                isValid = true,
+                sanitizedFolderName = sanitized,
+                displaySeriesName = trimmed,
+            )
+        }
+
+        /**
+         * Generates a unique conflict-free filename preserving the .cbz extension.
+         */
+        fun buildUniqueConflictFileName(
+            fileName: String,
+            existingLowerNames: Set<String>,
+        ): String {
+            val lowerExt = if (fileName.lowercase(Locale.US).endsWith(".cbz")) {
+                fileName.takeLast(4)
+            } else {
+                ".cbz"
+            }
+            val stem = if (fileName.lowercase(Locale.US).endsWith(".cbz")) {
+                fileName.dropLast(4)
+            } else {
+                fileName
+            }
+            var idx = 2
+            while (idx <= 9999) {
+                val candidate = "$stem ($idx)$lowerExt"
+                if (candidate.lowercase(Locale.US) !in existingLowerNames) return candidate
+                idx++
+            }
+            return "$stem (${System.currentTimeMillis()})$lowerExt"
+        }
+
+        /**
+         * Rebuilds a local CBZ file updating ONLY ComicInfo.xml <Series>, preserving
+         * all image entries, ordering, unrelated entries, and every other XML field.
+         * Pure JVM / Robolectric testable.
+         */
+        fun rebuildLocalCbzSeriesOnly(
+            sourceCbz: File,
+            outputCbz: File,
+            newSeriesName: String,
+        ): Pair<Boolean, String?> {
+            if (!sourceCbz.exists() || sourceCbz.length() <= 0L) {
+                return false to "ไม่พบไฟล์ CBZ ต้นฉบับ"
+            }
+            return try {
+                var existingComicInfoBytes: ByteArray? = null
+                var hasAnyEntry = false
+                ZipInputStream(BufferedInputStream(sourceCbz.inputStream())).use { zipIn ->
+                    while (true) {
+                        val entry = zipIn.nextEntry ?: break
+                        if (!ZipSafety.isSafeEntryPath(entry.name)) {
+                            return false to "พบพาธไฟล์ภายใน CBZ ไม่ปลอดภัย"
+                        }
+                        if (!entry.isDirectory) hasAnyEntry = true
+                        if (entry.name.equals("ComicInfo.xml", ignoreCase = true)) {
+                            existingComicInfoBytes = zipIn.readBytes()
+                        }
+                        zipIn.closeEntry()
+                    }
+                }
+                if (!hasAnyEntry) {
+                    return false to "ไฟล์ CBZ ต้นฉบับว่าง"
+                }
+
+                val updatedXml = ComicInfoXmlBuilder.updateSeriesInXml(existingComicInfoBytes, newSeriesName)
+                val parsedCheck = ComicInfoXmlBuilder.parseXml(updatedXml.toByteArray(StandardCharsets.UTF_8))
+                if (parsedCheck == null || parsedCheck.series.trim() != newSeriesName.trim()) {
+                    return false to "ไม่สามารถตรวจสอบ ComicInfo.xml ที่อัปเดตได้"
+                }
+
+                var wroteComicInfo = false
+                ZipInputStream(BufferedInputStream(sourceCbz.inputStream())).use { zipIn ->
+                    ZipOutputStream(BufferedOutputStream(FileOutputStream(outputCbz))).use { zipOut ->
+                        val buf = ByteArray(16 * 1024)
+                        while (true) {
+                            val entry = zipIn.nextEntry ?: break
+                            val entryName = entry.name
+                            if (entry.isDirectory) {
+                                zipIn.closeEntry()
+                                continue
+                            }
+                            if (entryName.equals("ComicInfo.xml", ignoreCase = true)) {
+                                val outEntry = ZipEntry("ComicInfo.xml")
+                                zipOut.putNextEntry(outEntry)
+                                zipOut.write(updatedXml.toByteArray(StandardCharsets.UTF_8))
+                                zipOut.closeEntry()
+                                wroteComicInfo = true
+                                zipIn.closeEntry()
+                                continue
+                            }
+                            val copyEntry = ZipEntry(entryName)
+                            zipOut.putNextEntry(copyEntry)
+                            while (true) {
+                                val n = zipIn.read(buf)
+                                if (n <= 0) break
+                                zipOut.write(buf, 0, n)
+                            }
+                            zipOut.closeEntry()
+                            zipIn.closeEntry()
+                        }
+                        if (!wroteComicInfo) {
+                            val outEntry = ZipEntry("ComicInfo.xml")
+                            zipOut.putNextEntry(outEntry)
+                            zipOut.write(updatedXml.toByteArray(StandardCharsets.UTF_8))
+                            zipOut.closeEntry()
+                        }
+                    }
+                }
+                true to null
+            } catch (e: Throwable) {
+                outputCbz.delete()
+                false to (e.message ?: "ไม่สามารถสร้างไฟล์ CBZ ใหม่ได้")
+            }
+        }
+    }
+}

@@ -37,7 +37,12 @@ import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesomeMotion
 import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.CleaningServices
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CompareArrows
+import androidx.compose.material.icons.rounded.CreateNewFolder
+import androidx.compose.material.icons.rounded.DriveFileMove
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -46,6 +51,7 @@ import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.LibraryBooks
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.MoveDown
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Search
@@ -54,6 +60,7 @@ import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -93,6 +100,7 @@ import com.example.R
 import com.example.data.db.ReadingProgressEntity
 import com.example.manga.CbzChapterItem
 import com.example.manga.CbzReformatUiState
+import com.example.manga.DefaultDirectoryKind
 import com.example.manga.LibraryDirectoryEntry
 import com.example.manga.LibraryFileStatus
 import com.example.manga.LibrarySeriesGroup
@@ -180,13 +188,25 @@ fun MangaLibraryScreen(
     onCbzReformatClick: () -> Unit,
     onReFixClick: () -> Unit = {},
     onExcluderViewerClick: () -> Unit = {},
+    onCompareAndDeleteClick: () -> Unit = {},
+    onQuickMoveFailedClick: () -> Unit = {},
+    onToggleSelectionMode: () -> Unit = {},
+    onExitSelectionMode: () -> Unit = {},
+    onToggleChapterSelection: (CbzChapterItem) -> Unit = {},
+    onToggleSelectAllCbz: () -> Unit = {},
+    onMoveSelectedClick: () -> Unit = {},
+    onCasSelectedClick: () -> Unit = {},
     onReopenSeriesEdit: () -> Unit,
     onEditSeries: (LibrarySeriesGroup) -> Unit,
     onOpenChapter: (CbzChapterItem, List<CbzChapterItem>) -> Unit,
     onEditChapterInfo: (CbzChapterItem) -> Unit,
 ) {
     BackHandler(enabled = isBackEnabled) {
-        onClose()
+        if (state.isSelectionMode) {
+            onExitSelectionMode()
+        } else {
+            onClose()
+        }
     }
 
     var overflowMenuExpanded by remember { mutableStateOf(false) }
@@ -251,184 +271,347 @@ fun MangaLibraryScreen(
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             // Header toolbar
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 6.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(
-                    onClick = onClose,
+            val isDestinationDirectory = selectedDirectory?.defaultKind == DefaultDirectoryKind.DESTINATION
+            val isExcluderDirectory = selectedDirectory?.defaultKind == DefaultDirectoryKind.EXCLUDER_MANGA
+            val quickMoveEnabled = state.hasValidPermission && !isExcluderDirectory
+            val selectedCbzCount = state.selectedChapterKeys.size
+
+            if (state.isSelectionMode) {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer,
                     modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("library_back_button"),
+                        .fillMaxWidth()
+                        .testTag("library_selection_toolbar"),
                 ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = stringResource(R.string.action_back),
-                    )
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 4.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            IconButton(
+                                onClick = onExitSelectionMode,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("library_selection_cancel_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = stringResource(R.string.library_multiselect_cancel),
+                                )
+                            }
+                            Text(
+                                text = stringResource(R.string.library_multiselect_count, selectedCbzCount),
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(horizontal = 4.dp),
+                            )
+                            TextButton(
+                                onClick = onMoveSelectedClick,
+                                enabled = selectedCbzCount > 0,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("library_selection_move_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DriveFileMove,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(stringResource(R.string.library_multiselect_move))
+                            }
+                            TextButton(
+                                onClick = onCasSelectedClick,
+                                enabled = selectedCbzCount > 0,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("library_selection_cas_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CreateNewFolder,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(stringResource(R.string.library_multiselect_cas))
+                            }
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = "เลือกได้เฉพาะไฟล์ CBZ เท่านั้น",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f),
+                            )
+                            TextButton(
+                                onClick = onToggleSelectAllCbz,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("library_selection_select_all_button"),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.library_multiselect_select_all),
+                                    style = MaterialTheme.typography.labelMedium,
+                                )
+                            }
+                        }
+                    }
                 }
-
-                Text(
-                    text = stringResource(R.string.library_title),
-                    style = MaterialTheme.typography.titleLarge,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+            } else {
+                Row(
                     modifier = Modifier
-                        .weight(1f)
-                        .padding(horizontal = 4.dp),
-                )
-
-                IconButton(
-                    onClick = { onToggleViewMode(!isGridView) },
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("library_view_toggle_button"),
+                        .fillMaxWidth()
+                        .padding(horizontal = 6.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(
-                        imageVector = if (isGridView) {
-                            Icons.Rounded.ViewAgenda
-                        } else {
-                            Icons.Rounded.GridView
-                        },
-                        contentDescription = stringResource(
-                            if (isGridView) {
-                                R.string.library_view_list
-                            } else {
-                                R.string.library_view_grid
-                            },
-                        ),
-                    )
-                }
-
-                IconButton(
-                    onClick = onRefresh,
-                    enabled = !state.isScanning,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("library_refresh_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Refresh,
-                        contentDescription = stringResource(R.string.library_refresh),
-                    )
-                }
-
-                Box {
                     IconButton(
-                        onClick = { overflowMenuExpanded = true },
+                        onClick = onClose,
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
-                            .testTag("library_overflow_menu_button"),
+                            .testTag("library_back_button"),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.MoreVert,
-                            contentDescription = stringResource(R.string.cd_library_more_actions),
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = stringResource(R.string.action_back),
                         )
                     }
 
-                    DropdownMenu(
-                        expanded = overflowMenuExpanded,
-                        onDismissRequest = { overflowMenuExpanded = false },
-                        modifier = Modifier.testTag("library_overflow_menu"),
+                    Text(
+                        text = stringResource(R.string.library_title),
+                        style = MaterialTheme.typography.titleLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 4.dp),
+                    )
+
+                    IconButton(
+                        onClick = { onToggleViewMode(!isGridView) },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("library_view_toggle_button"),
                     ) {
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = stringResource(R.string.cbz_reformat_button),
-                                    color = if (state.isConverterPathReady) {
-                                        MaterialTheme.colorScheme.error
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                                    },
-                                )
+                        Icon(
+                            imageVector = if (isGridView) {
+                                Icons.Rounded.ViewAgenda
+                            } else {
+                                Icons.Rounded.GridView
                             },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Rounded.CleaningServices,
-                                    contentDescription = null,
-                                    tint = if (state.isConverterPathReady) {
-                                        MaterialTheme.colorScheme.error
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                                    },
-                                )
-                            },
-                            enabled = state.isConverterPathReady,
-                            onClick = {
-                                overflowMenuExpanded = false
-                                onCbzReformatClick()
-                            },
-                            modifier = Modifier.testTag("library_overflow_reformatted"),
+                            contentDescription = stringResource(
+                                if (isGridView) {
+                                    R.string.library_view_list
+                                } else {
+                                    R.string.library_view_grid
+                                },
+                            ),
                         )
-                        DropdownMenuItem(
-                            text = {
-                                Column {
-                                    Text(stringResource(R.string.quick_converter_button))
-                                    if (!state.isExcluderReady) {
-                                        Text(
-                                            text = stringResource(R.string.excluder_manga_required_notice),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.error,
-                                        )
+                    }
+
+                    IconButton(
+                        onClick = onRefresh,
+                        enabled = !state.isScanning,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("library_refresh_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = stringResource(R.string.library_refresh),
+                        )
+                    }
+
+                    // Multi-select icon placed strictly between Refresh and MoreVert
+                    IconButton(
+                        onClick = onToggleSelectionMode,
+                        enabled = state.hasValidPermission && !state.isScanning,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("library_multiselect_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Checklist,
+                            contentDescription = stringResource(R.string.library_multiselect_cd),
+                        )
+                    }
+
+                    Box {
+                        IconButton(
+                            onClick = { overflowMenuExpanded = true },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("library_overflow_menu_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MoreVert,
+                                contentDescription = stringResource(R.string.cd_library_more_actions),
+                            )
+                        }
+
+                        DropdownMenu(
+                            expanded = overflowMenuExpanded,
+                            onDismissRequest = { overflowMenuExpanded = false },
+                            modifier = Modifier.testTag("library_overflow_menu"),
+                        ) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = stringResource(R.string.cbz_reformat_button),
+                                        color = if (state.isConverterPathReady) {
+                                            MaterialTheme.colorScheme.error
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                                        },
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CleaningServices,
+                                        contentDescription = null,
+                                        tint = if (state.isConverterPathReady) {
+                                            MaterialTheme.colorScheme.error
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                                        },
+                                    )
+                                },
+                                enabled = state.isConverterPathReady,
+                                onClick = {
+                                    overflowMenuExpanded = false
+                                    onCbzReformatClick()
+                                },
+                                modifier = Modifier.testTag("library_overflow_reformatted"),
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Column {
+                                        Text(stringResource(R.string.quick_converter_button))
+                                        if (!state.isExcluderReady) {
+                                            Text(
+                                                text = stringResource(R.string.excluder_manga_required_notice),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.error,
+                                            )
+                                        }
                                     }
-                                }
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Rounded.AutoAwesomeMotion,
-                                    contentDescription = null,
-                                )
-                            },
-                            enabled = state.isExcluderReady && state.isConverterPathReady,
-                            onClick = {
-                                overflowMenuExpanded = false
-                                onQuickConverterClick()
-                            },
-                            modifier = Modifier.testTag("library_overflow_quick_converter"),
-                        )
-                        DropdownMenuItem(
-                            text = {
-                                Column {
-                                    Text(stringResource(R.string.refix_button))
-                                    if (!state.isExcluderReady) {
-                                        Text(
-                                            text = stringResource(R.string.excluder_manga_required_notice),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.error,
-                                        )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AutoAwesomeMotion,
+                                        contentDescription = null,
+                                    )
+                                },
+                                enabled = state.isExcluderReady && state.isConverterPathReady,
+                                onClick = {
+                                    overflowMenuExpanded = false
+                                    onQuickConverterClick()
+                                },
+                                modifier = Modifier.testTag("library_overflow_quick_converter"),
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Column {
+                                        Text(stringResource(R.string.refix_button))
+                                        if (!state.isExcluderReady) {
+                                            Text(
+                                                text = stringResource(R.string.excluder_manga_required_notice),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.error,
+                                            )
+                                        }
                                     }
-                                }
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Rounded.AutoFixHigh,
-                                    contentDescription = null,
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AutoFixHigh,
+                                        contentDescription = null,
+                                    )
+                                },
+                                enabled = state.isExcluderReady && state.isConverterPathReady,
+                                onClick = {
+                                    overflowMenuExpanded = false
+                                    onReFixClick()
+                                },
+                                modifier = Modifier.testTag("library_overflow_refix"),
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(stringResource(R.string.excluder_viewer_menu_item))
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Visibility,
+                                        contentDescription = null,
+                                    )
+                                },
+                                onClick = {
+                                    overflowMenuExpanded = false
+                                    onExcluderViewerClick()
+                                },
+                                modifier = Modifier.testTag("library_overflow_excluder_viewer"),
+                            )
+                            // Compare & Delete: HIDDEN entirely outside CBZ Converter Path (DESTINATION)
+                            if (isDestinationDirectory) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(stringResource(R.string.compare_delete_menu_item))
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.CompareArrows,
+                                            contentDescription = null,
+                                        )
+                                    },
+                                    onClick = {
+                                        overflowMenuExpanded = false
+                                        onCompareAndDeleteClick()
+                                    },
+                                    modifier = Modifier.testTag("library_overflow_compare_delete"),
                                 )
-                            },
-                            enabled = state.isExcluderReady && state.isConverterPathReady,
-                            onClick = {
-                                overflowMenuExpanded = false
-                                onReFixClick()
-                            },
-                            modifier = Modifier.testTag("library_overflow_refix"),
-                        )
-                        DropdownMenuItem(
-                            text = {
-                                Text(stringResource(R.string.excluder_viewer_menu_item))
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Rounded.Visibility,
-                                    contentDescription = null,
-                                )
-                            },
-                            onClick = {
-                                overflowMenuExpanded = false
-                                onExcluderViewerClick()
-                            },
-                            modifier = Modifier.testTag("library_overflow_excluder_viewer"),
-                        )
+                            }
+                            DropdownMenuItem(
+                                text = {
+                                    Column {
+                                        Text(stringResource(R.string.quick_move_failed_menu_item))
+                                        if (isExcluderDirectory) {
+                                            Text(
+                                                text = stringResource(R.string.quick_move_failed_disabled_excluder),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        } else if (!state.hasValidPermission) {
+                                            Text(
+                                                text = stringResource(R.string.quick_move_failed_disabled_inaccessible),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.error,
+                                            )
+                                        }
+                                    }
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.MoveDown,
+                                        contentDescription = null,
+                                    )
+                                },
+                                enabled = quickMoveEnabled,
+                                onClick = {
+                                    overflowMenuExpanded = false
+                                    onQuickMoveFailedClick()
+                                },
+                                modifier = Modifier.testTag("library_overflow_quick_move_failed"),
+                            )
+                        }
                     }
                 }
             }
@@ -966,6 +1149,8 @@ fun MangaLibraryScreen(
                                 group = group,
                                 expanded = isExpanded,
                                 progressMap = state.progressMap,
+                                isSelectionMode = state.isSelectionMode,
+                                selectedChapterKeys = state.selectedChapterKeys,
                                 onToggleExpand = {
                                     onToggleSeriesExpanded(group.seriesFolder)
                                 },
@@ -973,6 +1158,7 @@ fun MangaLibraryScreen(
                                 onOpenChapter = { chapter ->
                                     onOpenChapter(chapter, group.chapters)
                                 },
+                                onToggleChapterSelection = onToggleChapterSelection,
                                 onEditChapterInfo = onEditChapterInfo,
                             )
                         }
@@ -1059,9 +1245,12 @@ fun MangaLibraryScreen(
                         ChapterRowCard(
                             chapter = chapter,
                             progress = state.progressMap[chapter.chapterKey],
+                            isSelectionMode = state.isSelectionMode,
+                            isSelected = chapter.chapterKey in state.selectedChapterKeys,
                             onReadClick = {
                                 onOpenChapter(chapter, selectedGridGroup.chapters)
                             },
+                            onToggleSelect = { onToggleChapterSelection(chapter) },
                             onEditClick = { onEditChapterInfo(chapter) },
                         )
                     }
@@ -1328,9 +1517,12 @@ private fun SeriesGroupCard(
     group: LibrarySeriesGroup,
     expanded: Boolean,
     progressMap: Map<String, ReadingProgressEntity>,
+    isSelectionMode: Boolean = false,
+    selectedChapterKeys: Set<String> = emptySet(),
     onToggleExpand: () -> Unit,
     onEditSeries: () -> Unit,
     onOpenChapter: (CbzChapterItem) -> Unit,
+    onToggleChapterSelection: (CbzChapterItem) -> Unit = {},
     onEditChapterInfo: (CbzChapterItem) -> Unit,
 ) {
     val firstMeta = group.chapters.firstNotNullOfOrNull { it.comicInfo }
@@ -1438,7 +1630,10 @@ private fun SeriesGroupCard(
                         ChapterRowCard(
                             chapter = chapter,
                             progress = progressMap[chapter.chapterKey],
+                            isSelectionMode = isSelectionMode,
+                            isSelected = chapter.chapterKey in selectedChapterKeys,
                             onReadClick = { onOpenChapter(chapter) },
+                            onToggleSelect = { onToggleChapterSelection(chapter) },
                             onEditClick = { onEditChapterInfo(chapter) },
                         )
                     }
@@ -1452,15 +1647,34 @@ private fun SeriesGroupCard(
 private fun ChapterRowCard(
     chapter: CbzChapterItem,
     progress: ReadingProgressEntity?,
+    isSelectionMode: Boolean = false,
+    isSelected: Boolean = false,
     onReadClick: () -> Unit,
+    onToggleSelect: () -> Unit = {},
     onEditClick: () -> Unit,
 ) {
+    val isSelectableCbz = isSelectionMode && chapter.isCbz
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant,
+        color = if (isSelected) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant
+        },
+        border = if (isSelected) {
+            BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+        } else {
+            null
+        },
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onReadClick)
+            .clickable(enabled = !isSelectionMode || chapter.isCbz) {
+                if (isSelectionMode) {
+                    if (chapter.isCbz) onToggleSelect()
+                } else {
+                    onReadClick()
+                }
+            }
             .testTag("library_chapter_${chapter.fileName}"),
     ) {
         Row(
@@ -1469,6 +1683,15 @@ private fun ChapterRowCard(
                 .padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            if (isSelectableCbz) {
+                Checkbox(
+                    checked = isSelected,
+                    onCheckedChange = { onToggleSelect() },
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("library_chapter_checkbox_${chapter.fileName}"),
+                )
+            }
             CoverThumbnailBox(
                 coverFile = chapter.coverCacheFile,
                 modifier = Modifier

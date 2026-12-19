@@ -1,0 +1,763 @@
+package com.example.manga
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.pdf.PdfRenderer
+import android.net.Uri
+import android.os.ParcelFileDescriptor
+import android.provider.DocumentsContract
+import com.example.data.repository.BrowserRepository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
+import java.util.Locale
+import java.util.zip.ZipInputStream
+
+enum class CompareFilter {
+    EXACT_MATCHES,
+    PROBABLE_MATCHES,
+    INSPECTION_REQUIRED,
+    NO_MATCH,
+}
+
+data class CompareSourceDoc(
+    val documentUri: Uri,
+    val fileName: String,
+    val relativePath: String,
+    val fileType: LibraryFileType,
+    val sizeBytes: Long,
+)
+
+data class CompareMatchItem(
+    val id: String,
+    val sourceUri: Uri,
+    val sourceFileName: String,
+    val sourceRelativePath: String,
+    val sourceFileType: LibraryFileType,
+    val sourcePageCount: Int,
+    val sourceSizeBytes: Long,
+    val sourceSequenceHash: String,
+    val matchedDestUri: Uri?,
+    val matchedDestFileName: String,
+    val matchedDestRelativePath: String,
+    val matchedDestPageCount: Int,
+    val matchedDestSequenceHash: String,
+    val classification: MatchClassification,
+    val exactPageRatioPercent: Int,
+    val similarityPercent: Int,
+    val detailReason: String,
+) {
+    /**
+     * Never authorize deletion from perceptual similarity alone.
+     * Only exact content matches with a verified destination CBZ can be selected.
+     */
+    val canSelectForDelete: Boolean
+        get() = classification == MatchClassification.EXACT_MATCH && matchedDestUri != null
+}
+
+data class ComparePreviewState(
+    val item: CompareMatchItem,
+    val sourceCoverFile: File?,
+    val destCoverFile: File?,
+    val isLoading: Boolean,
+    val errorMessage: String? = null,
+)
+
+data class CompareDeleteSummary(
+    val deletedCount: Int,
+    val failedCount: Int,
+    val failureDetails: List<String>,
+)
+
+data class CompareAndDeleteUiState(
+    val isOpen: Boolean = false,
+    val isScanning: Boolean = false,
+    val isDeleting: Boolean = false,
+    val scanStatusText: String = "",
+    val scanCompleted: Int = 0,
+    val scanTotal: Int = 0,
+    val sourceFolderName: String = "",
+    val destFolderName: String = "",
+    val sourceTreeUri: String = "",
+    val destTreeUri: String = "",
+    val errorMessage: String? = null,
+    val results: List<CompareMatchItem> = emptyList(),
+    val selectedFilter: CompareFilter = CompareFilter.EXACT_MATCHES,
+    val selectedSourceIds: Set<String> = emptySet(),
+    val showDeleteConfirmDialog: Boolean = false,
+    val lastDeleteSummary: CompareDeleteSummary? = null,
+    val previewState: ComparePreviewState? = null,
+) {
+    val exactCount: Int get() = results.count { it.classification == MatchClassification.EXACT_MATCH }
+    val probableCount: Int get() = results.count { it.classification == MatchClassification.PROBABLE_MATCH }
+    val inspectionCount: Int get() = results.count { it.classification == MatchClassification.INSPECTION_REQUIRED }
+    val noMatchCount: Int get() = results.count { it.classification == MatchClassification.NO_MATCH }
+
+    val filteredResults: List<CompareMatchItem>
+        get() = when (selectedFilter) {
+            CompareFilter.EXACT_MATCHES ->
+                results.filter { it.classification == MatchClassification.EXACT_MATCH }
+            CompareFilter.PROBABLE_MATCHES ->
+                results.filter { it.classification == MatchClassification.PROBABLE_MATCH }
+            CompareFilter.INSPECTION_REQUIRED ->
+                results.filter { it.classification == MatchClassification.INSPECTION_REQUIRED }
+            CompareFilter.NO_MATCH ->
+                results.filter { it.classification == MatchClassification.NO_MATCH }
+        }
+
+    val selectableExactItems: List<CompareMatchItem>
+        get() = results.filter { it.canSelectForDelete }
+}
+
+class CompareAndDeleteCoordinator(
+    private val context: Context,
+    private val scope: CoroutineScope,
+    private val repository: BrowserRepository,
+    private val onNotify: (String) -> Unit,
+    private val onLibraryChanged: () -> Unit,
+) {
+    private val _state = MutableStateFlow(CompareAndDeleteUiState())
+    val state: StateFlow<CompareAndDeleteUiState> = _state.asStateFlow()
+
+    private val tempDir = File(context.cacheDir, "compare_delete_temp")
+    private var scanJob: Job? = null
+    private var deleteJob: Job? = null
+    private var previewJob: Job? = null
+
+    fun openAndStartScan() {
+        scanJob?.cancel()
+        _state.update {
+            CompareAndDeleteUiState(
+                isOpen = true,
+                isScanning = true,
+                scanStatusText = "กำลังเตรียมสแกนโฟลเดอร์…",
+            )
+        }
+        scanJob = scope.launch {
+            val settings = repository.settings.first()
+            val config = LibraryDirectoryManager.initializeOrSync(
+                config = settings.libraryDirectoriesConfig,
+                legacyMangaLibraryUri = settings.mangaLibraryUri,
+                legacyConverterOutputUri = settings.converterOutputUri,
+                legacyExcluderMangaUri = settings.excluderMangaUri,
+            )
+            val sourceEntry = LibraryDirectoryManager.systemEntry(config, DefaultDirectoryKind.MANGA_LIBRARY)
+            val destEntry = LibraryDirectoryManager.systemEntry(config, DefaultDirectoryKind.DESTINATION)
+
+            val sourceUri = sourceEntry?.treeUri?.trim().orEmpty()
+            val destUri = destEntry?.treeUri?.trim().orEmpty()
+            val sourceName = sourceEntry?.displayName ?: LibraryDirectoryConfig.DEFAULT_MANGA_LIBRARY_NAME
+            val destName = destEntry?.displayName ?: LibraryDirectoryConfig.DEFAULT_DESTINATION_NAME
+
+            if (sourceUri.isBlank() || !SafLibrarySaver.hasReadTreePermission(context, sourceUri)) {
+                _state.update {
+                    it.copy(
+                        isScanning = false,
+                        sourceFolderName = sourceName,
+                        destFolderName = destName,
+                        errorMessage = "ไม่พบสิทธิ์อ่านโฟลเดอร์ $sourceName กรุณาตั้งค่าหรือเชื่อมต่อใหม่",
+                    )
+                }
+                return@launch
+            }
+            if (destUri.isBlank() || !SafLibrarySaver.hasReadTreePermission(context, destUri)) {
+                _state.update {
+                    it.copy(
+                        isScanning = false,
+                        sourceFolderName = sourceName,
+                        destFolderName = destName,
+                        errorMessage = "ไม่พบสิทธิ์อ่านโฟลเดอร์ $destName กรุณาตั้งค่าหรือเชื่อมต่อใหม่",
+                    )
+                }
+                return@launch
+            }
+
+            _state.update {
+                it.copy(
+                    sourceFolderName = sourceName,
+                    destFolderName = destName,
+                    sourceTreeUri = sourceUri,
+                    destTreeUri = destUri,
+                    scanStatusText = "กำลังค้นหาไฟล์ใน $sourceName และ $destName…",
+                )
+            }
+
+            val sourceDocs = walkSupportedDocsRecursively(
+                context = context,
+                treeUriString = sourceUri,
+                cbzOnly = false,
+            )
+            val destDocs = walkSupportedDocsRecursively(
+                context = context,
+                treeUriString = destUri,
+                cbzOnly = true,
+            )
+            val totalFiles = sourceDocs.size + destDocs.size
+            if (sourceDocs.isEmpty()) {
+                _state.update {
+                    it.copy(
+                        isScanning = false,
+                        scanCompleted = 0,
+                        scanTotal = 0,
+                        scanStatusText = "ไม่พบไฟล์ ZIP/PDF/CBZ ใน $sourceName",
+                        results = emptyList(),
+                    )
+                }
+                return@launch
+            }
+
+            _state.update { it.copy(scanTotal = totalFiles, scanCompleted = 0) }
+            tempDir.mkdirs()
+
+            // Step 1: Fingerprint destination CBZ files in CBZ Converter Path
+            val destByHash = linkedMapOf<String, MutableList<Pair<CompareSourceDoc, ArchiveContentFingerprint>>>()
+            val allDestFingerprints = mutableListOf<Pair<CompareSourceDoc, ArchiveContentFingerprint>>()
+            var processed = 0
+            for (doc in destDocs) {
+                processed++
+                _state.update {
+                    it.copy(
+                        scanCompleted = processed,
+                        scanStatusText = "วิเคราะห์ไฟล์ปลายทาง ($processed/$totalFiles): ${doc.fileName}",
+                    )
+                }
+                val fp = ContentFingerprintEngine.computeFingerprint(
+                    context = context,
+                    docUri = doc.documentUri,
+                    fileType = LibraryFileType.CBZ,
+                    tempDir = tempDir,
+                ) ?: continue
+                allDestFingerprints.add(doc to fp)
+                destByHash.getOrPut(fp.orderedSequenceSha256) { mutableListOf() }.add(doc to fp)
+            }
+
+            // Step 2: Fingerprint each source file in MangaFolder and match against destination CBZ
+            val matchItems = mutableListOf<CompareMatchItem>()
+            for (src in sourceDocs) {
+                processed++
+                _state.update {
+                    it.copy(
+                        scanCompleted = processed,
+                        scanStatusText = "เปรียบเทียบไฟล์ต้นทาง ($processed/$totalFiles): ${src.fileName}",
+                    )
+                }
+                val srcFp = ContentFingerprintEngine.computeFingerprint(
+                    context = context,
+                    docUri = src.documentUri,
+                    fileType = src.fileType,
+                    tempDir = tempDir,
+                )
+                if (srcFp == null) {
+                    matchItems.add(
+                        CompareMatchItem(
+                            id = src.documentUri.toString(),
+                            sourceUri = src.documentUri,
+                            sourceFileName = src.fileName,
+                            sourceRelativePath = src.relativePath,
+                            sourceFileType = src.fileType,
+                            sourcePageCount = 0,
+                            sourceSizeBytes = src.sizeBytes,
+                            sourceSequenceHash = "",
+                            matchedDestUri = null,
+                            matchedDestFileName = "",
+                            matchedDestRelativePath = "",
+                            matchedDestPageCount = 0,
+                            matchedDestSequenceHash = "",
+                            classification = MatchClassification.INSPECTION_REQUIRED,
+                            exactPageRatioPercent = 0,
+                            similarityPercent = 0,
+                            detailReason = "ไม่สามารถอ่านหรือถอดรหัสภาพในไฟล์ต้นทางได้",
+                        ),
+                    )
+                    continue
+                }
+
+                val exactCandidate = destByHash[srcFp.orderedSequenceSha256]?.firstOrNull()
+                if (exactCandidate != null) {
+                    val (dstDoc, dstFp) = exactCandidate
+                    val cmp = ContentFingerprintEngine.compareFingerprints(srcFp, dstFp)
+                    matchItems.add(
+                        CompareMatchItem(
+                            id = src.documentUri.toString(),
+                            sourceUri = src.documentUri,
+                            sourceFileName = src.fileName,
+                            sourceRelativePath = src.relativePath,
+                            sourceFileType = src.fileType,
+                            sourcePageCount = srcFp.pageCount,
+                            sourceSizeBytes = src.sizeBytes,
+                            sourceSequenceHash = srcFp.orderedSequenceSha256,
+                            matchedDestUri = dstDoc.documentUri,
+                            matchedDestFileName = dstDoc.fileName,
+                            matchedDestRelativePath = dstDoc.relativePath,
+                            matchedDestPageCount = dstFp.pageCount,
+                            matchedDestSequenceHash = dstFp.orderedSequenceSha256,
+                            classification = cmp.classification,
+                            exactPageRatioPercent = (cmp.exactPageRatio * 100f).toInt(),
+                            similarityPercent = (cmp.avgSimilarity * 100f).toInt(),
+                            detailReason = cmp.detailReason,
+                        ),
+                    )
+                    continue
+                }
+
+                var bestDest: CompareSourceDoc? = null
+                var bestDestFp: ArchiveContentFingerprint? = null
+                var bestCmp: FingerprintComparisonResult? = null
+                for ((dstDoc, dstFp) in allDestFingerprints) {
+                    val cmp = ContentFingerprintEngine.compareFingerprints(srcFp, dstFp)
+                    val isBetter = bestCmp == null ||
+                        classificationRank(cmp.classification) > classificationRank(bestCmp.classification) ||
+                        (classificationRank(cmp.classification) == classificationRank(bestCmp.classification) &&
+                            cmp.avgSimilarity > bestCmp.avgSimilarity)
+                    if (isBetter) {
+                        bestDest = dstDoc
+                        bestDestFp = dstFp
+                        bestCmp = cmp
+                    }
+                }
+
+                val finalClassification = bestCmp?.classification ?: MatchClassification.NO_MATCH
+                val showMatchedDest = bestDest != null && finalClassification != MatchClassification.NO_MATCH
+                matchItems.add(
+                    CompareMatchItem(
+                        id = src.documentUri.toString(),
+                        sourceUri = src.documentUri,
+                        sourceFileName = src.fileName,
+                        sourceRelativePath = src.relativePath,
+                        sourceFileType = src.fileType,
+                        sourcePageCount = srcFp.pageCount,
+                        sourceSizeBytes = src.sizeBytes,
+                        sourceSequenceHash = srcFp.orderedSequenceSha256,
+                        matchedDestUri = if (showMatchedDest) bestDest?.documentUri else null,
+                        matchedDestFileName = if (showMatchedDest) bestDest?.fileName.orEmpty() else "",
+                        matchedDestRelativePath = if (showMatchedDest) bestDest?.relativePath.orEmpty() else "",
+                        matchedDestPageCount = if (showMatchedDest) bestDestFp?.pageCount ?: 0 else 0,
+                        matchedDestSequenceHash = if (showMatchedDest) bestDestFp?.orderedSequenceSha256.orEmpty() else "",
+                        classification = finalClassification,
+                        exactPageRatioPercent = ((bestCmp?.exactPageRatio ?: 0f) * 100f).toInt(),
+                        similarityPercent = ((bestCmp?.avgSimilarity ?: 0f) * 100f).toInt(),
+                        detailReason = bestCmp?.detailReason ?: "ไม่พบไฟล์ CBZ ที่ตรงกันใน $destName",
+                    ),
+                )
+            }
+
+            val sortedResults = matchItems.sortedWith(
+                compareByDescending<CompareMatchItem> { classificationRank(it.classification) }
+                    .thenByDescending { it.similarityPercent }
+                    .thenBy(NaturalSortComparator) { it.sourceRelativePath },
+            )
+            val initialFilter = when {
+                sortedResults.any { it.classification == MatchClassification.EXACT_MATCH } ->
+                    CompareFilter.EXACT_MATCHES
+                sortedResults.any { it.classification == MatchClassification.PROBABLE_MATCH } ->
+                    CompareFilter.PROBABLE_MATCHES
+                sortedResults.any { it.classification == MatchClassification.INSPECTION_REQUIRED } ->
+                    CompareFilter.INSPECTION_REQUIRED
+                else -> CompareFilter.NO_MATCH
+            }
+            _state.update {
+                it.copy(
+                    isScanning = false,
+                    results = sortedResults,
+                    selectedFilter = initialFilter,
+                    scanStatusText = "สแกนเสร็จสิ้น (${sortedResults.size} ไฟล์ต้นทาง เทียบกับ ${allDestFingerprints.size} CBZ)",
+                )
+            }
+        }
+    }
+
+    fun close() {
+        scanJob?.cancel()
+        previewJob?.cancel()
+        _state.update { CompareAndDeleteUiState() }
+        cleanupTemp()
+    }
+
+    fun selectFilter(filter: CompareFilter) {
+        _state.update { it.copy(selectedFilter = filter) }
+    }
+
+    fun toggleSelectItem(item: CompareMatchItem) {
+        if (!item.canSelectForDelete) return
+        _state.update { current ->
+            val updated = if (item.id in current.selectedSourceIds) {
+                current.selectedSourceIds - item.id
+            } else {
+                current.selectedSourceIds + item.id
+            }
+            current.copy(selectedSourceIds = updated)
+        }
+    }
+
+    fun toggleSelectAllExact() {
+        _state.update { current ->
+            val exactIds = current.selectableExactItems.map { it.id }.toSet()
+            val updated = if (current.selectedSourceIds.containsAll(exactIds) && exactIds.isNotEmpty()) {
+                current.selectedSourceIds - exactIds
+            } else {
+                current.selectedSourceIds + exactIds
+            }
+            current.copy(selectedSourceIds = updated)
+        }
+    }
+
+    fun requestDeleteSelected() {
+        val current = _state.value
+        val validSelection = current.selectedSourceIds.filter { id ->
+            current.results.any { it.id == id && it.canSelectForDelete }
+        }
+        if (validSelection.isEmpty()) return
+        _state.update {
+            it.copy(
+                selectedSourceIds = validSelection.toSet(),
+                showDeleteConfirmDialog = true,
+            )
+        }
+    }
+
+    fun dismissDeleteConfirm() {
+        _state.update { it.copy(showDeleteConfirmDialog = false) }
+    }
+
+    fun dismissDeleteSummary() {
+        _state.update { it.copy(lastDeleteSummary = null) }
+    }
+
+    /**
+     * Re-verifies BOTH destination CBZ existence + readability + exact content fingerprint
+     * right before deleting each selected MangaFolder source file.
+     * NEVER deletes destination CBZ files in CBZ Converter Path.
+     */
+    fun confirmDeleteSelectedVerifiedSources() {
+        if (_state.value.isDeleting) return
+        val snapshot = _state.value
+        val targets = snapshot.results.filter { it.id in snapshot.selectedSourceIds && it.canSelectForDelete }
+        if (targets.isEmpty()) {
+            _state.update { it.copy(showDeleteConfirmDialog = false) }
+            return
+        }
+
+        _state.update { it.copy(showDeleteConfirmDialog = false, isDeleting = true) }
+        deleteJob = scope.launch {
+            var deletedCount = 0
+            var failedCount = 0
+            val failureDetails = mutableListOf<String>()
+            val deletedIds = mutableSetOf<String>()
+
+            for (item in targets) {
+                val destUri = item.matchedDestUri
+                if (destUri == null) {
+                    failedCount++
+                    failureDetails.add("${item.sourceFileName}: ไม่พบไฟล์ CBZ ปลายทาง")
+                    continue
+                }
+                // Guardrail: never allow deleting a destination URI or a URI outside MangaFolder
+                if (item.sourceUri == destUri) {
+                    failedCount++
+                    failureDetails.add("${item.sourceFileName}: ยกเลิกเพื่อความปลอดภัย (ต้นทางและปลายทางเป็นไฟล์เดียวกัน)")
+                    continue
+                }
+                if (snapshot.destTreeUri.isNotBlank() &&
+                    item.sourceUri.toString().startsWith(snapshot.destTreeUri) &&
+                    !snapshot.sourceTreeUri.equals(snapshot.destTreeUri, ignoreCase = false)
+                ) {
+                    failedCount++
+                    failureDetails.add("${item.sourceFileName}: ปฏิเสธการลบไฟล์ใน CBZ Converter Path")
+                    continue
+                }
+
+                // Step A: Re-verify destination CBZ exists and opens with exact matching content fingerprint
+                val dstFp = ContentFingerprintEngine.computeFingerprint(
+                    context = context,
+                    docUri = destUri,
+                    fileType = LibraryFileType.CBZ,
+                    tempDir = tempDir,
+                )
+                if (dstFp == null) {
+                    failedCount++
+                    failureDetails.add("${item.sourceFileName}: ไฟล์ CBZ ปลายทางหายไปหรือเปิดอ่านไม่ได้แล้ว")
+                    continue
+                }
+
+                // Step B: Re-verify source file content fingerprint still matches destination
+                val srcFp = ContentFingerprintEngine.computeFingerprint(
+                    context = context,
+                    docUri = item.sourceUri,
+                    fileType = item.sourceFileType,
+                    tempDir = tempDir,
+                )
+                if (srcFp == null) {
+                    failedCount++
+                    failureDetails.add("${item.sourceFileName}: ไม่สามารถอ่านไฟล์ต้นทางเพื่อยืนยันซ้ำได้")
+                    continue
+                }
+
+                val recheck = ContentFingerprintEngine.compareFingerprints(srcFp, dstFp)
+                if (recheck.classification != MatchClassification.EXACT_MATCH) {
+                    failedCount++
+                    failureDetails.add("${item.sourceFileName}: ยกเลิกการลบเพราะเนื้อหาไม่ตรงกับปลายทาง 100% แล้ว")
+                    continue
+                }
+
+                // Step C: Delete ONLY the verified MangaFolder source file
+                val deleted = SafLibrarySaver.deleteSafDocument(context, item.sourceUri)
+                if (deleted) {
+                    deletedCount++
+                    deletedIds.add(item.id)
+                } else {
+                    failedCount++
+                    failureDetails.add("${item.sourceFileName}: ระบบไม่อนุญาตให้ลบไฟล์ต้นทาง")
+                }
+            }
+
+            _state.update { cur ->
+                cur.copy(
+                    isDeleting = false,
+                    results = cur.results.filterNot { it.id in deletedIds },
+                    selectedSourceIds = cur.selectedSourceIds - deletedIds,
+                    lastDeleteSummary = CompareDeleteSummary(
+                        deletedCount = deletedCount,
+                        failedCount = failedCount,
+                        failureDetails = failureDetails,
+                    ),
+                )
+            }
+            if (deletedCount > 0) {
+                onLibraryChanged()
+                onNotify("ลบไฟล์ต้นทางที่ยืนยันแล้ว $deletedCount ไฟล์")
+            } else if (failedCount > 0) {
+                onNotify("ไม่สามารถลบไฟล์ที่เลือกได้ ($failedCount ไฟล์)")
+            }
+        }
+    }
+
+    fun openPreview(item: CompareMatchItem) {
+        previewJob?.cancel()
+        _state.update {
+            it.copy(
+                previewState = ComparePreviewState(
+                    item = item,
+                    sourceCoverFile = null,
+                    destCoverFile = null,
+                    isLoading = true,
+                ),
+            )
+        }
+        previewJob = scope.launch {
+            tempDir.mkdirs()
+            val srcCover = extractFirstPagePreview(context, item.sourceUri, item.sourceFileType, File(tempDir, "prev_src.jpg"))
+            val dstCover = item.matchedDestUri?.let { dst ->
+                extractFirstPagePreview(context, dst, LibraryFileType.CBZ, File(tempDir, "prev_dst.jpg"))
+            }
+            _state.update {
+                it.copy(
+                    previewState = ComparePreviewState(
+                        item = item,
+                        sourceCoverFile = srcCover,
+                        destCoverFile = dstCover,
+                        isLoading = false,
+                        errorMessage = if (srcCover == null && dstCover == null) "ไม่สามารถแสดงตัวอย่างภาพได้" else null,
+                    ),
+                )
+            }
+        }
+    }
+
+    fun dismissPreview() {
+        previewJob?.cancel()
+        _state.update { it.copy(previewState = null) }
+    }
+
+    fun cleanupTemp() {
+        tempDir.deleteRecursively()
+    }
+
+    private fun classificationRank(c: MatchClassification): Int = when (c) {
+        MatchClassification.EXACT_MATCH -> 3
+        MatchClassification.PROBABLE_MATCH -> 2
+        MatchClassification.INSPECTION_REQUIRED -> 1
+        MatchClassification.NO_MATCH -> 0
+    }
+
+    private suspend fun extractFirstPagePreview(
+        context: Context,
+        docUri: Uri,
+        fileType: LibraryFileType,
+        outFile: File,
+    ): File? = withContext(Dispatchers.IO) {
+        outFile.delete()
+        try {
+            if (fileType == LibraryFileType.PDF) {
+                val tmpPdf = File(outFile.parentFile ?: tempDir, "prev_${System.nanoTime()}.pdf")
+                var pfd: ParcelFileDescriptor? = null
+                var renderer: PdfRenderer? = null
+                try {
+                    context.contentResolver.openInputStream(docUri)?.use { input ->
+                        BufferedOutputStream(FileOutputStream(tmpPdf)).use { out ->
+                            input.copyTo(out)
+                        }
+                    } ?: return@withContext null
+                    pfd = ParcelFileDescriptor.open(tmpPdf, ParcelFileDescriptor.MODE_READ_ONLY)
+                    renderer = PdfRenderer(pfd)
+                    if (renderer.pageCount <= 0) return@withContext null
+                    val page = renderer.openPage(0)
+                    try {
+                        val scale = (540f / page.width.coerceAtLeast(1)).coerceIn(0.25f, 2f)
+                        val w = (page.width * scale).toInt().coerceAtLeast(1)
+                        val h = (page.height * scale).toInt().coerceAtLeast(1)
+                        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                        Canvas(bmp).drawColor(Color.WHITE)
+                        page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        FileOutputStream(outFile).use { bmp.compress(Bitmap.CompressFormat.JPEG, 82, it) }
+                        bmp.recycle()
+                    } finally {
+                        page.close()
+                    }
+                    return@withContext if (outFile.exists()) outFile else null
+                } finally {
+                    try { renderer?.close() } catch (_: Throwable) {}
+                    try { pfd?.close() } catch (_: Throwable) {}
+                    tmpPdf.delete()
+                }
+            } else {
+                var bestName: String? = null
+                var bestBytes: ByteArray? = null
+                context.contentResolver.openInputStream(docUri)?.use { rawIn ->
+                    ZipInputStream(BufferedInputStream(rawIn)).use { zipIn ->
+                        while (true) {
+                            val entry = zipIn.nextEntry ?: break
+                            val name = entry.name
+                            if (!ZipSafety.isSafeEntryPath(name) || entry.isDirectory) {
+                                zipIn.closeEntry()
+                                continue
+                            }
+                            if (name.equals("ComicInfo.xml", ignoreCase = true)) {
+                                zipIn.closeEntry()
+                                continue
+                            }
+                            val fileNameOnly = name.replace('\\', '/').substringAfterLast('/')
+                            if (name.startsWith("__MACOSX/", ignoreCase = true) || fileNameOnly.startsWith("._")) {
+                                zipIn.closeEntry()
+                                continue
+                            }
+                            val isBetter = bestName == null || NaturalSortComparator.compare(name, bestName) < 0
+                            if (isBetter) {
+                                val baos = ByteArrayOutputStream()
+                                val buf = ByteArray(16 * 1024)
+                                var total = 0L
+                                var valid = true
+                                while (true) {
+                                    val n = zipIn.read(buf)
+                                    if (n <= 0) break
+                                    total += n
+                                    if (total > 20L * 1024L * 1024L) {
+                                        valid = false
+                                        break
+                                    }
+                                    baos.write(buf, 0, n)
+                                }
+                                if (valid) {
+                                    val bytes = baos.toByteArray()
+                                    if (ImageInspector.detectType(bytes).isValidImage) {
+                                        bestName = name
+                                        bestBytes = bytes
+                                    }
+                                }
+                            }
+                            zipIn.closeEntry()
+                        }
+                    }
+                } ?: return@withContext null
+                val raw = bestBytes ?: return@withContext null
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(raw, 0, raw.size, bounds)
+                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@withContext null
+                var sample = 1
+                while (bounds.outWidth / sample > 540 * 2) sample *= 2
+                val bmp = BitmapFactory.decodeByteArray(raw, 0, raw.size, BitmapFactory.Options().apply { inSampleSize = sample })
+                    ?: return@withContext null
+                FileOutputStream(outFile).use { bmp.compress(Bitmap.CompressFormat.JPEG, 82, it) }
+                bmp.recycle()
+                if (outFile.exists()) outFile else null
+            }
+        } catch (_: Throwable) {
+            outFile.delete()
+            null
+        }
+    }
+
+    suspend fun walkSupportedDocsRecursively(
+        context: Context,
+        treeUriString: String,
+        cbzOnly: Boolean,
+    ): List<CompareSourceDoc> = withContext(Dispatchers.IO) {
+        if (!SafLibrarySaver.hasReadTreePermission(context, treeUriString)) return@withContext emptyList()
+        val rootTreeUri = Uri.parse(treeUriString)
+        val rootDocId = DocumentsContract.getTreeDocumentId(rootTreeUri)
+        val visited = HashSet<String>()
+        val results = mutableListOf<CompareSourceDoc>()
+
+        fun recurse(dirDocId: String, prefix: String) {
+            if (!visited.add(dirDocId)) return
+            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(rootTreeUri, dirDocId)
+            val projection = arrayOf(
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE,
+                DocumentsContract.Document.COLUMN_SIZE,
+            )
+            try {
+                context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+                    val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                    val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                    val mimeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                    val sizeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
+                    while (cursor.moveToNext()) {
+                        if (idIdx < 0 || nameIdx < 0) continue
+                        val childId = cursor.getString(idIdx) ?: continue
+                        val name = cursor.getString(nameIdx) ?: continue
+                        val mime = if (mimeIdx >= 0) cursor.getString(mimeIdx).orEmpty() else ""
+                        val rel = if (prefix.isEmpty()) name else "$prefix/$name"
+                        if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                            recurse(childId, rel)
+                        } else {
+                            val type = LibraryFileType.fromFileName(name) ?: continue
+                            if (cbzOnly && type != LibraryFileType.CBZ) continue
+                            val size = if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) cursor.getLong(sizeIdx) else 0L
+                            val uri = DocumentsContract.buildDocumentUriUsingTree(rootTreeUri, childId)
+                            results.add(
+                                CompareSourceDoc(
+                                    documentUri = uri,
+                                    fileName = name,
+                                    relativePath = rel,
+                                    fileType = type,
+                                    sizeBytes = size,
+                                ),
+                            )
+                        }
+                    }
+                }
+            } catch (_: Throwable) {
+                // Skip unreadable subfolder defensively
+            }
+        }
+
+        recurse(rootDocId, "")
+        results.sortedWith(compareBy(NaturalSortComparator) { it.relativePath })
+    }
+}

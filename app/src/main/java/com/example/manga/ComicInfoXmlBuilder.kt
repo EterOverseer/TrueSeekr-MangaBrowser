@@ -156,6 +156,89 @@ object ComicInfoXmlBuilder {
         return writer.toString()
     }
 
+    /**
+     * Creates a minimal valid ComicInfo.xml containing ONLY the Series element,
+     * with no fabricated default fields (no LanguageISO, Manga, PageCount, etc.).
+     */
+    fun buildSeriesOnlyXml(series: String): String {
+        val docFactory = DocumentBuilderFactory.newInstance()
+        val docBuilder = docFactory.newDocumentBuilder()
+        val doc = docBuilder.newDocument()
+        val root = doc.createElement("ComicInfo")
+        doc.appendChild(root)
+
+        val trimmedSeries = series.trim()
+        if (trimmedSeries.isNotEmpty()) {
+            val seriesEl = doc.createElement("Series")
+            seriesEl.appendChild(doc.createTextNode(trimmedSeries))
+            root.appendChild(seriesEl)
+        }
+
+        val transformer = TransformerFactory.newInstance().newTransformer().apply {
+            setOutputProperty(OutputKeys.ENCODING, "UTF-8")
+            setOutputProperty(OutputKeys.INDENT, "yes")
+            setOutputProperty("{http://xml.apache.org/xslt}indent-amount", "2")
+        }
+        val writer = StringWriter()
+        transformer.transform(DOMSource(doc), StreamResult(writer))
+        return writer.toString()
+    }
+
+    /**
+     * Updates ONLY the <Series> element in an existing ComicInfo.xml byte array,
+     * preserving every other element (known, unknown, nested, attributes, whitespace) verbatim.
+     * If existingXmlBytes is null, empty, or invalid XML, returns minimal XML with only <Series>.
+     */
+    fun updateSeriesInXml(existingXmlBytes: ByteArray?, newSeries: String): String {
+        val trimmedSeries = newSeries.trim()
+        if (existingXmlBytes == null || existingXmlBytes.isEmpty()) {
+            return buildSeriesOnlyXml(trimmedSeries)
+        }
+        return try {
+            val factory = DocumentBuilderFactory.newInstance().apply {
+                trySetFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+                trySetFeature("http://xml.org/sax/features/external-general-entities", false)
+                trySetFeature("http://xml.org/sax/features/external-parameter-entities", false)
+                isExpandEntityReferences = false
+            }
+            val doc = factory.newDocumentBuilder().parse(existingXmlBytes.inputStream())
+            val root = doc.documentElement ?: return buildSeriesOnlyXml(trimmedSeries)
+            if (!root.nodeName.equals("ComicInfo", ignoreCase = true)) {
+                return buildSeriesOnlyXml(trimmedSeries)
+            }
+
+            var updated = false
+            val children = root.childNodes
+            for (i in 0 until children.length) {
+                val node = children.item(i) ?: continue
+                if (node.nodeType == org.w3c.dom.Node.ELEMENT_NODE &&
+                    node.nodeName.equals("Series", ignoreCase = true)
+                ) {
+                    if (!updated) {
+                        node.textContent = trimmedSeries
+                        updated = true
+                    }
+                }
+            }
+            if (!updated && trimmedSeries.isNotEmpty()) {
+                val seriesEl = doc.createElement("Series")
+                seriesEl.appendChild(doc.createTextNode(trimmedSeries))
+                root.appendChild(seriesEl)
+            }
+
+            val transformer = TransformerFactory.newInstance().newTransformer().apply {
+                setOutputProperty(OutputKeys.ENCODING, "UTF-8")
+                setOutputProperty(OutputKeys.INDENT, "yes")
+                setOutputProperty("{http://xml.apache.org/xslt}indent-amount", "2")
+            }
+            val writer = StringWriter()
+            transformer.transform(DOMSource(doc), StreamResult(writer))
+            writer.toString()
+        } catch (_: Exception) {
+            buildSeriesOnlyXml(trimmedSeries)
+        }
+    }
+
     fun parseXml(xmlBytes: ByteArray): ComicInfoMetadata? {
         if (xmlBytes.isEmpty()) return null
         return try {
