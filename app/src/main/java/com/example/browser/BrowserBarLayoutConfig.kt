@@ -26,19 +26,76 @@ enum class BarZone {
     BOTTOM,
 }
 
-object HighThicknessBarSpec {
+data class BarHeightSpec(
+    val block: BrowserBarBlock,
+    val prefKeyName: String,
+    val backupKey: String,
+    val defaultHeightDp: Int,
+    val minHeightDp: Int = BarHeightRegistry.MIN_HEIGHT_DP,
+    val maxHeightDp: Int = BarHeightRegistry.MAX_HEIGHT_DP,
+    val stepDp: Int = BarHeightRegistry.STEP_DP,
+) {
+    fun clamp(heightDp: Int): Int = heightDp.coerceIn(minHeightDp, maxHeightDp)
+}
+
+/**
+ * Centralized registry for adjustable browser Bar heights.
+ * Any future bar registered here automatically receives:
+ * - Custom Design height slider + live preview + Reset to Default
+ * - Persistent DataStore key (see BrowserPreferences)
+ * - Automatic Backup/Restore integration (see BackupSettingsRegistry)
+ */
+object BarHeightRegistry {
     const val MIN_HEIGHT_DP = 8
-    const val DEFAULT_HEIGHT_DP = 24
-    const val MAX_HEIGHT_DP = 64
+    const val MAX_HEIGHT_DP = 80
     const val STEP_DP = 1
 
-    fun clamp(heightDp: Int): Int = heightDp.coerceIn(MIN_HEIGHT_DP, MAX_HEIGHT_DP)
+    val specs: List<BarHeightSpec> = listOf(
+        BarHeightSpec(
+            block = BrowserBarBlock.TAB_STRIP,
+            prefKeyName = "bar_height_tab_strip_dp",
+            backupKey = "barHeightTabStripDp",
+            defaultHeightDp = 48,
+        ),
+        BarHeightSpec(
+            block = BrowserBarBlock.ADDRESS_BAR,
+            prefKeyName = "bar_height_address_bar_dp",
+            backupKey = "barHeightAddressBarDp",
+            defaultHeightDp = 54,
+        ),
+        BarHeightSpec(
+            block = BrowserBarBlock.BUTTON_BAR,
+            prefKeyName = "bar_height_button_bar_dp",
+            backupKey = "barHeightButtonBarDp",
+            defaultHeightDp = 52,
+        ),
+    )
+
+    fun specFor(block: BrowserBarBlock): BarHeightSpec =
+        specs.firstOrNull { it.block == block }
+            ?: BarHeightSpec(
+                block = block,
+                prefKeyName = "bar_height_${block.id}_dp",
+                backupKey = "barHeight_${block.id}_Dp",
+                defaultHeightDp = 48,
+            )
+
+    fun clamp(block: BrowserBarBlock, heightDp: Int): Int = specFor(block).clamp(heightDp)
+
+    fun defaultHeightsMap(): Map<BrowserBarBlock, Int> =
+        BrowserBarBlock.entries.associateWith { specFor(it).defaultHeightDp }
+
+    fun sanitizeHeights(raw: Map<BrowserBarBlock, Int>): Map<BrowserBarBlock, Int> =
+        BrowserBarBlock.entries.associateWith { block ->
+            val spec = specFor(block)
+            spec.clamp(raw[block] ?: spec.defaultHeightDp)
+        }
 }
 
 data class BrowserBarDesignConfig(
     val topBars: List<BrowserBarBlock>,
     val bottomBars: List<BrowserBarBlock>,
-    val highThicknessBarHeightDp: Int = HighThicknessBarSpec.DEFAULT_HEIGHT_DP,
+    val barHeights: Map<BrowserBarBlock, Int> = BarHeightRegistry.defaultHeightsMap(),
 ) {
     val hasBottomAddressBar: Boolean
         get() = BrowserBarBlock.ADDRESS_BAR in bottomBars
@@ -46,21 +103,43 @@ data class BrowserBarDesignConfig(
     fun zoneOf(block: BrowserBarBlock): BarZone =
         if (block in topBars) BarZone.TOP else BarZone.BOTTOM
 
-    fun encode(): String =
-        "v1|t=${topBars.joinToString(",") { it.id }}|b=${bottomBars.joinToString(",") { it.id }}|ht=${HighThicknessBarSpec.clamp(highThicknessBarHeightDp)}"
+    fun heightFor(block: BrowserBarBlock): Int =
+        BarHeightRegistry.clamp(
+            block,
+            barHeights[block] ?: BarHeightRegistry.specFor(block).defaultHeightDp,
+        )
+
+    fun withHeight(block: BrowserBarBlock, heightDp: Int): BrowserBarDesignConfig =
+        sanitize(
+            copy(
+                barHeights = barHeights + (block to BarHeightRegistry.clamp(block, heightDp)),
+            ),
+        )
+
+    fun resetHeight(block: BrowserBarBlock): BrowserBarDesignConfig =
+        withHeight(block, BarHeightRegistry.specFor(block).defaultHeightDp)
+
+    fun encode(): String {
+        val clean = sanitize(this)
+        val heightsStr = BrowserBarBlock.entries.joinToString(",") { block ->
+            "${block.id}:${clean.heightFor(block)}"
+        }
+        return "v2|t=${clean.topBars.joinToString(",") { it.id }}|b=${clean.bottomBars.joinToString(",") { it.id }}|h=$heightsStr"
+    }
 
     companion object {
         fun defaultConfig(): BrowserBarDesignConfig = BrowserBarDesignConfig(
             topBars = listOf(BrowserBarBlock.TAB_STRIP, BrowserBarBlock.ADDRESS_BAR),
             bottomBars = listOf(BrowserBarBlock.BUTTON_BAR),
-            highThicknessBarHeightDp = HighThicknessBarSpec.DEFAULT_HEIGHT_DP,
+            barHeights = BarHeightRegistry.defaultHeightsMap(),
         )
 
         fun decode(raw: String?): BrowserBarDesignConfig {
             if (raw.isNullOrBlank()) return defaultConfig()
             var parsedTop: List<BrowserBarBlock>? = null
             var parsedBottom: List<BrowserBarBlock>? = null
-            var parsedHighThickness: Int? = null
+            val parsedHeights = LinkedHashMap<BrowserBarBlock, Int>()
+
             raw.split("|").forEach { part ->
                 when {
                     part.startsWith("t=") -> {
@@ -81,8 +160,20 @@ data class BrowserBarDesignConfig(
                         }
                     }
 
-                    part.startsWith("ht=") -> {
-                        parsedHighThickness = part.removePrefix("ht=").toIntOrNull()
+                    part.startsWith("h=") -> {
+                        val content = part.removePrefix("h=")
+                        if (content.isNotBlank()) {
+                            content.split(",").forEach { entry ->
+                                val idx = entry.indexOf(':')
+                                if (idx > 0) {
+                                    val block = BrowserBarBlock.fromId(entry.substring(0, idx))
+                                    val dp = entry.substring(idx + 1).toIntOrNull()
+                                    if (block != null && dp != null) {
+                                        parsedHeights[block] = dp
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -91,7 +182,9 @@ data class BrowserBarDesignConfig(
                 BrowserBarDesignConfig(
                     topBars = parsedTop ?: defaults.topBars,
                     bottomBars = parsedBottom ?: defaults.bottomBars,
-                    highThicknessBarHeightDp = parsedHighThickness ?: defaults.highThicknessBarHeightDp,
+                    barHeights = BarHeightRegistry.sanitizeHeights(
+                        defaults.barHeights + parsedHeights,
+                    ),
                 ),
             )
         }
@@ -101,7 +194,7 @@ data class BrowserBarDesignConfig(
          * - Every BrowserBarBlock exists exactly once across topBars + bottomBars.
          * - BUTTON_BAR always remains in the bottom zone (cannot be moved to top zone).
          * - TAB_STRIP and ADDRESS_BAR may be in either zone, in any order (including TAB_STRIP below BUTTON_BAR).
-         * - highThicknessBarHeightDp is clamped within [8, 64] dp.
+         * - Every registered Bar height is clamped within [BarHeightSpec.minHeightDp, BarHeightSpec.maxHeightDp].
          */
         fun sanitize(config: BrowserBarDesignConfig): BrowserBarDesignConfig {
             val seen = mutableSetOf<BrowserBarBlock>()
@@ -139,7 +232,7 @@ data class BrowserBarDesignConfig(
             return BrowserBarDesignConfig(
                 topBars = cleanTop,
                 bottomBars = cleanBottom,
-                highThicknessBarHeightDp = HighThicknessBarSpec.clamp(config.highThicknessBarHeightDp),
+                barHeights = BarHeightRegistry.sanitizeHeights(config.barHeights),
             )
         }
 
@@ -161,7 +254,7 @@ data class BrowserBarDesignConfig(
                 BrowserBarDesignConfig(
                     topBars = nextTop,
                     bottomBars = nextBottom,
-                    highThicknessBarHeightDp = config.highThicknessBarHeightDp,
+                    barHeights = config.barHeights,
                 ),
             )
         }

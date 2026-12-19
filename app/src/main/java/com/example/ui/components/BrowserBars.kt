@@ -61,6 +61,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -99,12 +100,20 @@ fun BrowserTopBar(
     hasSslError: Boolean,
     isEditingAddress: Boolean,
     isInBottomZone: Boolean = false,
+    heightDp: Int = com.example.browser.BarHeightRegistry.specFor(
+        com.example.browser.BrowserBarBlock.ADDRESS_BAR,
+    ).defaultHeightDp,
     onAddressFocusChange: (Boolean) -> Unit,
     onSubmitAddress: (String) -> Unit,
     onShieldClick: () -> Unit,
     onBookmarkToggle: () -> Unit,
     onReloadOrStop: () -> Unit,
 ) {
+    val clampedHeightDp = com.example.browser.BarHeightRegistry.clamp(
+        com.example.browser.BrowserBarBlock.ADDRESS_BAR,
+        heightDp,
+    )
+    val pillHeightDp = (clampedHeightDp - 14).coerceIn(6, 56)
     val isHome = UrlUtils.isHomeUrl(currentUrl)
     val isHttps = UrlUtils.isHttps(currentUrl)
     val focusManager = LocalFocusManager.current
@@ -151,12 +160,17 @@ fun BrowserTopBar(
         Surface(
             color = MaterialTheme.colorScheme.background,
             tonalElevation = 0.dp,
-            modifier = Modifier.zIndex(2f),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(clampedHeightDp.dp)
+                .clipToBounds()
+                .zIndex(2f),
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                    .height(clampedHeightDp.dp)
+                    .padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
@@ -277,7 +291,8 @@ fun BrowserTopBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(54.dp)
+                    .height(clampedHeightDp.dp)
+                    .clipToBounds()
                     .padding(horizontal = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -319,7 +334,7 @@ fun BrowserTopBar(
                     },
                     modifier = Modifier
                         .weight(1f)
-                        .height(38.dp)
+                        .height(pillHeightDp.dp)
                         .clickable {
                             if (!isEditingAddress) {
                                 onAddressFocusChange(true)
@@ -626,8 +641,15 @@ fun BrowserBottomBar(
     isAdBlockActive: Boolean,
     tabCount: Int,
     showBottomDivider: Boolean = false,
+    heightDp: Int = com.example.browser.BarHeightRegistry.specFor(
+        com.example.browser.BrowserBarBlock.BUTTON_BAR,
+    ).defaultHeightDp,
     onExecuteAction: (String) -> Unit,
 ) {
+    val clampedHeightDp = com.example.browser.BarHeightRegistry.clamp(
+        com.example.browser.BrowserBarBlock.BUTTON_BAR,
+        heightDp,
+    )
     val sanitizedIds = remember(buttonIds) {
         com.example.browser.BrowserCustomLayoutManager()
             .sanitize(
@@ -642,7 +664,9 @@ fun BrowserBottomBar(
     Surface(
         color = MaterialTheme.colorScheme.background,
         tonalElevation = 0.dp,
-        modifier = Modifier.testTag("browser_button_bar"),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("browser_button_bar"),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             HorizontalDivider(
@@ -652,7 +676,8 @@ fun BrowserBottomBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp)
+                    .height(clampedHeightDp.dp)
+                    .clipToBounds()
                     .padding(horizontal = 4.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically,
@@ -893,48 +918,6 @@ fun BrowserBottomBar(
                     color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
                 )
             }
-        }
-    }
-}
-
-@Composable
-fun HighThicknessBar(
-    heightDp: Int,
-    modifier: Modifier = Modifier,
-) {
-    val clampedHeight = com.example.browser.HighThicknessBarSpec.clamp(heightDp)
-    val handleHeight = (clampedHeight * 0.2f).coerceIn(2f, 5f)
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
-        tonalElevation = 1.dp,
-        modifier = modifier
-            .fillMaxWidth()
-            .height(clampedHeight.dp)
-            .testTag("high_thickness_bar"),
-    ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            HorizontalDivider(
-                thickness = 0.5.dp,
-                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                contentAlignment = Alignment.Center,
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
-                    modifier = Modifier
-                        .width(44.dp)
-                        .height(handleHeight.dp),
-                ) {}
-            }
-            HorizontalDivider(
-                thickness = 0.5.dp,
-                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
-            )
         }
     }
 }

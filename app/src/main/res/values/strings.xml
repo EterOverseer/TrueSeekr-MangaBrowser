@@ -147,10 +147,11 @@
     <string name="settings_popup_block_desc">บล็อกหน้าต่างใหม่และการเปลี่ยนโดเมนที่ไม่ได้เกิดจากการแตะ</string>
     <string name="settings_dark_theme">ธีมมืด</string>
     <string name="settings_section_manga">คลังมังงะ (CBZ)</string>
-    <string name="settings_manga_folder">โฟลเดอร์คลังมังงะ</string>
+    <string name="settings_manga_folder">MangaFolder</string>
+    <string name="settings_manga_folder_desc">โฟลเดอร์หลักสำหรับเก็บ อ่าน และจัดการไฟล์ .cbz</string>
     <string name="settings_manga_folder_none">ยังไม่ได้เลือกโฟลเดอร์</string>
     <string name="settings_manga_folder_choose">เลือกโฟลเดอร์</string>
-    <string name="settings_manga_folder_saved">ตั้งค่าโฟลเดอร์คลังมังงะแล้ว</string>
+    <string name="settings_manga_folder_saved">ตั้งค่า MangaFolder แล้ว</string>
     <string name="settings_section_data">ข้อมูลการท่องเว็บ</string>
     <string name="settings_clear_history">ล้างประวัติการเข้าชม</string>
     <string name="settings_clear_cache">ล้างแคช</string>
@@ -283,12 +284,13 @@
     <string name="zip_import_unsafe_path">พบเส้นทางไฟล์ไม่ปลอดภัยภายใน ZIP (%1$s) ยกเลิกการนำเข้า</string>
     <string name="zip_import_failed">ไม่สามารถอ่านไฟล์ ZIP ได้: %1$s</string>
 
-    <!-- Quick Converter & Converter Output Folder Setting -->
-    <string name="quick_converter_button">Quick Converter</string>
-    <string name="quick_converter_title">Quick Converter (ZIP → CBZ)</string>
+    <!-- Quick Converter & System Directory Role Settings -->
+    <string name="quick_converter_button">Quick CBZ Converter</string>
+    <string name="quick_converter_title">Quick CBZ Converter</string>
     <string name="quick_converter_scanning">กำลังสแกนไฟล์ ZIP (%1$d ไฟล์)…</string>
     <string name="quick_converter_source_label">ต้นทาง: %1$s</string>
     <string name="quick_converter_output_label">ปลายทาง: %1$s</string>
+    <string name="quick_converter_fixed_destination_label">ปลายทาง (FIXED): CBZ Converter Path — %1$s</string>
     <string name="quick_converter_change_source">เปลี่ยนโฟลเดอร์ต้นทาง</string>
     <string name="quick_converter_change_output">เปลี่ยนปลายทาง</string>
     <string name="quick_converter_preview_count">เลือกแล้ว %1$d จาก %2$d ไฟล์</string>
@@ -308,13 +310,18 @@
     <string name="quick_converter_reason_duplicate_in_batch">มีตอนเดียวกันในชุดนี้แล้ว (แปลงไฟล์แรกและข้ามไฟล์ซ้ำ)</string>
     <string name="quick_converter_reason_permission">ไม่มีสิทธิ์เขียนลงโฟลเดอร์ปลายทาง</string>
     <string name="quick_converter_pick_another">เลือกโฟลเดอร์อื่น</string>
-    <string name="quick_converter_summary_toast">Quick Converter: สำเร็จ %1$d, ข้าม %2$d, ล้มเหลว %3$d</string>
-    <string name="settings_converter_output_folder">โฟลเดอร์ปลายทาง Converter</string>
-    <string name="settings_converter_output_default">ค่าเริ่มต้น (โฟลเดอร์คลังมังงะ)</string>
-    <string name="settings_converter_output_default_with_path">ค่าเริ่มต้น (%1$s)</string>
+    <string name="quick_converter_summary_toast">Quick CBZ Converter: สำเร็จ %1$d, ข้าม %2$d, ล้มเหลว %3$d</string>
+    <string name="settings_converter_output_folder">CBZ Converter Path</string>
+    <string name="settings_converter_output_desc">โฟลเดอร์ปลายทางถาวรสำหรับไฟล์ .cbz จาก Converter, Re-Fix และเป็นต้นทางของ Re-Formatted (สนใจเฉพาะไฟล์ .cbz)</string>
+    <string name="settings_converter_output_default">ยังไม่ได้เลือกโฟลเดอร์</string>
+    <string name="settings_converter_output_default_with_path">%1$s</string>
     <string name="settings_converter_output_reset">รีเซ็ตเป็นค่าเริ่มต้น</string>
-    <string name="settings_converter_output_saved">ตั้งค่าโฟลเดอร์ปลายทาง Converter แล้ว</string>
-    <string name="settings_converter_output_reset_done">รีเซ็ตโฟลเดอร์ปลายทาง Converter เป็นโฟลเดอร์คลังแล้ว</string>
+    <string name="settings_converter_output_saved">ตั้งค่า CBZ Converter Path แล้ว</string>
+    <string name="settings_converter_output_reset_done">ล้างการตั้งค่า CBZ Converter Path แล้ว</string>
+    <string name="settings_excluder_manga_folder">Excluder Manga</string>
+    <string name="settings_excluder_manga_desc">โฟลเดอร์เก็บไฟล์ต้นฉบับที่แปลงไม่สำเร็จ ภาพที่กู้คืนได้ และเป็นต้นทางสำหรับ Re-Fix (จำเป็นก่อนเปิดใช้ Converter และ Re-Fix)</string>
+    <string name="settings_excluder_manga_saved">ตั้งค่า Excluder Manga แล้ว</string>
+    <string name="excluder_manga_required_notice">ต้องตั้งค่าและอนุญาตสิทธิ์ Excluder Manga ในตั้งค่าก่อนจึงจะใช้งาน Quick CBZ Converter และ Re-Fix ได้</string>
 
     <!-- Edit Whole Series (แก้ทั้งเรื่อง) -->
     <string name="library_edit_series">แก้ทั้งเรื่อง</string>
@@ -345,9 +352,9 @@
     <string name="cbz_edit_title_rename_exists">มีไฟล์ \"%1$s\" อยู่แล้ว ระบบจึงไม่ได้เขียนทับ กรุณาเปลี่ยน Title อื่น</string>
 
     <!-- CBZ Re-Formatted -->
-    <string name="cbz_reformat_button">CBZ Re-Formatted</string>
-    <string name="cbz_reformat_title">CBZ Re-Formatted</string>
-    <string name="cbz_reformat_pick_folder_prompt">กรุณาเลือกโฟลเดอร์ที่ต้องการจัดระเบียบ .cbz</string>
+    <string name="cbz_reformat_button">Re-Formatted</string>
+    <string name="cbz_reformat_title">Re-Formatted (CBZ Converter Path)</string>
+    <string name="cbz_reformat_pick_folder_prompt">กรุณาตั้งค่า CBZ Converter Path ก่อนใช้งาน Re-Formatted</string>
     <string name="cbz_reformat_scanning_dirs">กำลังค้นหาไฟล์ .cbz และโฟลเดอร์ย่อย…</string>
     <string name="cbz_reformat_scanning_progress">กำลังอ่านข้อมูล ComicInfo (%1$d / %2$d ไฟล์)…</string>
     <string name="cbz_reformat_folder_label">โฟลเดอร์: %1$s</string>
@@ -555,12 +562,100 @@
     <string name="library_directory_reconnect_action">เชื่อมต่อโฟลเดอร์ใหม่</string>
     <string name="library_directory_reconnect_badge">ต้องเชื่อมต่อใหม่</string>
 
-    <!-- HighThickness Bar Height Setting -->
-    <string name="custom_design_high_thickness_label">ปรับความสูง HighThickness Bar</string>
-    <string name="custom_design_high_thickness_value">%1$d dp</string>
-    <string name="custom_design_high_thickness_min">8 dp</string>
-    <string name="custom_design_high_thickness_default">ค่าเริ่มต้น 24 dp</string>
-    <string name="custom_design_high_thickness_max">64 dp</string>
-    <string name="custom_design_high_thickness_reset">รีเซ็ต (24 dp)</string>
-    <string name="cd_high_thickness_bar">แถบ HighThickness Bar</string>
+    <!-- Registered Bar Height Settings -->
+    <string name="custom_design_bar_heights_section">ความสูงของแต่ละแถบ (dp)</string>
+    <string name="custom_design_bar_height_title">ความสูง %1$s</string>
+    <string name="custom_design_bar_height_value">%1$d dp</string>
+    <string name="custom_design_bar_height_dp">%1$d dp</string>
+    <string name="custom_design_bar_height_reset">รีเซ็ต (%1$d dp)</string>
+
+    <!-- Directory Roles, Status Badges & Lock / Unlock -->
+    <string name="dir_status_configured">Configured</string>
+    <string name="dir_status_access_granted">Access Granted</string>
+    <string name="dir_status_access_missing">Access Missing</string>
+    <string name="dir_status_needs_reconnection">Needs Reconnection</string>
+    <string name="library_dir_lock_unlock_title">Lock / Unlock Folder</string>
+    <string name="library_dir_lock_unlock_desc">เมื่อเปิดล็อก จะไม่สามารถนำโฟลเดอร์นี้ออกจากรายการได้จนกว่าจะปลดล็อก (ไม่แก้สิทธิ์ไฟล์ในเครื่อง)</string>
+    <string name="library_dir_system_protected_badge">ระบบ (ปกป้อง)</string>
+    <string name="library_dir_system_protected_note">โฟลเดอร์ระบบถาวร ไม่สามารถลบหรือปลดล็อกได้</string>
+    <string name="library_dir_locked_badge">ล็อกอยู่</string>
+    <string name="library_dir_locked_cannot_remove">โฟลเดอร์ \"%1$s\" ถูกล็อกอยู่ กรุณาปลดล็อกในหน้าแก้ไข (ดินสอ) ก่อนนำออก</string>
+    <string name="library_dir_system_cannot_remove">โฟลเดอร์ระบบ \"%1$s\" เป็นโฟลเดอร์หลักที่ได้รับการปกป้อง ไม่สามารถนำออกได้</string>
+
+    <!-- First-Launch Permission & Directory Setup -->
+    <string name="setup_title">ตั้งค่าโฟลเดอร์และสิทธิ์เริ่มต้น</string>
+    <string name="setup_subtitle">กรุณาเลือกโฟลเดอร์หลักทั้ง 3 ตำแหน่งด้วย Storage Access Framework เพื่อใช้งานคลังมังงะ การแปลงไฟล์ และระบบกู้คืนอย่างปลอดภัย</string>
+    <string name="setup_reconnect_subtitle">ตรวจพบว่าสิทธิ์เข้าถึงโฟลเดอร์บางส่วนขาดหายหรือถูกเพิกถอน กรุณาเชื่อมต่อโฟลเดอร์ที่จำเป็นใหม่ก่อนทำงานต่อ</string>
+    <string name="setup_notifications_title">การแจ้งเตือนการทำงานเบื้องหลัง</string>
+    <string name="setup_notifications_desc">Android 13+ ใช้สิทธิ์แจ้งเตือนเพื่อแสดงแถบความคืบหน้าของ Quick CBZ Converter และ Re-Fix เมื่อทำงานในพื้นหลัง (ไม่ขอสิทธิ์เข้าถึงไฟล์ทั้งหมดของเครื่อง)</string>
+    <string name="setup_notifications_granted">อนุญาตการแจ้งเตือนแล้ว</string>
+    <string name="setup_notifications_grant_button">อนุญาตการแจ้งเตือน</string>
+    <string name="setup_notifications_denied_note">ยังไม่ได้อนุญาตการแจ้งเตือน ระบบจะยังแปลงไฟล์ได้ แต่จะไม่แสดงการแจ้งเตือนบนแถบสถานะ</string>
+    <string name="setup_choose_folder_button">เลือกโฟลเดอร์</string>
+    <string name="setup_reconnect_folder_button">เชื่อมต่อใหม่</string>
+    <string name="setup_continue_button">เริ่มใช้งานแอป</string>
+    <string name="setup_continue_limited_button">เข้าสู่แอป (ยังไม่ตั้งค่า Excluder Manga)</string>
+    <string name="setup_required_hint">ต้องอนุญาตสิทธิ์ MangaFolder และ CBZ Converter Path ก่อนเข้าสู่หน้าหลัก (และต้องตั้งค่า Excluder Manga ก่อนใช้ Converter/Re-Fix)</string>
+
+    <!-- Quick CBZ Converter Queue, Multi-Folder, 3-Stage Delete & Excluder -->
+    <string name="qc_source_folders_section">Source Folders (%1$d)</string>
+    <string name="qc_source_folders_hint">แตะ + เพิ่มเข้าคิว หรือกดค้างแล้วลากมาวางใน Conversion Queue ด้านล่าง</string>
+    <string name="qc_queue_section">Conversion Queue (%1$d โฟลเดอร์)</string>
+    <string name="qc_queue_drop_hint">ลากโฟลเดอร์มาวางที่นี่ หรือแตะ \"เพิ่มเข้าคิว\"</string>
+    <string name="qc_add_to_queue">เพิ่มเข้าคิว</string>
+    <string name="qc_remove_from_queue">ออกจากคิว</string>
+    <string name="qc_scan_queue_button">สแกนโฟลเดอร์ในคิว (%1$d)</string>
+    <string name="qc_rescan_queue">กลับไปเลือกโฟลเดอร์ / คิว</string>
+    <string name="qc_ignored_files_note">ข้ามไฟล์ที่ไม่ใช่ .zip ออกอย่างปลอดภัย %1$d ไฟล์</string>
+    <string name="qc_delete_after_converted_label">Delete After Converted</string>
+    <string name="qc_delete_after_converted_desc">ลบไฟล์ต้นฉบับเฉพาะไฟล์ที่แปลงเป็น .cbz สำเร็จ ตรวจสอบโครงสร้าง ZIP และอ่านไฟล์ภาพปลายทางได้ครบเท่านั้น (ค่าเริ่มต้นปิด)</string>
+    <string name="qc_delete_approve_button">Approve</string>
+    <string name="qc_delete_approved_badge">ยืนยันครบ 3 ขั้นตอนแล้ว — จะลบเฉพาะไฟล์ต้นฉบับที่แปลงสำเร็จ</string>
+    <string name="qc_delete_stage1_title">ยืนยันการลบต้นฉบับ (ขั้นที่ 1/3)</string>
+    <string name="qc_delete_stage1_msg">การเปิดใช้ Delete After Converted อาจลบไฟล์ต้นฉบับออกจากเครื่องหลังแปลงเป็น .cbz สำเร็จ คุณต้องการดำเนินการต่อหรือไม่?</string>
+    <string name="qc_delete_stage2_title">ยืนยันการลบต้นฉบับ (ขั้นที่ 2/3)</string>
+    <string name="qc_delete_stage2_msg">ไฟล์ที่แปลงล้มเหลวจะไม่ถูกลบและจะถูกเก็บสำรองใน Excluder Manga เฉพาะไฟล์ที่ตรวจสอบปลายทางผ่านแล้วเท่านั้นจึงจะถูกลบ</string>
+    <string name="qc_delete_stage3_title">ยืนยันขั้นสุดท้าย (ขั้นที่ 3/3)</string>
+    <string name="qc_delete_stage3_msg">การลบไฟล์ต้นฉบับไม่สามารถย้อนกลับได้ กรุณายืนยันครั้งสุดท้ายเพื่อเปิดใช้การลบหลังแปลงสำหรับงานนี้</string>
+    <string name="qc_delete_proceed_button">ดำเนินการต่อ</string>
+    <string name="qc_delete_final_approve_button">ยืนยันเปิดใช้งานลบต้นฉบับ</string>
+    <string name="qc_folder_progress_label">โฟลเดอร์ %1$d / %2$d: %3$s (%4$d/%5$d)</string>
+    <string name="qc_remaining_count">คงเหลือ %1$d รายการ</string>
+    <string name="qc_excluder_saved_note">ย้าย/สำรองไปยัง Excluder Manga แล้ว (%1$s)</string>
+    <string name="qc_deleted_sources_count">ลบไฟล์ต้นฉบับที่แปลงและตรวจผ่านแล้ว %1$d ไฟล์</string>
+    <string name="qc_duplicate_job_running">มีงานแปลงหรือ Re-Fix กำลังทำงานอยู่แล้ว กรุณารอให้งานเดิมเสร็จสิ้น</string>
+
+    <!-- Automatic Batch Re-Fix -->
+    <string name="refix_button">Re-Fix</string>
+    <string name="refix_title">Re-Fix (กู้คืนจาก Excluder Manga)</string>
+    <string name="refix_subtitle">สแกนทุกโฟลเดอร์ระดับบนใน Excluder Manga อัตโนมัติ: 1 โฟลเดอร์ระดับบน = 1 ไฟล์ .cbz ไปยัง CBZ Converter Path</string>
+    <string name="refix_scanning">กำลังสแกน Excluder Manga (%1$d โฟลเดอร์)…</string>
+    <string name="refix_empty_excluder">ไม่พบโฟลเดอร์หรือไฟล์สำหรับกู้คืนใน Excluder Manga</string>
+    <string name="refix_start_button">เริ่ม Re-Fix ทั้งหมด (%1$d โฟลเดอร์)</string>
+    <string name="refix_progress">กำลังกู้คืนโฟลเดอร์ %1$d / %2$d…</string>
+    <string name="refix_cleanup_option">Delete source folders whose CBZ was successfully recovered</string>
+    <string name="refix_cleanup_desc">ปิดเป็นค่าเริ่มต้น — จะลบเฉพาะโฟลเดอร์ต้นฉบับระดับบนที่สร้าง .cbz และตรวจสอบภาพสำเร็จ 100% เท่านั้น (ไม่ลบโฟลเดอร์ที่ล้มเหลวหรือ Excluder Manga)</string>
+    <string name="refix_done_title">ผลการทำ Automatic Batch Re-Fix</string>
+    <string name="refix_cancelled_title">หยุดการทำ Re-Fix แล้ว</string>
+    <string name="refix_stat_folders">โฟลเดอร์ที่สแกน: %1$d • สำเร็จ: %2$d • ล้มเหลว: %3$d</string>
+    <string name="refix_stat_media">ภาพที่กู้คืน: %1$d • หน้า PDF ที่แปลง: %2$d • ไฟล์อ่านไม่ได้: %3$d</string>
+    <string name="refix_stat_deleted">ลบโฟลเดอร์ต้นฉบับที่กู้คืนสำเร็จแล้ว: %1$d โฟลเดอร์</string>
+    <string name="refix_zero_images_warning">ไม่พบภาพหรือหน้า PDF ที่อ่านได้ในโฟลเดอร์นี้ กรุณาตรวจสอบและลบด้วยตนเองหากไม่ต้องการ (ระบบจะไม่ลบอัตโนมัติ)</string>
+    <string name="refix_status_verified">%1$s — Verified</string>
+    <string name="refix_status_failed">%1$s — Failed: %2$s</string>
+    <string name="refix_summary_toast">Re-Fix: สำเร็จ %1$d โฟลเดอร์, ล้มเหลว %2$d โฟลเดอร์</string>
+    <string name="refix_excluder_source_label">ต้นทาง (FIXED): Excluder Manga — %1$s</string>
+    <string name="refix_discover_count">พบโฟลเดอร์ระดับบนใน Excluder Manga จำนวน %1$d โฟลเดอร์ (1 โฟลเดอร์ = 1 .cbz)</string>
+    <string name="refix_folder_file_count">%1$d ไฟล์ภายในโฟลเดอร์</string>
+    <string name="refix_folder_media_breakdown">ภาพ: %1$d • หน้า PDF: %2$d • อ่านไม่ได้: %3$d</string>
+    <string name="refix_folder_source_deleted_badge">ลบโฟลเดอร์ต้นฉบับที่กู้คืนสำเร็จแล้ว</string>
+    <string name="refix_delete_verified_now_button">ลบเฉพาะโฟลเดอร์ต้นฉบับที่กู้คืนสำเร็จ</string>
+    <string name="refix_delete_verified_confirm_title">ยืนยันลบโฟลเดอร์ต้นฉบับที่กู้คืนสำเร็จ?</string>
+    <string name="refix_delete_verified_confirm_msg">ระบบจะลบเฉพาะโฟลเดอร์ระดับบนใน Excluder Manga ที่สร้างและตรวจสอบ .cbz สำเร็จแล้วเท่านั้น (ไม่ลบโฟลเดอร์ที่ล้มเหลวหรือ Excluder Manga)</string>
+
+    <!-- Background Work Notification -->
+    <string name="bg_work_channel_name">การทำงานพื้นหลัง (CBZ Converter &amp; Re-Fix)</string>
+    <string name="bg_work_channel_desc">แสดงความคืบหน้าของการแปลงไฟล์เป็น CBZ และการทำ Re-Fix ในพื้นหลัง</string>
+    <string name="bg_work_running_title">%1$s (%2$d/%3$d)</string>
+    <string name="bg_work_cancel_action">ยกเลิก</string>
 </resources>

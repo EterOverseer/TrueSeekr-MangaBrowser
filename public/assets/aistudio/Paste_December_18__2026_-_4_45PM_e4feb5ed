@@ -1,0 +1,1065 @@
+# MAJOR FEATURE UPDATE – Manga Library, CBZ Conversion, Automatic Re-Fix, Design Customization & Complete Backup/Restore
+
+## CRITICAL INSTRUCTIONS – EXISTING PROJECT ONLY
+
+This is an EXISTING Android application with an existing codebase and previously implemented features.
+
+You MUST continue developing the current project.
+
+**DO NOT create a new application, a new project, a replacement UI, or a new application architecture.**
+
+Before implementation:
+- Inspect the existing project structure.
+- Inspect the existing Manga Library.
+- Inspect the existing CBZ Converter and archive-processing logic.
+- Inspect the existing Excluder / failed-file handling logic.
+- Inspect the existing Design and Settings systems.
+- Inspect the existing Import / Export implementation.
+- Identify reusable components and existing bugs.
+
+Preserve all existing working functionality, application identity, package name, application ID, database, navigation, and user data.
+
+Do not implement mock functionality or UI-only demonstrations.
+
+---
+
+# 1. DESIGN SYSTEM – EXISTING BAR HEIGHT ADJUSTMENT
+
+## CRITICAL CORRECTION
+
+A previous implementation incorrectly created a new bar called HighThickness Bar.
+
+THIS WAS NOT THE REQUIREMENT.
+
+**DO NOT CREATE A NEW BAR OR A NEW UI COMPONENT CALLED HighThickness Bar.**
+
+The requirement is to adjust the HEIGHT of existing Bar components inside the application's existing Custom Design system.
+
+Examples:
+- Tab Bar
+- URL Bar
+- Menu Bar
+- Other existing Bar components.
+- Future Bar components that may be introduced later.
+
+## 1.1 Height Adjustment
+
+Add an independent height adjustment control for every supported existing Bar component.
+
+Requirements:
+- Use Slider controls.
+- Display the current numerical height in dp.
+- Provide an immediate Live Preview.
+- Save each Bar's height independently.
+- Restore the previously selected height after restarting the application.
+- Provide Reset to Default.
+- Keep the existing full-screen width unchanged.
+- Do not add width adjustment.
+- Do not create duplicate bars.
+- Do not modify unrelated Bar properties.
+
+Use Android dp units.
+
+An initial proposed range is:
+- Minimum: 8 dp.
+- Default: use the existing component's original height.
+- Maximum: 80 dp.
+- Step: 1 dp.
+
+Inspect actual layout constraints and choose safe limits.
+
+## 1.2 Future-Proof Bar Registration
+
+Design a reusable Bar Height Adjustment system.
+
+Whenever a new Bar component is introduced in the future:
+- It should be possible to register its height configuration.
+- It should automatically become available in Custom Design.
+- It should receive its own persistent height preference.
+- It must integrate with Backup/Restore.
+
+Do not require an entirely new height-adjustment implementation for every future Bar.
+
+## 1.3 Layout Safety
+
+When changing height:
+- Update actual component measurements.
+- Update surrounding layout spacing.
+- Preserve correct touch areas.
+- Prevent content overlap.
+- Prevent clipping.
+- Preserve existing alignment and width.
+- Ensure changes do not accidentally affect other Bar components.
+
+---
+
+# 2. MANGA LIBRARY – UI CLEANUP
+
+Modify the existing Manga Library screen.
+
+## 2.1 Toolbar
+
+- Remove the Folder icon located to the LEFT of the Refresh button.
+- Keep the existing Refresh button.
+- Keep the three-dot vertical overflow menu in the top-right corner.
+
+## 2.2 Overflow Menu Replacement
+
+Clear ALL existing items from the current three-dot menu.
+
+Keep the three-dot menu itself and replace its contents with exactly these three actions:
+
+1. Re-Formatted
+2. Quick CBZ Converter
+3. Re-Fix
+
+Do not leave old menu items.
+Do not duplicate these actions elsewhere in the toolbar.
+
+Preserve the existing application's visual style and navigation.
+
+---
+
+# 3. DIRECTORY MANAGEMENT – NEW DIRECTORY ROLES
+
+Rework the existing Manga Library directory-management system.
+
+There are three important system directories.
+
+## 3.1 MangaFolder
+
+Rename the existing setting:
+
+"โฟลเดอร์คลังมังงะ"
+
+To:
+
+**MangaFolder**
+
+Purpose:
+- Main Manga Library directory.
+- Existing library browsing and reading operations continue to work.
+
+This is a protected system directory.
+
+**MangaFolder MUST NEVER be removable or unlockable by the user.**
+
+## 3.2 CBZ Converter Path
+
+Rename the existing setting:
+
+"โฟลเดอร์ปลายทาง Converter"
+
+To:
+
+**CBZ Converter Path**
+
+Purpose:
+- Fixed destination for successfully generated CBZ files.
+- Destination for Quick CBZ Converter.
+- Destination for Re-Fix.
+- Source directory for Re-Formatted.
+
+IMPORTANT FILE FILTER:
+
+Only `.cbz` files are relevant inside CBZ Converter Path.
+
+Non-CBZ files MUST be ignored.
+
+Do not scan, open, convert, or process unrelated file types inside this directory.
+
+**CBZ Converter Path MUST NEVER be removable or unlockable by the user.**
+
+## 3.3 Excluder Manga
+
+Add a configurable directory setting:
+
+**Excluder Manga**
+
+Purpose:
+- Store failed or unreadable source archives.
+- Store recoverable extracted images.
+- Store files that could not be converted successfully.
+- Provide the source location for Re-Fix.
+
+The Excluder Manga path MUST be configured before Converter and Re-Fix functionality can be enabled.
+
+If Excluder Manga is not configured:
+- Disable Quick CBZ Converter.
+- Disable Re-Fix.
+- Display disabled/greyed-out menu items.
+- Explain that the user must configure Excluder Manga in Settings.
+
+Do not silently use another folder.
+
+---
+
+# 4. DIRECTORY PROTECTION – LOCK / UNLOCK
+
+MangaFolder and CBZ Converter Path are permanent protected system directories.
+
+They cannot be:
+- Deleted.
+- Unlocked.
+- Replaced through normal directory deletion controls.
+
+For additional user-created Source Folders:
+
+Provide:
+- Add (+).
+- Remove (-).
+- Edit (pencil).
+
+Inside Edit, provide:
+
+**Lock / Unlock Folder**
+
+Behavior:
+- Locked folders cannot be removed.
+- Users must explicitly unlock a folder before removing it.
+- The lock configuration must survive app restarts.
+- Show a clear locked indicator.
+- Provide confirmation before removing an unlocked folder.
+
+This lock is an application-level configuration lock. It must not modify operating-system filesystem permissions.
+
+Do not delete actual folder contents when removing a directory entry.
+
+---
+
+# 5. QUICK CBZ CONVERTER
+
+Implement a real batch conversion workflow using the existing archive-processing implementation wherever possible.
+
+## 5.1 Entry Point
+
+Open through the Manga Library three-dot menu:
+
+**Quick CBZ Converter**
+
+Open a popup or dedicated selection interface.
+
+Show all previously registered Source Folders.
+
+Users must be able to:
+- Add folders.
+- Remove folders.
+- Edit folders.
+- Lock/unlock folders.
+- Select multiple folders for a single conversion job.
+
+## 5.2 Drag-and-Drop Queue
+
+Allow users to drag registered folders into the conversion queue.
+
+Provide a practical alternative such as tapping Add to Queue for devices where drag-and-drop is inconvenient.
+
+Example:
+
+Source Folders:
+- Manga Source A
+- Manga Source B
+- Manga Source C
+- Manga Downloads
+
+Conversion Queue:
+- Manga Source A
+- Manga Source C
+
+Destination:
+
+**CBZ Converter Path – FIXED**
+
+The destination must not be editable inside the conversion popup.
+
+## 5.3 Recursive Scanning
+
+IMPORTANT:
+
+Scan all selected Source Folders recursively.
+
+Do not stop at the first directory level.
+
+Discover eligible source archives at every nested level.
+
+Examples:
+
+Source A/
+- Manga 1/
+  - Chapter 01.zip
+  - Chapter 02.zip
+- Manga 2/
+  - Chapter 03.zip
+
+Source B/
+- Downloads/
+  - Chapter 04.zip
+
+Use the existing project's supported input archive formats.
+
+Inspect the existing implementation rather than inventing unsupported formats.
+
+Ignore unsupported files safely and report them.
+
+Prevent scanning the same file multiple times through overlapping directory selections.
+
+## 5.4 Conversion Workflow
+
+For each eligible source archive:
+
+1. Inspect the archive.
+2. Validate that it is readable.
+3. Extract recoverable contents.
+4. Identify supported manga image files.
+5. Preserve or establish a meaningful image order.
+6. Create the CBZ archive.
+7. Write the output to a temporary file.
+8. Validate the resulting ZIP structure.
+9. Verify that the CBZ can be opened and that its image entries are readable.
+10. Atomically move the verified result into CBZ Converter Path.
+
+Never expose incomplete temporary CBZ files as completed results.
+
+Handle output filename conflicts safely.
+
+Do not silently overwrite an existing CBZ.
+
+## 5.5 Failed Files – Excluder Manga
+
+If a source archive:
+- Has an invalid format.
+- Is corrupted.
+- Cannot be opened.
+- Cannot be extracted properly.
+- Contains no usable manga images.
+- Cannot produce a valid CBZ.
+
+Handle the failure independently.
+
+Move or safely preserve the failed item in Excluder Manga.
+
+Where partial extraction is possible, preserve recoverable images in a structured folder that can be processed by Re-Fix.
+
+Suggested structure:
+
+Excluder Manga/
+- Failed Archive 001/
+  - Original archive (when recoverable/preserved)
+  - Recovered Images/
+    - 001.png
+    - 002.jpg
+    - 003.webp
+- Failed Archive 002/
+  - Original archive
+  - Recovered Images/
+
+Preserve source identity and useful metadata.
+
+Never destroy the only recoverable copy.
+
+Continue processing other files even when one source archive fails.
+
+---
+
+# 6. DELETE AFTER CONVERTED – THREE-STAGE CONFIRMATION
+
+This function is optional and must be disabled by default.
+
+Add:
+
+**Delete After Converted**
+
+The user must:
+
+1. Enable the checkbox.
+2. Press the Approve button.
+3. Pass confirmation dialog #1.
+4. Pass confirmation dialog #2.
+5. Pass confirmation dialog #3.
+
+Only after all three explicit confirmations may the destructive operation be enabled for that conversion job.
+
+The three confirmations must be genuine separate confirmation steps, not three automatic timers or a single button disguised as three stages.
+
+Display clearly that original source files may be deleted.
+
+## 6.1 Strict Deletion Safety
+
+An input file may only be deleted after:
+- Conversion completed successfully.
+- The destination CBZ exists.
+- The resulting CBZ passes validation.
+- Its image contents can actually be read.
+
+If conversion fails:
+- Never delete the source.
+- Preserve the source in Excluder Manga when applicable.
+
+If a source folder contains both successfully converted and failed files:
+- Never delete the entire source folder indiscriminately.
+- Never delete unrelated files.
+- Delete only individual successfully converted source files that were explicitly approved for deletion.
+- Keep failed and unprocessed files.
+
+Use safe deletion and verify the source is the exact file belonging to the completed job.
+
+---
+
+# 7. BACKGROUND CONVERSION & PROGRESS
+
+Conversion must support background execution.
+
+Use the existing background task infrastructure if suitable. Otherwise, implement an appropriate persistent Android background-work solution.
+
+Requirements:
+- Progress bar.
+- Overall progress.
+- Per-folder progress.
+- Current file.
+- Successful count.
+- Failed count.
+- Remaining items.
+- Current job status.
+- Cancellation where safe.
+- Recoverable state after app process interruption where supported.
+- Notifications when appropriate and permitted.
+
+Do not rely on an Activity remaining alive.
+
+Use streaming extraction and ZIP creation instead of loading all manga images into memory.
+
+Avoid high RAM consumption.
+
+If a conversion job fails, preserve completed outputs and unprocessed source files safely.
+
+---
+
+# 8. RE-FORMATTED
+
+Keep the existing Re-Formatted functionality.
+
+Its purpose is to recheck CBZ files inside:
+
+**CBZ Converter Path**
+
+Requirements:
+- Inspect `.cbz` files only.
+- Ignore all non-CBZ files.
+- Recheck the existing CBZ archive structure.
+- Validate whether each archive can be opened.
+- Validate its supported image entries.
+- Report successful and failed files.
+- Preserve existing Re-Formatted behavior wherever possible.
+
+Do not treat Re-Formatted as Quick CBZ Converter.
+
+These are different operations.
+
+---
+
+# 9. AUTOMATIC BATCH RE-FIX
+
+This is a major new feature.
+
+Re-Fix is a recovery operation for files stored in Excluder Manga.
+
+Its goal is to reconstruct readable manga CBZ archives from recoverable image data.
+
+## 9.1 Entry Point
+
+Manga Library → Three-dot Menu → Re-Fix
+
+If Excluder Manga has not been configured, disable this action and explain why.
+
+## 9.2 Automatic Recursive Scanning
+
+Scan Excluder Manga recursively.
+
+The most important grouping rule is:
+
+**ONE TOP-LEVEL FOLDER = ONE OUTPUT CBZ**
+
+Example:
+
+Excluder Manga/
+- 001/
+  - 001.png
+  - 002.jpg
+  - 003.webp
+  - Chapter A/
+    - 004.png
+- 002/
+  - 001.jpg
+  - 002.jpg
+- 003/
+  - 001.webp
+  - 002.webp
+
+Expected results:
+
+- 001/ → 001.cbz
+- 002/ → 002.cbz
+- 003/ → 003.cbz
+
+All supported images inside descendant folders belonging to the same top-level folder must be included in that top-level folder's output CBZ.
+
+NEVER combine images belonging to different top-level folders.
+
+Do not create one giant CBZ containing all Excluder Manga content.
+
+## 9.3 Supported Content
+
+Discover and process:
+
+- PNG
+- JPG
+- JPEG
+- WEBP
+- PDF
+
+PDF MUST be rasterized into readable images before being included in CBZ.
+
+Do not simply rename PDF files to image extensions.
+
+Detect unreadable and corrupted files safely.
+
+Do not include unsupported documents or unrelated content.
+
+## 9.4 Natural Image Ordering
+
+Sort images using natural filename ordering.
+
+Correct:
+
+1.png
+2.png
+3.png
+10.png
+11.png
+
+Incorrect:
+
+1.png
+10.png
+11.png
+2.png
+3.png
+
+Where existing metadata contains reliable page ordering, use it when appropriate.
+
+Avoid duplicate image entries.
+
+## 9.5 Automatic Batch Processing
+
+Re-Fix must process all eligible top-level folders automatically.
+
+The user should not need to manually select every folder.
+
+For each top-level folder:
+
+1. Discover all supported image files recursively.
+2. Identify readable content.
+3. Build an ordered image list.
+4. Process PDFs when present.
+5. Create a new CBZ.
+6. Write to a temporary destination.
+7. Validate ZIP integrity.
+8. Verify image entries can be decoded.
+9. Verify that the CBZ has usable content.
+10. Move verified CBZ into CBZ Converter Path.
+
+Output filenames should normally match their source folder names.
+
+Handle duplicate output names safely without silently overwriting existing manga files.
+
+## 9.6 Failure Isolation
+
+CRITICAL:
+
+If one top-level folder fails, continue processing all other folders.
+
+Do not abort the entire Re-Fix batch because of one failed folder.
+
+For each failed folder:
+- Preserve its source.
+- Display a meaningful failure reason.
+- Mark it as Failed.
+- Never delete it automatically.
+
+If no usable manga content can be found:
+- Display a clear red warning.
+- Explain that no readable manga content was found.
+- The UI may indicate that the folder can be considered for manual deletion.
+- NEVER delete it automatically.
+
+## 9.7 Re-Fix Result Screen
+
+After processing, display real statistics:
+
+- Total folders scanned.
+- Successful CBZ files.
+- Failed folders.
+- Unreadable files.
+- Total images recovered.
+- Total PDF pages converted.
+- Output locations.
+
+Provide per-folder status.
+
+Example:
+
+001.cbz – Verified
+002.cbz – Verified
+003 – Failed: No readable images
+
+Do not use hardcoded example statistics in the real implementation.
+
+## 9.8 Optional Source Cleanup
+
+After all successful CBZ outputs have passed verification, show the user an option:
+
+**Delete source folders whose CBZ was successfully recovered.**
+
+Default: OFF.
+
+Users must be able to keep all originals.
+
+Deletion must be per top-level source folder.
+
+Only delete a source folder if:
+- Its CBZ was successfully created.
+- The output was validated.
+- Every relevant source item belonging to that group was safely processed.
+- No failed or unprocessed content would be lost.
+- The user explicitly selected deletion.
+
+Folders that failed must always remain untouched.
+
+Never delete Excluder Manga itself.
+
+---
+
+# 10. FIRST-LAUNCH PERMISSION & DIRECTORY SETUP
+
+The application must not wait until a user starts a conversion before discovering that required permissions are missing.
+
+Implement an initial setup/onboarding gate.
+
+Before entering the Main UI on a fresh installation, display a clear setup screen for required directory access and actually necessary Android permissions.
+
+Recheck access when the application launches again.
+
+Do not repeatedly show permissions that are already granted and valid.
+
+## 10.1 Required Directory Setup
+
+Configure:
+
+1. MangaFolder
+2. CBZ Converter Path
+3. Excluder Manga
+
+Use Android Storage Access Framework folder selection.
+
+Request folder access individually through the appropriate Android folder picker.
+
+Explain the purpose of each directory before requesting access.
+
+Persist URI permissions where supported.
+
+Validate:
+- Directory readability.
+- Directory write access where required.
+- Permission persistence.
+- Directory availability.
+
+Display setup status:
+
+- Configured.
+- Access Granted.
+- Access Missing.
+- Needs Reconnection.
+
+## 10.2 Permission Design
+
+Do not blindly request every Android permission.
+
+Inspect the actual target SDK and application functionality.
+
+Use the minimum permissions necessary.
+
+Specifically:
+- Prefer SAF access for user-selected folders.
+- Avoid MANAGE_EXTERNAL_STORAGE unless genuinely unavoidable and justified.
+- Do not request unused permissions.
+- Explain why a permission is needed before requesting it.
+- Use Android's appropriate permission flow for notifications and background work where required.
+
+If background conversion requires notifications, explain that functionality during setup and request the appropriate permission.
+
+Do not assume that a normal runtime permission dialog grants access to arbitrary directories.
+
+## 10.3 Missing Permission Handling
+
+If a previously configured folder becomes inaccessible:
+- Detect the problem.
+- Display a clear warning.
+- Offer to reconnect the folder.
+- Do not silently substitute another directory.
+- Do not crash or break unrelated application features.
+
+If Excluder Manga is unavailable, disable dependent Converter and Re-Fix operations.
+
+The application must not silently start a destructive operation without valid access.
+
+---
+
+# 11. COMPLETE APPLICATION BACKUP / RESTORE
+
+Preserve the existing complete application Backup/Restore work.
+
+This is a permanent project requirement.
+
+## 11.1 Data That Must Be Included
+
+### History
+- Browsing history.
+- Reading history.
+- Recently opened items.
+- Reading progress.
+
+### Tabs
+- Open tabs.
+- Active tab.
+- Tab order.
+- Tab metadata.
+
+### Groups
+- Group names.
+- Colors.
+- Ordering.
+- Tab relationships.
+
+### Bookmarks
+- All bookmarks.
+- Categories.
+- Folder organization.
+- Ordering.
+
+### Manga Library
+- MangaFolder configuration.
+- CBZ Converter Path configuration.
+- Excluder Manga configuration.
+- Custom Source Folders.
+- Folder display names.
+- Lock/unlock preferences.
+- Directory ordering.
+- URI references.
+- Selected directory.
+
+### Design & Layout
+- Theme settings.
+- Colors.
+- Typography.
+- Layout.
+- Grid/List settings.
+- All existing visual configurations.
+- All Bar height settings.
+- Tab Bar height.
+- URL Bar height.
+- Menu Bar height.
+- Other registered Bar component heights.
+
+### Converter
+- Conversion settings.
+- Converter preferences.
+- Delete After Converted preference.
+- Other feature-specific configurations.
+
+### Other Settings
+- All other persistent, non-sensitive user configurations.
+- Ad-blocking preferences and filter rules.
+- Reader preferences.
+- Animation settings.
+- Group confirmation settings.
+- Future feature settings.
+
+## 11.2 Never Export Sensitive Data
+
+NEVER export or import:
+- Passwords.
+- Saved login credentials.
+- Authentication tokens.
+- Session cookies.
+- Refresh tokens.
+- API keys.
+- Private keys.
+- TOTP secrets.
+- Recovery credentials.
+
+Use an explicit export allowlist.
+
+The user's existing credentials must remain unchanged after Restore.
+
+## 11.3 Recommended Backup Format
+
+Use a versioned JSON-based ZIP archive.
+
+Suggested structure:
+
+TrueSeekr-MangaBrowser-Backup.zip
+
+- manifest.json
+- data/app-data.json
+- data/settings.json
+- assets/ (optional user-created assets only)
+
+Use:
+- ZIP compression.
+- SHA-256 checksums.
+- Versioned schemas.
+- Backward-compatible migrations.
+
+Keep the application's internal SQLite database where appropriate.
+
+Do not rely on raw SQLite dumps as the main portable backup format.
+
+## 11.4 Import Modes
+
+Support:
+
+A. Merge
+- Merge records using stable IDs.
+- Prevent duplicates.
+- Preserve unrelated records.
+
+B. Restore
+- Replace portable user data and settings.
+- Preserve credentials.
+- Never delete real manga files.
+- Require explicit confirmation.
+
+Validate the backup before modifying the application.
+
+Use database transactions and rollback where possible.
+
+## 11.5 Directory Permission Restoration
+
+Backup directory names and URI references.
+
+However, Android Storage Access Framework permissions cannot simply be transferred to another installation.
+
+During Restore:
+- Check valid existing permissions.
+- Reuse valid permissions.
+- Mark inaccessible directories as requiring reconnection.
+- Allow users to select the correct folders again.
+- Persist newly granted permissions.
+
+Other application data must still restore even when a folder needs reconnection.
+
+---
+
+# 12. PERMANENT DEVELOPMENT RULE – BACKUP/RESTORE INTEGRATION
+
+**THIS RULE MUST REMAIN IN THE PROJECT FOR ALL FUTURE DEVELOPMENT.**
+
+Whenever ANY future feature is added or modified, and it introduces or changes:
+
+- Settings.
+- Design.
+- Layout.
+- Bar height.
+- Appearance.
+- Directory configuration.
+- Converter preferences.
+- Reader preferences.
+- Feature-specific user configurations.
+- Other persistent user preferences.
+
+That data MUST automatically integrate with Export / Import.
+
+Create or maintain a centralized, extensible Backup/Restore registry or equivalent provider architecture.
+
+Every feature provider must explicitly declare:
+- Data it exports.
+- Data it imports.
+- Default values.
+- Schema version.
+- Migration behavior.
+- Validation rules.
+- Sensitive data exclusions.
+
+Developers must not rely on memory to manually add settings to disconnected export locations.
+
+## Mandatory Feature Acceptance Rule
+
+A new Setting, Design, or Layout feature is NOT COMPLETE until:
+
+1. Its persistent state is implemented.
+2. Its export provider is registered.
+3. Its import/restore behavior is implemented.
+4. Backward-compatible defaults exist.
+5. Imported values are validated.
+6. Automated backup/restore tests pass.
+
+Add this rule to the project's permanent development documentation.
+
+Every future development task must follow it.
+
+---
+
+# 13. ARCHITECTURE & PERFORMANCE
+
+Preserve the current application architecture.
+
+Reuse existing:
+- Database repositories.
+- ViewModels.
+- DataStore.
+- SharedPreferences.
+- Storage abstraction.
+- Theme system.
+- Background task infrastructure.
+- ZIP/archive utilities.
+
+For conversion and Re-Fix:
+- Use streaming processing.
+- Avoid loading all images into memory.
+- Use temporary files.
+- Validate outputs before final placement.
+- Use atomic file operations where possible.
+- Prevent accidental overwrite.
+- Handle cancellation safely.
+- Maintain per-folder job states.
+
+Do not perform long-running conversion directly on the UI thread.
+
+Prevent duplicate jobs from processing the same source files simultaneously.
+
+Maintain useful logs without logging sensitive information.
+
+---
+
+# 14. TESTING REQUIREMENTS
+
+Implement and execute relevant tests.
+
+## Design
+- Existing Bar components are adjustable.
+- Independent height settings.
+- Correct dp values.
+- Live Preview.
+- Persistence.
+- Backup/Restore.
+- No horizontal resizing.
+- No clipping or overlapping.
+
+## Directory Management
+- MangaFolder cannot be deleted.
+- CBZ Converter Path cannot be deleted.
+- User-added folder lock/unlock works.
+- Locked folders cannot be deleted.
+- Directory configurations persist.
+- Missing permissions are detected.
+- Folder entries can be edited safely.
+
+## Quick CBZ Converter
+- Recursive scanning.
+- Multi-folder selection.
+- Duplicate prevention.
+- Valid CBZ creation.
+- Fixed destination.
+- Non-CBZ filtering in destination.
+- Failed archive handling.
+- Excluder Manga handling.
+- Background progress.
+- Three-stage deletion confirmation.
+- Verify-before-delete behavior.
+- Original files preserved on failure.
+
+## Re-Formatted
+- Only CBZ files are processed.
+- Non-CBZ files are ignored.
+- Existing functionality preserved.
+
+## Re-Fix
+- Recursive discovery.
+- One top-level folder = one CBZ.
+- Nested images included.
+- Different top-level folders remain separate.
+- PNG/JPG/JPEG/WEBP support.
+- PDF rasterization.
+- Natural sorting.
+- Corrupted images handled.
+- ZIP integrity.
+- Image decoding verification.
+- Continue-after-failure behavior.
+- Optional source cleanup.
+- No automatic deletion of failed folders.
+
+## Backup / Restore
+- Complete round-trip.
+- History.
+- Tabs.
+- Groups.
+- Bookmarks.
+- Reading progress.
+- Directory settings.
+- Folder locks.
+- Custom Source Folders.
+- All Design settings.
+- All Bar heights.
+- Converter settings.
+- Credentials never exported.
+- Merge behavior.
+- Restore behavior.
+- Corrupted archive handling.
+- Checksum validation.
+- Backward compatibility.
+
+---
+
+# 15. FINAL DELIVERABLES
+
+After implementation:
+
+1. Build the existing Android application successfully.
+2. Run relevant unit tests and existing tests.
+3. Fix discovered regressions.
+4. Provide modified file list.
+5. Explain the new directory architecture.
+6. Explain Quick CBZ Converter behavior.
+7. Explain Automatic Batch Re-Fix behavior.
+8. Explain source deletion safety.
+9. Report first-launch permission setup behavior.
+10. Confirm Bar Height Adjustment modifies existing Bars only.
+11. Confirm every new Setting / Design / Layout preference is integrated into Backup/Restore.
+12. Report backup schema version.
+13. Report test results.
+14. Provide the final APK location.
+
+If a requirement cannot be implemented because of an existing technical limitation, clearly identify it instead of creating a fake implementation.
+
+Do not report a feature as complete until it has been implemented and tested.
+
+---
+
+# FINAL ACCEPTANCE CRITERIA
+
+The application must remain the existing application, enhanced with:
+
+1. A cleaned Manga Library toolbar.
+2. Three menu actions: Re-Formatted, Quick CBZ Converter, Re-Fix.
+3. Protected MangaFolder and CBZ Converter Path.
+4. Editable and lockable custom Source Folders.
+5. Recursive multi-folder conversion.
+6. A safe Excluder Manga recovery area.
+7. Automatic Batch Re-Fix with one top-level folder producing one CBZ.
+8. Verified-before-delete source cleanup.
+9. First-launch permission and directory setup.
+10. Height customization for existing Bar components in Custom Design.
+11. Complete portable application Backup/Restore.
+12. Permanent Backup/Restore integration for every future Setting, Design, and Layout feature.
+
+**Do not rebuild the application from scratch. Do not remove existing functionality. Do not delete user data without explicit approval.**

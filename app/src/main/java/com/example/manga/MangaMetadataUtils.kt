@@ -511,4 +511,12 @@ object MangaMetadataUtils {
         val ext = extension.lowercase(Locale.US).trimStart('.')
         return "$num.$ext"
     }
+
+    private val EXCLUDER_TIMESTAMP_SUFFIX_REGEX = Regex("_[0-9]{8}_[0-9]{6}(?:_[0-9]+)?$")
+
+    fun stripTimestampSuffixForRecovery(folderName: String): String {
+        val trimmed = folderName.trim()
+        val stripped = EXCLUDER_TIMESTAMP_SUFFIX_REGEX.replace(trimmed, "").trim('_', ' ')
+        return sanitizeFilename(stripped.ifEmpty { trimmed }, fallback = "Recovered")
+    }
 }

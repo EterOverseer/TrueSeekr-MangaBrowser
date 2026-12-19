@@ -7,6 +7,7 @@ import java.nio.charset.StandardCharsets
 enum class DefaultDirectoryKind(val id: String) {
     MANGA_LIBRARY("manga_library"),
     DESTINATION("destination"),
+    EXCLUDER_MANGA("excluder_manga"),
     ;
 
     companion object {
@@ -23,7 +24,14 @@ data class LibraryDirectoryEntry(
     val defaultKind: DefaultDirectoryKind? = null,
     val providerAuthority: String = "",
     val pathHint: String = "",
-)
+    val isLocked: Boolean = false,
+) {
+    val isSystemProtected: Boolean
+        get() = defaultKind != null || isDefault
+
+    val effectiveLocked: Boolean
+        get() = isSystemProtected || isLocked
+}
 
 data class LibraryDirectoryConfig(
     val entries: List<LibraryDirectoryEntry> = emptyList(),
@@ -38,21 +46,48 @@ data class LibraryDirectoryConfig(
                 encodeToken(entry.treeUri),
                 if (entry.isDefault) "1" else "0",
                 encodeToken(entry.defaultKind?.id.orEmpty()),
+                encodeToken(entry.providerAuthority),
+                encodeToken(entry.pathHint),
+                if (entry.effectiveLocked) "1" else "0",
             )
-            if (entry.providerAuthority.isNotBlank() || entry.pathHint.isNotBlank()) {
-                cols.add(encodeToken(entry.providerAuthority))
-                cols.add(encodeToken(entry.pathHint))
-            }
             cols.joinToString(",")
         }
-        return "v1|i=$initFlag|e=$encodedEntries"
+        return "v2|i=$initFlag|e=$encodedEntries"
     }
 
     companion object {
         const val DEFAULT_MANGA_LIBRARY_ID = "default_manga_library"
         const val DEFAULT_DESTINATION_ID = "default_destination"
-        const val DEFAULT_MANGA_LIBRARY_NAME = "คลังมังงะ"
-        const val DEFAULT_DESTINATION_NAME = "โฟลเดอร์ปลายทาง"
+        const val DEFAULT_EXCLUDER_MANGA_ID = "default_excluder_manga"
+
+        const val DEFAULT_MANGA_LIBRARY_NAME = "MangaFolder"
+        const val DEFAULT_DESTINATION_NAME = "CBZ Converter Path"
+        const val DEFAULT_EXCLUDER_MANGA_NAME = "Excluder Manga"
+
+        private val LEGACY_MANGA_NAMES = setOf("คลังมังงะ", "โฟลเดอร์คลังมังงะ")
+        private val LEGACY_DEST_NAMES = setOf("โฟลเดอร์ปลายทาง", "โฟลเดอร์ปลายทาง Converter")
+
+        fun normalizedDefaultName(kind: DefaultDirectoryKind?, existingName: String): String =
+            when (kind) {
+                DefaultDirectoryKind.MANGA_LIBRARY ->
+                    if (existingName.isBlank() || existingName in LEGACY_MANGA_NAMES) {
+                        DEFAULT_MANGA_LIBRARY_NAME
+                    } else {
+                        existingName
+                    }
+
+                DefaultDirectoryKind.DESTINATION ->
+                    if (existingName.isBlank() || existingName in LEGACY_DEST_NAMES) {
+                        DEFAULT_DESTINATION_NAME
+                    } else {
+                        existingName
+                    }
+
+                DefaultDirectoryKind.EXCLUDER_MANGA ->
+                    existingName.ifBlank { DEFAULT_EXCLUDER_MANGA_NAME }
+
+                null -> existingName
+            }
 
         fun extractAuthorityFromUri(uriString: String): String {
             if (uriString.isBlank()) return ""
@@ -86,7 +121,7 @@ data class LibraryDirectoryConfig(
                     val cols = row.split(",")
                     if (cols.size < 5) return@mapNotNull null
                     val id = decodeToken(cols[0]).trim()
-                    val name = decodeToken(cols[1]).trim()
+                    val rawName = decodeToken(cols[1]).trim()
                     val uri = decodeToken(cols[2]).trim()
                     val isDefault = cols[3] == "1"
                     val kind = DefaultDirectoryKind.fromId(decodeToken(cols[4]))
@@ -100,15 +135,22 @@ data class LibraryDirectoryConfig(
                     } else {
                         ""
                     }
-                    if (id.isEmpty() || name.isEmpty()) return@mapNotNull null
+                    val lockedFlag = if (cols.size >= 8) {
+                        cols[7] == "1"
+                    } else {
+                        isDefault || kind != null
+                    }
+                    val cleanName = normalizedDefaultName(kind, rawName)
+                    if (id.isEmpty() || cleanName.isEmpty()) return@mapNotNull null
                     LibraryDirectoryEntry(
                         id = id,
-                        displayName = name,
+                        displayName = cleanName,
                         treeUri = uri,
                         isDefault = isDefault,
                         defaultKind = kind,
                         providerAuthority = authority,
                         pathHint = pathHint,
+                        isLocked = lockedFlag || isDefault || kind != null,
                     )
                 }.distinctBy { it.id }
             }
@@ -140,6 +182,7 @@ sealed interface DirectoryMutationResult {
     data object InvalidName : DirectoryMutationResult
     data object InvalidUri : DirectoryMutationResult
     data object NotFound : DirectoryMutationResult
+    data object ProtectedOrLocked : DirectoryMutationResult
 }
 
 object LibraryDirectoryManager {
@@ -148,9 +191,11 @@ object LibraryDirectoryManager {
         config: LibraryDirectoryConfig,
         legacyMangaLibraryUri: String,
         legacyConverterOutputUri: String,
+        legacyExcluderMangaUri: String = "",
     ): LibraryDirectoryConfig {
         val cleanLibUri = legacyMangaLibraryUri.trim()
         val cleanConvUri = legacyConverterOutputUri.trim()
+        val cleanExcluderUri = legacyExcluderMangaUri.trim()
         val effectiveLegacyConv = if (cleanConvUri == cleanLibUri) "" else cleanConvUri
 
         if (!config.initialized) {
@@ -161,6 +206,9 @@ object LibraryDirectoryManager {
                     treeUri = cleanLibUri,
                     isDefault = true,
                     defaultKind = DefaultDirectoryKind.MANGA_LIBRARY,
+                    providerAuthority = LibraryDirectoryConfig.extractAuthorityFromUri(cleanLibUri),
+                    pathHint = LibraryDirectoryConfig.extractPathHintFromUri(cleanLibUri),
+                    isLocked = true,
                 ),
                 LibraryDirectoryEntry(
                     id = LibraryDirectoryConfig.DEFAULT_DESTINATION_ID,
@@ -168,38 +216,137 @@ object LibraryDirectoryManager {
                     treeUri = effectiveLegacyConv,
                     isDefault = true,
                     defaultKind = DefaultDirectoryKind.DESTINATION,
+                    providerAuthority = LibraryDirectoryConfig.extractAuthorityFromUri(effectiveLegacyConv),
+                    pathHint = LibraryDirectoryConfig.extractPathHintFromUri(effectiveLegacyConv),
+                    isLocked = true,
+                ),
+                LibraryDirectoryEntry(
+                    id = LibraryDirectoryConfig.DEFAULT_EXCLUDER_MANGA_ID,
+                    displayName = LibraryDirectoryConfig.DEFAULT_EXCLUDER_MANGA_NAME,
+                    treeUri = cleanExcluderUri,
+                    isDefault = true,
+                    defaultKind = DefaultDirectoryKind.EXCLUDER_MANGA,
+                    providerAuthority = LibraryDirectoryConfig.extractAuthorityFromUri(cleanExcluderUri),
+                    pathHint = LibraryDirectoryConfig.extractPathHintFromUri(cleanExcluderUri),
+                    isLocked = true,
                 ),
             )
             return LibraryDirectoryConfig(entries = defaults, initialized = true)
         }
 
-        // Keep initialized entries, only syncing legacy URIs onto existing default entries if blank or updated externally
         val updated = config.entries.map { entry ->
             when (entry.defaultKind) {
                 DefaultDirectoryKind.MANGA_LIBRARY -> {
-                    if (cleanLibUri.isNotEmpty() && entry.treeUri != cleanLibUri && entry.treeUri.isBlank()) {
-                        entry.copy(treeUri = cleanLibUri)
+                    val migratedName = LibraryDirectoryConfig.normalizedDefaultName(
+                        entry.defaultKind,
+                        entry.displayName,
+                    )
+                    val nextUri = if (cleanLibUri.isNotEmpty() && entry.treeUri.isBlank()) {
+                        cleanLibUri
                     } else {
-                        entry
+                        entry.treeUri
                     }
+                    entry.copy(
+                        displayName = migratedName,
+                        treeUri = nextUri,
+                        isDefault = true,
+                        isLocked = true,
+                    )
                 }
 
                 DefaultDirectoryKind.DESTINATION -> {
-                    if (effectiveLegacyConv.isNotEmpty() && entry.treeUri != effectiveLegacyConv && entry.treeUri.isBlank()) {
-                        entry.copy(treeUri = effectiveLegacyConv)
+                    val migratedName = LibraryDirectoryConfig.normalizedDefaultName(
+                        entry.defaultKind,
+                        entry.displayName,
+                    )
+                    val nextUri = if (effectiveLegacyConv.isNotEmpty() && entry.treeUri.isBlank()) {
+                        effectiveLegacyConv
                     } else {
-                        entry
+                        entry.treeUri
                     }
+                    entry.copy(
+                        displayName = migratedName,
+                        treeUri = nextUri,
+                        isDefault = true,
+                        isLocked = true,
+                    )
+                }
+
+                DefaultDirectoryKind.EXCLUDER_MANGA -> {
+                    val migratedName = LibraryDirectoryConfig.normalizedDefaultName(
+                        entry.defaultKind,
+                        entry.displayName,
+                    )
+                    val nextUri = if (cleanExcluderUri.isNotEmpty() && entry.treeUri.isBlank()) {
+                        cleanExcluderUri
+                    } else {
+                        entry.treeUri
+                    }
+                    entry.copy(
+                        displayName = migratedName,
+                        treeUri = nextUri,
+                        isDefault = true,
+                        isLocked = true,
+                    )
                 }
 
                 null -> entry
             }
+        }.toMutableList()
+
+        // Ensure all 3 protected system roles exist even when upgrading from v1 config
+        if (updated.none { it.defaultKind == DefaultDirectoryKind.MANGA_LIBRARY }) {
+            updated.add(
+                0,
+                LibraryDirectoryEntry(
+                    id = LibraryDirectoryConfig.DEFAULT_MANGA_LIBRARY_ID,
+                    displayName = LibraryDirectoryConfig.DEFAULT_MANGA_LIBRARY_NAME,
+                    treeUri = cleanLibUri,
+                    isDefault = true,
+                    defaultKind = DefaultDirectoryKind.MANGA_LIBRARY,
+                    isLocked = true,
+                ),
+            )
         }
+        if (updated.none { it.defaultKind == DefaultDirectoryKind.DESTINATION }) {
+            updated.add(
+                LibraryDirectoryEntry(
+                    id = LibraryDirectoryConfig.DEFAULT_DESTINATION_ID,
+                    displayName = LibraryDirectoryConfig.DEFAULT_DESTINATION_NAME,
+                    treeUri = effectiveLegacyConv,
+                    isDefault = true,
+                    defaultKind = DefaultDirectoryKind.DESTINATION,
+                    isLocked = true,
+                ),
+            )
+        }
+        if (updated.none { it.defaultKind == DefaultDirectoryKind.EXCLUDER_MANGA }) {
+            updated.add(
+                LibraryDirectoryEntry(
+                    id = LibraryDirectoryConfig.DEFAULT_EXCLUDER_MANGA_ID,
+                    displayName = LibraryDirectoryConfig.DEFAULT_EXCLUDER_MANGA_NAME,
+                    treeUri = cleanExcluderUri,
+                    isDefault = true,
+                    defaultKind = DefaultDirectoryKind.EXCLUDER_MANGA,
+                    isLocked = true,
+                ),
+            )
+        }
+
         return config.copy(entries = updated, initialized = true)
     }
 
+    fun browsableEntries(config: LibraryDirectoryConfig): List<LibraryDirectoryEntry> =
+        config.entries.filter { it.defaultKind != DefaultDirectoryKind.EXCLUDER_MANGA }
+
+    fun customSourceEntries(config: LibraryDirectoryConfig): List<LibraryDirectoryEntry> =
+        config.entries.filter { !it.isSystemProtected }
+
+    fun systemEntry(config: LibraryDirectoryConfig, kind: DefaultDirectoryKind): LibraryDirectoryEntry? =
+        config.entries.firstOrNull { it.defaultKind == kind }
+
     fun defaultEntryIdOnOpen(config: LibraryDirectoryConfig): String? {
-        val entries = config.entries
+        val entries = browsableEntries(config)
         if (entries.isEmpty()) return null
         return entries.firstOrNull {
             it.defaultKind == DefaultDirectoryKind.DESTINATION ||
@@ -211,19 +358,22 @@ object LibraryDirectoryManager {
         config: LibraryDirectoryConfig,
         selectedId: String?,
     ): LibraryDirectoryEntry? {
-        if (config.entries.isEmpty()) return null
+        val browsable = browsableEntries(config)
+        if (browsable.isEmpty()) return null
         if (!selectedId.isNullOrBlank()) {
-            config.entries.firstOrNull { it.id == selectedId }?.let { return it }
+            browsable.firstOrNull { it.id == selectedId }?.let { return it }
         }
         val defaultId = defaultEntryIdOnOpen(config)
-        return config.entries.firstOrNull { it.id == defaultId } ?: config.entries.firstOrNull()
+        return browsable.firstOrNull { it.id == defaultId } ?: browsable.firstOrNull()
     }
 
     fun effectiveTreeUri(
         config: LibraryDirectoryConfig,
         entryId: String?,
     ): String {
-        val entry = resolveSelectedEntry(config, entryId) ?: return ""
+        val entry = config.entries.firstOrNull { it.id == entryId }
+            ?: resolveSelectedEntry(config, entryId)
+            ?: return ""
         if (entry.treeUri.isNotBlank()) return entry.treeUri.trim()
         if (entry.defaultKind == DefaultDirectoryKind.DESTINATION) {
             return config.entries
@@ -256,6 +406,7 @@ object LibraryDirectoryManager {
         displayName: String,
         treeUri: String,
         newId: String = "dir_${System.currentTimeMillis()}",
+        isLocked: Boolean = false,
     ): DirectoryMutationResult {
         val cleanName = displayName.trim()
         val cleanUri = treeUri.trim()
@@ -274,6 +425,9 @@ object LibraryDirectoryManager {
             treeUri = cleanUri,
             isDefault = false,
             defaultKind = null,
+            providerAuthority = LibraryDirectoryConfig.extractAuthorityFromUri(cleanUri),
+            pathHint = LibraryDirectoryConfig.extractPathHintFromUri(cleanUri),
+            isLocked = isLocked,
         )
         return DirectoryMutationResult.Success(
             config = config.copy(
@@ -289,10 +443,15 @@ object LibraryDirectoryManager {
         entryId: String,
         newDisplayName: String,
         newTreeUri: String?,
+        newLocked: Boolean? = null,
     ): DirectoryMutationResult {
         val existing = config.entries.firstOrNull { it.id == entryId }
             ?: return DirectoryMutationResult.NotFound
-        val cleanName = newDisplayName.trim()
+        val cleanName = if (existing.isSystemProtected) {
+            existing.displayName
+        } else {
+            newDisplayName.trim()
+        }
         if (cleanName.isEmpty()) return DirectoryMutationResult.InvalidName
 
         val resolvedUri = newTreeUri?.trim() ?: existing.treeUri
@@ -303,10 +462,45 @@ object LibraryDirectoryManager {
             return DirectoryMutationResult.DuplicateUri
         }
 
+        val resolvedLocked = if (existing.isSystemProtected) {
+            true
+        } else {
+            newLocked ?: existing.isLocked
+        }
+
         val updatedEntry = existing.copy(
             displayName = cleanName,
             treeUri = resolvedUri,
+            providerAuthority = if (newTreeUri != null) {
+                LibraryDirectoryConfig.extractAuthorityFromUri(resolvedUri)
+            } else {
+                existing.providerAuthority
+            },
+            pathHint = if (newTreeUri != null) {
+                LibraryDirectoryConfig.extractPathHintFromUri(resolvedUri)
+            } else {
+                existing.pathHint
+            },
+            isLocked = resolvedLocked,
         )
+        val updatedList = config.entries.map { if (it.id == entryId) updatedEntry else it }
+        return DirectoryMutationResult.Success(
+            config = config.copy(entries = updatedList, initialized = true),
+            affectedEntry = updatedEntry,
+        )
+    }
+
+    fun setDirectoryLocked(
+        config: LibraryDirectoryConfig,
+        entryId: String,
+        locked: Boolean,
+    ): DirectoryMutationResult {
+        val existing = config.entries.firstOrNull { it.id == entryId }
+            ?: return DirectoryMutationResult.NotFound
+        if (existing.isSystemProtected && !locked) {
+            return DirectoryMutationResult.ProtectedOrLocked
+        }
+        val updatedEntry = existing.copy(isLocked = if (existing.isSystemProtected) true else locked)
         val updatedList = config.entries.map { if (it.id == entryId) updatedEntry else it }
         return DirectoryMutationResult.Success(
             config = config.copy(entries = updatedList, initialized = true),
@@ -326,7 +520,11 @@ object LibraryDirectoryManager {
         if (hasDuplicateUri(config, cleanUri, excludeEntryId = entryId)) {
             return DirectoryMutationResult.DuplicateUri
         }
-        val updatedEntry = existing.copy(treeUri = cleanUri)
+        val updatedEntry = existing.copy(
+            treeUri = cleanUri,
+            providerAuthority = LibraryDirectoryConfig.extractAuthorityFromUri(cleanUri),
+            pathHint = LibraryDirectoryConfig.extractPathHintFromUri(cleanUri),
+        )
         val updatedList = config.entries.map { if (it.id == entryId) updatedEntry else it }
         return DirectoryMutationResult.Success(
             config = config.copy(entries = updatedList, initialized = true),
@@ -346,20 +544,34 @@ object LibraryDirectoryManager {
         }
         return config.copy(
             entries = config.entries.map { entry ->
-                if (entry.id == existing.id) entry.copy(treeUri = cleanUri) else entry
+                if (entry.id == existing.id) {
+                    entry.copy(
+                        treeUri = cleanUri,
+                        providerAuthority = LibraryDirectoryConfig.extractAuthorityFromUri(cleanUri),
+                        pathHint = LibraryDirectoryConfig.extractPathHintFromUri(cleanUri),
+                    )
+                } else {
+                    entry
+                }
             },
             initialized = true,
         )
     }
 
     /**
-     * Removes ONLY the directory reference entry from configuration.
+     * Removes ONLY an unlocked custom directory reference entry from configuration.
+     * Protected system directories (MangaFolder, CBZ Converter Path, Excluder Manga) and
+     * locked custom folders CANNOT be removed.
      * Underlying folders and files on device storage are NEVER modified or deleted.
      */
     fun removeDirectory(
         config: LibraryDirectoryConfig,
         entryId: String,
     ): Pair<LibraryDirectoryConfig, String?> {
+        val target = config.entries.firstOrNull { it.id == entryId }
+        if (target == null || target.effectiveLocked) {
+            return config to defaultEntryIdOnOpen(config)
+        }
         val remaining = config.entries.filterNot { it.id == entryId }
         val nextConfig = config.copy(entries = remaining, initialized = true)
         val fallbackId = defaultEntryIdOnOpen(nextConfig)

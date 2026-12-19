@@ -24,19 +24,27 @@ class FeatureEnhancementsUnitTest {
     val tempFolder = TemporaryFolder()
 
     @Test
-    fun `first initialization creates two default directories and selects destination on open`() {
+    fun `first initialization creates three protected system directories and selects destination on open`() {
         val synced = LibraryDirectoryManager.initializeOrSync(
             config = LibraryDirectoryConfig(),
             legacyMangaLibraryUri = "content://tree/library",
             legacyConverterOutputUri = "content://tree/output",
+            legacyExcluderMangaUri = "content://tree/excluder",
         )
 
         assertTrue(synced.initialized)
-        assertEquals(2, synced.entries.size)
+        assertEquals(3, synced.entries.size)
         assertEquals(LibraryDirectoryConfig.DEFAULT_MANGA_LIBRARY_NAME, synced.entries[0].displayName)
         assertEquals(LibraryDirectoryConfig.DEFAULT_DESTINATION_NAME, synced.entries[1].displayName)
+        assertEquals(LibraryDirectoryConfig.DEFAULT_EXCLUDER_MANGA_NAME, synced.entries[2].displayName)
         assertEquals("content://tree/library", synced.entries[0].treeUri)
         assertEquals("content://tree/output", synced.entries[1].treeUri)
+        assertEquals("content://tree/excluder", synced.entries[2].treeUri)
+        assertTrue(synced.entries.all { it.isSystemProtected && it.effectiveLocked })
+
+        val browsable = LibraryDirectoryManager.browsableEntries(synced)
+        assertEquals(2, browsable.size)
+        assertFalse(browsable.any { it.defaultKind == DefaultDirectoryKind.EXCLUDER_MANGA })
 
         val defaultOpenId = LibraryDirectoryManager.defaultEntryIdOnOpen(synced)
         assertEquals(LibraryDirectoryConfig.DEFAULT_DESTINATION_ID, defaultOpenId)
@@ -121,7 +129,7 @@ class FeatureEnhancementsUnitTest {
             newId = "raw_dir",
         ) as DirectoryMutationResult.Success
 
-        assertEquals(3, addedRes.config.entries.size)
+        assertEquals(4, addedRes.config.entries.size)
 
         val editedRes = LibraryDirectoryManager.editDirectory(
             config = addedRes.config,
@@ -139,7 +147,7 @@ class FeatureEnhancementsUnitTest {
 
         // Removing the directory entry must NOT touch actual files on disk
         val (afterRemove, fallbackId) = LibraryDirectoryManager.removeDirectory(decoded, "raw_dir")
-        assertEquals(2, afterRemove.entries.size)
+        assertEquals(3, afterRemove.entries.size)
         assertFalse(afterRemove.entries.any { it.id == "raw_dir" })
         assertEquals(LibraryDirectoryConfig.DEFAULT_DESTINATION_ID, fallbackId)
         assertTrue(realFolder.exists())

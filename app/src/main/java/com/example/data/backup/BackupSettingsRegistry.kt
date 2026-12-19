@@ -1,8 +1,8 @@
 package com.example.data.backup
 
+import com.example.browser.BarHeightRegistry
 import com.example.browser.BrowserBarDesignConfig
 import com.example.browser.BrowserCustomLayoutConfig
-import com.example.browser.HighThicknessBarSpec
 import com.example.browser.MenuAnimationSpeed
 import com.example.browser.MenuStyle
 import com.example.browser.SearchEngine
@@ -70,11 +70,52 @@ data class BackupSettingDescriptor(
 /**
  * Single centralized registry of all persistent application settings for Backup/Restore.
  * Both JSON and ZIP codecs serialize/deserialize via this registry so new settings
- * automatically join Export/Import without duplicating per-screen glue code.
+ * (including any future Bar added to BarHeightRegistry) automatically join Export/Import.
  */
 object BackupSettingsRegistry {
 
     val APP_DATA_COVERED_PREF_KEYS: Set<String> = setOf("active_tab_id")
+
+    private val STATIC_RECORD_BACKUP_KEYS: Set<String> = setOf(
+        "homepageUrl",
+        "searchEngineId",
+        "globalAdBlockEnabled",
+        "popupBlockerEnabled",
+        "darkThemeEnabled",
+        "mangaLibraryUri",
+        "converterOutputUri",
+        "excluderMangaUri",
+        "initialSetupCompleted",
+        "deleteAfterConvertedEnabled",
+        "refixDeleteSucceededSources",
+        "libraryDirectoriesConfigEncoded",
+        "selectedLibraryDirectoryId",
+        "menuStyleId",
+        "menuAnimationEnabled",
+        "menuAnimationSpeedId",
+        "customLayoutConfigEncoded",
+        "barDesignConfigEncoded",
+        "libraryGridView",
+        "confirmBeforeExitingGroup",
+    )
+
+    private val barHeightDescriptors: List<BackupSettingDescriptor> =
+        BarHeightRegistry.specs.map { spec ->
+            BackupSettingDescriptor(
+                backupKey = spec.backupKey,
+                prefKeyName = spec.prefKeyName,
+                extract = { state -> state.barHeightFor(spec.block) },
+                apply = { state, raw ->
+                    val num = asIntOrNull(raw) ?: return@BackupSettingDescriptor state
+                    val clamped = spec.clamp(num)
+                    val nextDesign = state.barDesignConfig.withHeight(spec.block, clamped)
+                    state.copy(
+                        barDesignConfig = nextDesign,
+                        barHeights = nextDesign.barHeights,
+                    )
+                },
+            )
+        }
 
     val descriptors: List<BackupSettingDescriptor> = listOf(
         BackupSettingDescriptor(
@@ -141,6 +182,42 @@ object BackupSettingsRegistry {
             },
         ),
         BackupSettingDescriptor(
+            backupKey = "excluderMangaUri",
+            prefKeyName = "excluder_manga_uri",
+            extract = { it.excluderMangaUri },
+            apply = { state, raw ->
+                val v = (raw as? String)?.trim() ?: return@BackupSettingDescriptor state
+                state.copy(excluderMangaUri = v)
+            },
+        ),
+        BackupSettingDescriptor(
+            backupKey = "initialSetupCompleted",
+            prefKeyName = "initial_setup_completed",
+            extract = { it.initialSetupCompleted },
+            apply = { state, raw ->
+                val v = asBooleanOrNull(raw) ?: return@BackupSettingDescriptor state
+                state.copy(initialSetupCompleted = v)
+            },
+        ),
+        BackupSettingDescriptor(
+            backupKey = "deleteAfterConvertedEnabled",
+            prefKeyName = "delete_after_converted_enabled",
+            extract = { it.deleteAfterConvertedEnabled },
+            apply = { state, raw ->
+                val v = asBooleanOrNull(raw) ?: return@BackupSettingDescriptor state
+                state.copy(deleteAfterConvertedEnabled = v)
+            },
+        ),
+        BackupSettingDescriptor(
+            backupKey = "refixDeleteSucceededSources",
+            prefKeyName = "refix_delete_succeeded_sources",
+            extract = { it.refixDeleteSucceededSources },
+            apply = { state, raw ->
+                val v = asBooleanOrNull(raw) ?: return@BackupSettingDescriptor state
+                state.copy(refixDeleteSucceededSources = v)
+            },
+        ),
+        BackupSettingDescriptor(
             backupKey = "libraryDirectoriesConfigEncoded",
             prefKeyName = "library_directories_config",
             extract = { it.libraryDirectoriesConfig.encode() },
@@ -203,20 +280,7 @@ object BackupSettingsRegistry {
                 val decoded = BrowserBarDesignConfig.decode(encoded)
                 state.copy(
                     barDesignConfig = decoded,
-                    highThicknessBarHeightDp = decoded.highThicknessBarHeightDp,
-                )
-            },
-        ),
-        BackupSettingDescriptor(
-            backupKey = "highThicknessBarHeightDp",
-            prefKeyName = "high_thickness_bar_height_dp",
-            extract = { HighThicknessBarSpec.clamp(it.highThicknessBarHeightDp) },
-            apply = { state, raw ->
-                val num = asIntOrNull(raw) ?: return@BackupSettingDescriptor state
-                val clamped = HighThicknessBarSpec.clamp(num)
-                state.copy(
-                    highThicknessBarHeightDp = clamped,
-                    barDesignConfig = state.barDesignConfig.copy(highThicknessBarHeightDp = clamped),
+                    barHeights = decoded.barHeights,
                 )
             },
         ),
@@ -238,7 +302,7 @@ object BackupSettingsRegistry {
                 state.copy(confirmBeforeExitingGroup = v)
             },
         ),
-    )
+    ) + barHeightDescriptors
 
     fun registeredPrefKeyNames(): Set<String> = descriptors.map { it.prefKeyName }.toSet()
 
@@ -270,6 +334,10 @@ object BackupSettingsRegistry {
         record.darkThemeEnabled?.let { raw["darkThemeEnabled"] = it }
         record.mangaLibraryUri?.let { raw["mangaLibraryUri"] = it }
         record.converterOutputUri?.let { raw["converterOutputUri"] = it }
+        record.excluderMangaUri?.let { raw["excluderMangaUri"] = it }
+        record.initialSetupCompleted?.let { raw["initialSetupCompleted"] = it }
+        record.deleteAfterConvertedEnabled?.let { raw["deleteAfterConvertedEnabled"] = it }
+        record.refixDeleteSucceededSources?.let { raw["refixDeleteSucceededSources"] = it }
         record.libraryDirectoriesConfigEncoded?.let { raw["libraryDirectoriesConfigEncoded"] = it }
         record.selectedLibraryDirectoryId?.let { raw["selectedLibraryDirectoryId"] = it }
         record.menuStyleId?.let { raw["menuStyleId"] = it }
@@ -277,12 +345,16 @@ object BackupSettingsRegistry {
         record.menuAnimationSpeedId?.let { raw["menuAnimationSpeedId"] = it }
         record.customLayoutConfigEncoded?.let { raw["customLayoutConfigEncoded"] = it }
         record.barDesignConfigEncoded?.let { raw["barDesignConfigEncoded"] = it }
-        record.highThicknessBarHeightDp?.let { raw["highThicknessBarHeightDp"] = HighThicknessBarSpec.clamp(it) }
         record.libraryGridView?.let { raw["libraryGridView"] = it }
         record.confirmBeforeExitingGroup?.let { raw["confirmBeforeExitingGroup"] = it }
         record.extraValues.forEach { (k, v) ->
             if (k !in raw && v != null) {
-                raw[k] = v
+                val barSpec = BarHeightRegistry.specs.firstOrNull { it.backupKey == k }
+                if (barSpec != null) {
+                    asIntOrNull(v)?.let { raw[k] = barSpec.clamp(it) }
+                } else {
+                    raw[k] = v
+                }
             }
         }
         return SensitiveBackupGuard.stripSensitiveEntries(raw)
@@ -290,11 +362,15 @@ object BackupSettingsRegistry {
 
     fun fromRawMap(rawMap: Map<String, Any?>): BackupSettingsRecord {
         val clean = SensitiveBackupGuard.stripSensitiveEntries(rawMap)
-        val knownKeys = registeredBackupKeys()
         val extras = LinkedHashMap<String, Any?>()
         clean.forEach { (k, v) ->
-            if (k !in knownKeys && v != null) {
-                extras[k] = v
+            if (k !in STATIC_RECORD_BACKUP_KEYS && v != null) {
+                val barSpec = BarHeightRegistry.specs.firstOrNull { it.backupKey == k }
+                if (barSpec != null) {
+                    asIntOrNull(v)?.let { extras[k] = barSpec.clamp(it) }
+                } else {
+                    extras[k] = v
+                }
             }
         }
         return BackupSettingsRecord(
@@ -305,6 +381,10 @@ object BackupSettingsRegistry {
             darkThemeEnabled = asBooleanOrNull(clean["darkThemeEnabled"]),
             mangaLibraryUri = clean["mangaLibraryUri"] as? String,
             converterOutputUri = clean["converterOutputUri"] as? String,
+            excluderMangaUri = clean["excluderMangaUri"] as? String,
+            initialSetupCompleted = asBooleanOrNull(clean["initialSetupCompleted"]),
+            deleteAfterConvertedEnabled = asBooleanOrNull(clean["deleteAfterConvertedEnabled"]),
+            refixDeleteSucceededSources = asBooleanOrNull(clean["refixDeleteSucceededSources"]),
             libraryDirectoriesConfigEncoded = clean["libraryDirectoriesConfigEncoded"] as? String,
             selectedLibraryDirectoryId = clean["selectedLibraryDirectoryId"] as? String,
             menuStyleId = clean["menuStyleId"] as? String,
@@ -312,8 +392,6 @@ object BackupSettingsRegistry {
             menuAnimationSpeedId = clean["menuAnimationSpeedId"] as? String,
             customLayoutConfigEncoded = clean["customLayoutConfigEncoded"] as? String,
             barDesignConfigEncoded = clean["barDesignConfigEncoded"] as? String,
-            highThicknessBarHeightDp = asIntOrNull(clean["highThicknessBarHeightDp"])
-                ?.let { HighThicknessBarSpec.clamp(it) },
             libraryGridView = asBooleanOrNull(clean["libraryGridView"]),
             confirmBeforeExitingGroup = asBooleanOrNull(clean["confirmBeforeExitingGroup"]),
             extraValues = extras,

@@ -95,7 +95,7 @@ class CbzReformatCoordinator(
         scope.launch {
             val settings = repository.settings.first()
             val targetTreeUri = preferredTreeUri.trim().ifBlank {
-                settings.converterOutputUri.ifBlank { settings.mangaLibraryUri }
+                settings.converterOutputUri.trim()
             }
             if (!SafLibrarySaver.hasValidTreePermission(context, targetTreeUri)) {
                 onNotify(context.getString(R.string.cbz_reformat_pick_folder_prompt))

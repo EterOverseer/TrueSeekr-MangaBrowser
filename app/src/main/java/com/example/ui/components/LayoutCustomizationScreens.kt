@@ -68,6 +68,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.example.R
+import com.example.browser.BarHeightRegistry
 import com.example.browser.BarZone
 import com.example.browser.BrowserActionRegistry
 import com.example.browser.BrowserActionSpec
@@ -75,7 +76,7 @@ import com.example.browser.BrowserBarBlock
 import com.example.browser.BrowserBarDesignConfig
 import com.example.browser.BrowserCustomLayoutConfig
 import com.example.browser.BrowserCustomLayoutManager
-import com.example.browser.HighThicknessBarSpec
+import androidx.compose.ui.draw.clipToBounds
 import kotlin.math.roundToInt
 
 @Composable
@@ -588,7 +589,7 @@ fun CustomDesignScreen(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
             )
 
-            // Interactive phone-like preview frame + HighThickness Bar Height control
+            // Interactive phone-like preview frame + Registered Bar Height controls
             Column(
                 modifier = Modifier
                     .weight(1f)
@@ -600,7 +601,7 @@ fun CustomDesignScreen(
                     border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 380.dp)
+                        .heightIn(min = 340.dp)
                         .padding(horizontal = 16.dp, vertical = 4.dp),
                 ) {
                     Column(
@@ -614,6 +615,7 @@ fun CustomDesignScreen(
                             title = stringResource(R.string.custom_design_top_zone),
                             blocks = draft.topBars,
                             zone = BarZone.TOP,
+                            heightProvider = { block -> draft.heightFor(block) },
                             isHighlighted = hoveredZone == BarZone.TOP && draggedBlock?.canPlaceInTopZone == true,
                             isErrorHighlight = hoveredZone == BarZone.TOP && draggedBlock?.canPlaceInTopZone == false,
                             draggedBlock = draggedBlock,
@@ -689,34 +691,12 @@ fun CustomDesignScreen(
                             }
                         }
 
-                        // Live Full-Width HighThicknessBar Preview (height adjusted immediately, 100% width)
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Text(
-                                text = "${stringResource(R.string.cd_high_thickness_bar)} (${draft.highThicknessBarHeightDp} dp)",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = MaterialTheme.colorScheme.background,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                HighThicknessBar(
-                                    heightDp = draft.highThicknessBarHeightDp,
-                                    modifier = Modifier.testTag("high_thickness_bar_preview"),
-                                )
-                            }
-                        }
-
                         // BOTTOM ZONE
                         DesignZoneContainer(
                             title = stringResource(R.string.custom_design_bottom_zone),
                             blocks = draft.bottomBars,
                             zone = BarZone.BOTTOM,
+                            heightProvider = { block -> draft.heightFor(block) },
                             isHighlighted = hoveredZone == BarZone.BOTTOM,
                             isErrorHighlight = false,
                             draggedBlock = draggedBlock,
@@ -763,94 +743,114 @@ fun CustomDesignScreen(
                     }
                 }
 
-                // HighThickness Bar Height Slider Card
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                ) {
-                    Column(
+                Text(
+                    text = stringResource(R.string.custom_design_bar_heights_section),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+
+                // Independent Height Slider Card for every registered Bar in BarHeightRegistry
+                BarHeightRegistry.specs.forEach { spec ->
+                    val currentDp = draft.heightFor(spec.block)
+                    val stepsCount = ((spec.maxHeightDp - spec.minHeightDp) / spec.stepDp - 1)
+                        .coerceAtLeast(0)
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                            .padding(horizontal = 16.dp, vertical = 5.dp)
+                            .testTag("bar_height_card_${spec.block.id}"),
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            Text(
-                                text = stringResource(R.string.custom_design_high_thickness_label),
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = MaterialTheme.colorScheme.primaryContainer,
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
                                     text = stringResource(
-                                        R.string.custom_design_high_thickness_value,
-                                        draft.highThicknessBarHeightDp,
+                                        R.string.custom_design_bar_height_title,
+                                        stringResource(spec.block.labelRes),
                                     ),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier
-                                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                                        .testTag("high_thickness_bar_value"),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f),
                                 )
-                            }
-                        }
-
-                        Slider(
-                            value = draft.highThicknessBarHeightDp.toFloat(),
-                            onValueChange = { raw ->
-                                val clamped = HighThicknessBarSpec.clamp(raw.roundToInt())
-                                draft = draft.copy(highThicknessBarHeightDp = clamped)
-                            },
-                            valueRange = HighThicknessBarSpec.MIN_HEIGHT_DP.toFloat()..HighThicknessBarSpec.MAX_HEIGHT_DP.toFloat(),
-                            steps = HighThicknessBarSpec.MAX_HEIGHT_DP - HighThicknessBarSpec.MIN_HEIGHT_DP - 1,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("high_thickness_bar_slider"),
-                        )
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(
-                                text = stringResource(R.string.custom_design_high_thickness_min),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            TextButton(
-                                onClick = {
-                                    draft = draft.copy(
-                                        highThicknessBarHeightDp = HighThicknessBarSpec.DEFAULT_HEIGHT_DP,
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                ) {
+                                    Text(
+                                        text = stringResource(
+                                            R.string.custom_design_bar_height_value,
+                                            currentDp,
+                                        ),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier
+                                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                                            .testTag("bar_height_value_${spec.block.id}"),
                                     )
+                                }
+                            }
+
+                            Slider(
+                                value = currentDp.toFloat(),
+                                onValueChange = { raw ->
+                                    draft = draft.withHeight(spec.block, raw.roundToInt())
                                 },
+                                valueRange = spec.minHeightDp.toFloat()..spec.maxHeightDp.toFloat(),
+                                steps = stepsCount,
                                 modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("high_thickness_bar_reset"),
+                                    .fillMaxWidth()
+                                    .testTag("bar_height_slider_${spec.block.id}"),
+                            )
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
                                 Text(
-                                    text = stringResource(R.string.custom_design_high_thickness_reset),
-                                    style = MaterialTheme.typography.labelMedium,
+                                    text = stringResource(
+                                        R.string.custom_design_bar_height_dp,
+                                        spec.minHeightDp,
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                TextButton(
+                                    onClick = { draft = draft.resetHeight(spec.block) },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("bar_height_reset_${spec.block.id}"),
+                                ) {
+                                    Text(
+                                        text = stringResource(
+                                            R.string.custom_design_bar_height_reset,
+                                            spec.defaultHeightDp,
+                                        ),
+                                        style = MaterialTheme.typography.labelMedium,
+                                    )
+                                }
+                                Text(
+                                    text = stringResource(
+                                        R.string.custom_design_bar_height_dp,
+                                        spec.maxHeightDp,
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                            Text(
-                                text = stringResource(R.string.custom_design_high_thickness_max),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
                         }
                     }
                 }
@@ -866,6 +866,7 @@ private fun DesignZoneContainer(
     title: String,
     blocks: List<BrowserBarBlock>,
     zone: BarZone,
+    heightProvider: (BrowserBarBlock) -> Int,
     isHighlighted: Boolean,
     isErrorHighlight: Boolean,
     draggedBlock: BrowserBarBlock?,
@@ -924,6 +925,7 @@ private fun DesignZoneContainer(
             } else {
                 blocks.forEach { block ->
                     val isDragging = draggedBlock == block
+                    val blockHeightDp = heightProvider(block)
                     val blockIcon = when (block) {
                         BrowserBarBlock.TAB_STRIP -> Icons.Rounded.Tab
                         BrowserBarBlock.ADDRESS_BAR -> Icons.Rounded.Http
@@ -947,6 +949,8 @@ private fun DesignZoneContainer(
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .height(blockHeightDp.dp)
+                            .clipToBounds()
                             .zIndex(if (isDragging) 10f else 1f)
                             .graphicsLayer {
                                 translationY = if (isDragging) dragDeltaY else 0f
@@ -972,28 +976,37 @@ private fun DesignZoneContainer(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 12.dp),
+                                .height(blockHeightDp.dp)
+                                .padding(horizontal = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.DragIndicator,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(20.dp),
+                                modifier = Modifier.size(18.dp),
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Icon(
                                 imageVector = blockIcon,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp),
+                                modifier = Modifier.size(18.dp),
                             )
-                            Spacer(modifier = Modifier.width(10.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = stringResource(block.labelRes),
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = stringResource(R.string.custom_design_bar_height_value, blockHeightDp),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(end = if (!block.canPlaceInTopZone) 6.dp else 0.dp),
                             )
                             if (!block.canPlaceInTopZone) {
                                 Icon(

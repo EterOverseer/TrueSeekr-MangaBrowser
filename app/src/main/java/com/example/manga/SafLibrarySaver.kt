@@ -1305,4 +1305,321 @@ object SafLibrarySaver {
             -1L
         }
     }
+
+    suspend fun verifySafCbzFullyReadableAndDecodable(
+        context: Context,
+        docUri: Uri,
+        expectedPageCount: Int,
+        requireComicInfo: Boolean = false,
+    ): Boolean = withContext(Dispatchers.IO) {
+        try {
+            var imageCount = 0
+            var hasComicInfo = false
+            context.contentResolver.openInputStream(docUri)?.use { rawIn ->
+                java.util.zip.ZipInputStream(BufferedInputStream(rawIn)).use { zipIn ->
+                    while (true) {
+                        val entry = zipIn.nextEntry ?: break
+                        val name = entry.name
+                        if (!ZipSafety.isSafeEntryPath(name)) {
+                            return@withContext false
+                        }
+                        if (entry.isDirectory) {
+                            zipIn.closeEntry()
+                            continue
+                        }
+                        if (name.equals("ComicInfo.xml", ignoreCase = true)) {
+                            val xml = zipIn.readBytes()
+                            hasComicInfo = ComicInfoXmlBuilder.parseXml(xml) != null
+                            zipIn.closeEntry()
+                            continue
+                        }
+                        val fileNameOnly = name.replace('\\', '/').substringAfterLast('/')
+                        if (name.startsWith("__MACOSX/", ignoreCase = true) ||
+                            fileNameOnly.startsWith("._")
+                        ) {
+                            zipIn.closeEntry()
+                            continue
+                        }
+                        val entryBytes = zipIn.readBytes()
+                        zipIn.closeEntry()
+                        if (entryBytes.isEmpty()) continue
+                        if (!ImageInspector.detectType(entryBytes).isValidImage) continue
+                        if (!canDecodeImageBytes(entryBytes)) {
+                            return@withContext false
+                        }
+                        imageCount++
+                    }
+                }
+            } ?: return@withContext false
+            val comicInfoOk = !requireComicInfo || hasComicInfo
+            comicInfoOk && imageCount > 0 && imageCount >= expectedPageCount
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    fun verifyLocalCbzDecodable(cbzFile: File, expectedPageCount: Int): Boolean {
+        if (!cbzFile.exists() || cbzFile.length() <= 0L) return false
+        return try {
+            var imageCount = 0
+            java.util.zip.ZipInputStream(BufferedInputStream(cbzFile.inputStream())).use { zipIn ->
+                while (true) {
+                    val entry = zipIn.nextEntry ?: break
+                    val name = entry.name
+                    if (!ZipSafety.isSafeEntryPath(name)) return false
+                    if (entry.isDirectory) {
+                        zipIn.closeEntry()
+                        continue
+                    }
+                    if (name.equals("ComicInfo.xml", ignoreCase = true)) {
+                        zipIn.closeEntry()
+                        continue
+                    }
+                    val fileNameOnly = name.replace('\\', '/').substringAfterLast('/')
+                    if (name.startsWith("__MACOSX/", ignoreCase = true) ||
+                        fileNameOnly.startsWith("._")
+                    ) {
+                        zipIn.closeEntry()
+                        continue
+                    }
+                    val entryBytes = zipIn.readBytes()
+                    zipIn.closeEntry()
+                    if (entryBytes.isEmpty()) continue
+                    if (!ImageInspector.detectType(entryBytes).isValidImage) continue
+                    if (!canDecodeImageBytes(entryBytes)) return false
+                    imageCount++
+                }
+            }
+            imageCount > 0 && imageCount >= expectedPageCount
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun canDecodeImageBytes(bytes: ByteArray): Boolean {
+        return try {
+            val bounds = android.graphics.BitmapFactory.Options().apply {
+                inJustDecodeBounds = true
+            }
+            android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return false
+            val sample = (maxOf(bounds.outWidth, bounds.outHeight) / 256).coerceAtLeast(1)
+            val opts = android.graphics.BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = android.graphics.Bitmap.Config.RGB_565
+            }
+            val bmp = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+                ?: return false
+            bmp.recycle()
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    suspend fun deleteSafDocument(context: Context, docUri: Uri): Boolean = withContext(Dispatchers.IO) {
+        try {
+            DocumentsContract.deleteDocument(context.contentResolver, docUri)
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    suspend fun deleteSafFolderRecursively(
+        context: Context,
+        rootTreeUri: Uri,
+        folderDocUri: Uri,
+    ): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val rootDocId = DocumentsContract.getTreeDocumentId(rootTreeUri)
+            val folderDocId = DocumentsContract.getDocumentId(folderDocUri)
+            if (folderDocId == rootDocId) return@withContext false
+            DocumentsContract.deleteDocument(context.contentResolver, folderDocUri)
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    suspend fun saveTempCbzAutoSuffixNoOverwrite(
+        context: Context,
+        tempCbzFile: File,
+        outputTreeUriString: String,
+        seriesFolderName: String,
+        baseCbzStem: String,
+        expectedPageCount: Int,
+    ): SafSaveResult = withContext(Dispatchers.IO) {
+        if (!hasValidTreePermission(context, outputTreeUriString)) {
+            return@withContext SafSaveResult.MissingPermission
+        }
+        if (!tempCbzFile.exists() || tempCbzFile.length() <= 0L) {
+            return@withContext SafSaveResult.Error("Temporary CBZ file is missing")
+        }
+
+        val rootTreeUri = Uri.parse(outputTreeUriString)
+        val cleanSeries = MangaMetadataUtils.sanitizeFilename(seriesFolderName, fallback = "Recovered")
+        val cleanStem = MangaMetadataUtils.sanitizeFilename(baseCbzStem, fallback = cleanSeries)
+        val folderDocUri = findOrCreateSubfolder(context, rootTreeUri, cleanSeries)
+            ?: return@withContext SafSaveResult.Error("Cannot create target folder")
+
+        var chosenFileName = "$cleanStem.cbz"
+        if (findChildDocumentIgnoreCase(context, rootTreeUri, folderDocUri, chosenFileName) != null) {
+            var idx = 2
+            while (idx <= 999) {
+                val candidate = "$cleanStem ($idx).cbz"
+                if (findChildDocumentIgnoreCase(context, rootTreeUri, folderDocUri, candidate) == null) {
+                    chosenFileName = candidate
+                    break
+                }
+                idx++
+            }
+        }
+
+        val targetUri = createCbzDocument(context, folderDocUri, chosenFileName)
+            ?: return@withContext SafSaveResult.Error("Failed to create CBZ file")
+
+        val verifiedSize = tryWriteAndVerifyUri(
+            context = context,
+            targetUri = targetUri,
+            sourceFile = tempCbzFile,
+            writeMode = "w",
+            expectedPageCount = expectedPageCount,
+        )
+        val deepOk = verifiedSize != null && verifySafCbzFullyReadableAndDecodable(
+            context = context,
+            docUri = targetUri,
+            expectedPageCount = expectedPageCount,
+            requireComicInfo = false,
+        )
+        if (!deepOk || verifiedSize == null) {
+            try {
+                DocumentsContract.deleteDocument(context.contentResolver, targetUri)
+            } catch (_: Throwable) {
+            }
+            return@withContext SafSaveResult.Error("Destination CBZ image decode verification failed")
+        }
+
+        SafSaveResult.Success(
+            documentUri = targetUri,
+            displayName = "$cleanSeries/$chosenFileName",
+            verifiedSizeBytes = verifiedSize,
+        )
+    }
+
+    suspend fun preserveFailedItemInExcluder(
+        context: Context,
+        excluderTreeUriString: String,
+        baseName: String,
+        sourceArchiveUri: Uri?,
+        sourceArchiveFileName: String?,
+        recoveredImageFiles: List<File>,
+        errorReason: String,
+    ): String? = withContext(Dispatchers.IO) {
+        if (!hasValidTreePermission(context, excluderTreeUriString)) return@withContext null
+        try {
+            val rootTreeUri = Uri.parse(excluderTreeUriString)
+            val rootDocId = DocumentsContract.getTreeDocumentId(rootTreeUri)
+            val rootDocUri = DocumentsContract.buildDocumentUriUsingTree(rootTreeUri, rootDocId)
+            val cleanBase = MangaMetadataUtils.sanitizeFilename(baseName, fallback = "FailedItem")
+            val ts = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US)
+                .format(java.util.Date())
+            var folderName = "${cleanBase}_$ts"
+            if (findChildDocumentIgnoreCase(context, rootTreeUri, rootDocUri, folderName) != null) {
+                var n = 2
+                while (n <= 999) {
+                    val candidate = "${cleanBase}_${ts}_$n"
+                    if (findChildDocumentIgnoreCase(context, rootTreeUri, rootDocUri, candidate) == null) {
+                        folderName = candidate
+                        break
+                    }
+                    n++
+                }
+            }
+
+            val itemFolderUri = DocumentsContract.createDocument(
+                context.contentResolver,
+                rootDocUri,
+                DocumentsContract.Document.MIME_TYPE_DIR,
+                folderName,
+            ) ?: return@withContext null
+
+            if (sourceArchiveUri != null) {
+                val archiveName = MangaMetadataUtils.sanitizeFilename(
+                    sourceArchiveFileName?.ifBlank { "original.zip" } ?: "original.zip",
+                    fallback = "original.zip",
+                )
+                val outArchiveUri = DocumentsContract.createDocument(
+                    context.contentResolver,
+                    itemFolderUri,
+                    "application/zip",
+                    archiveName,
+                )
+                if (outArchiveUri != null) {
+                    context.contentResolver.openInputStream(sourceArchiveUri)?.use { input ->
+                        context.contentResolver.openOutputStream(outArchiveUri, "w")?.use { output ->
+                            val buf = ByteArray(16 * 1024)
+                            while (true) {
+                                val r = input.read(buf)
+                                if (r <= 0) break
+                                output.write(buf, 0, r)
+                            }
+                            output.flush()
+                        }
+                    }
+                }
+            }
+
+            if (recoveredImageFiles.isNotEmpty()) {
+                val imagesDirUri = DocumentsContract.createDocument(
+                    context.contentResolver,
+                    itemFolderUri,
+                    DocumentsContract.Document.MIME_TYPE_DIR,
+                    "Recovered Images",
+                )
+                if (imagesDirUri != null) {
+                    recoveredImageFiles.forEachIndexed { idx, imgFile ->
+                        if (imgFile.exists() && imgFile.length() > 0L) {
+                            val ext = imgFile.extension.lowercase(java.util.Locale.US).ifBlank { "jpg" }
+                            val mime = when (ext) {
+                                "png" -> "image/png"
+                                "webp" -> "image/webp"
+                                else -> "image/jpeg"
+                            }
+                            val imgDocUri = DocumentsContract.createDocument(
+                                context.contentResolver,
+                                imagesDirUri,
+                                mime,
+                                String.format(java.util.Locale.US, "%03d.%s", idx + 1, ext),
+                            )
+                            if (imgDocUri != null) {
+                                copyFileToUri(context, imgFile, imgDocUri, "w")
+                            }
+                        }
+                    }
+                }
+            }
+
+            val logUri = DocumentsContract.createDocument(
+                context.contentResolver,
+                itemFolderUri,
+                "text/plain",
+                "failure_info.txt",
+            )
+            if (logUri != null) {
+                val logBody = buildString {
+                    appendLine("Item: $baseName")
+                    appendLine("Timestamp: $ts")
+                    appendLine("Reason: $errorReason")
+                    appendLine("RecoveredReadableImages: ${recoveredImageFiles.size}")
+                }
+                context.contentResolver.openOutputStream(logUri, "w")?.use { out ->
+                    out.write(logBody.toByteArray(Charsets.UTF_8))
+                    out.flush()
+                }
+            }
+
+            folderName
+        } catch (_: Throwable) {
+            null
+        }
+    }
 }

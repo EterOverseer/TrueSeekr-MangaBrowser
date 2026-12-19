@@ -48,6 +48,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
@@ -61,6 +62,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.example.R
+import com.example.browser.BarHeightRegistry
+import com.example.browser.BrowserBarBlock
 import com.example.browser.TabStripDropAction
 import com.example.browser.TabStripEntry
 import com.example.browser.UrlUtils
@@ -89,8 +92,10 @@ fun TabStripBar(
     onCloseGroup: (Long) -> Unit,
     onApplyDrop: (draggedTabId: Long, action: TabStripDropAction) -> Unit,
     onOpenGroupOrganizer: () -> Unit = {},
+    heightDp: Int = BarHeightRegistry.specFor(BrowserBarBlock.TAB_STRIP).defaultHeightDp,
     modifier: Modifier = Modifier,
 ) {
+    val clampedHeightDp = BarHeightRegistry.clamp(BrowserBarBlock.TAB_STRIP, heightDp)
     val itemBounds = remember { mutableStateMapOf<String, Rect>() }
     var draggedTabId by remember { mutableStateOf<Long?>(null) }
     var dragPointerInWindow by remember { mutableStateOf<Offset?>(null) }
@@ -266,13 +271,14 @@ fun TabStripBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp),
+                    .height(clampedHeightDp.dp)
+                    .clipToBounds(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 LazyRow(
                     modifier = Modifier
                         .weight(1f)
-                        .height(48.dp),
+                        .height(clampedHeightDp.dp),
                     contentPadding = PaddingValues(horizontal = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,

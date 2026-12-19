@@ -36,14 +36,15 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesomeMotion
+import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FolderOpen
-import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.LibraryBooks
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
@@ -64,6 +65,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -94,6 +96,7 @@ import com.example.manga.LibraryDirectoryEntry
 import com.example.manga.LibrarySeriesGroup
 import com.example.manga.MangaLibraryUiState
 import com.example.manga.QuickConverterUiState
+import com.example.manga.ReFixUiState
 import com.example.manga.SeriesEditUiState
 import com.example.manga.formatBytes
 import com.example.ui.LibraryDirectoryDialogState
@@ -147,6 +150,7 @@ fun MangaLibraryScreen(
     quickConverterState: QuickConverterUiState,
     seriesEditState: SeriesEditUiState,
     cbzReformatState: CbzReformatUiState,
+    reFixState: ReFixUiState = ReFixUiState(),
     directoryDialogState: LibraryDirectoryDialogState? = null,
     isBackEnabled: Boolean = true,
     onClose: () -> Unit,
@@ -162,6 +166,7 @@ fun MangaLibraryScreen(
     onUpdateAddDirectoryName: (String) -> Unit = {},
     onConfirmAddDirectory: () -> Unit = {},
     onUpdateEditDirectoryName: (String) -> Unit = {},
+    onToggleEditDirectoryLocked: (Boolean) -> Unit = {},
     onPickEditDirectoryFolder: (String) -> Unit = {},
     onSaveEditedDirectory: () -> Unit = {},
     onConfirmRemoveDirectory: (String) -> Unit = {},
@@ -171,6 +176,7 @@ fun MangaLibraryScreen(
     onImportZipClick: () -> Unit,
     onQuickConverterClick: () -> Unit,
     onCbzReformatClick: () -> Unit,
+    onReFixClick: () -> Unit = {},
     onReopenSeriesEdit: () -> Unit,
     onEditSeries: (LibrarySeriesGroup) -> Unit,
     onOpenChapter: (CbzChapterItem, List<CbzChapterItem>) -> Unit,
@@ -293,18 +299,6 @@ fun MangaLibraryScreen(
                 }
 
                 IconButton(
-                    onClick = onChooseFolder,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("library_choose_folder_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.FolderOpen,
-                        contentDescription = stringResource(R.string.settings_manga_folder_choose),
-                    )
-                }
-
-                IconButton(
                     onClick = onRefresh,
                     enabled = !state.isScanning,
                     modifier = Modifier
@@ -336,27 +330,54 @@ fun MangaLibraryScreen(
                         modifier = Modifier.testTag("library_overflow_menu"),
                     ) {
                         DropdownMenuItem(
-                            text = { Text(stringResource(R.string.library_import_zip)) },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Rounded.FolderZip,
-                                    contentDescription = null,
+                            text = {
+                                Text(
+                                    text = stringResource(R.string.cbz_reformat_button),
+                                    color = if (state.isConverterPathReady) {
+                                        MaterialTheme.colorScheme.error
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                                    },
                                 )
                             },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.CleaningServices,
+                                    contentDescription = null,
+                                    tint = if (state.isConverterPathReady) {
+                                        MaterialTheme.colorScheme.error
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                                    },
+                                )
+                            },
+                            enabled = state.isConverterPathReady,
                             onClick = {
                                 overflowMenuExpanded = false
-                                onImportZipClick()
+                                onCbzReformatClick()
                             },
-                            modifier = Modifier.testTag("library_overflow_import_zip"),
+                            modifier = Modifier.testTag("library_overflow_reformatted"),
                         )
                         DropdownMenuItem(
-                            text = { Text(stringResource(R.string.quick_converter_button)) },
+                            text = {
+                                Column {
+                                    Text(stringResource(R.string.quick_converter_button))
+                                    if (!state.isExcluderReady) {
+                                        Text(
+                                            text = stringResource(R.string.excluder_manga_required_notice),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.error,
+                                        )
+                                    }
+                                }
+                            },
                             leadingIcon = {
                                 Icon(
                                     imageVector = Icons.Rounded.AutoAwesomeMotion,
                                     contentDescription = null,
                                 )
                             },
+                            enabled = state.isExcluderReady && state.isConverterPathReady,
                             onClick = {
                                 overflowMenuExpanded = false
                                 onQuickConverterClick()
@@ -365,23 +386,29 @@ fun MangaLibraryScreen(
                         )
                         DropdownMenuItem(
                             text = {
-                                Text(
-                                    text = stringResource(R.string.cbz_reformat_button),
-                                    color = MaterialTheme.colorScheme.error,
-                                )
+                                Column {
+                                    Text(stringResource(R.string.refix_button))
+                                    if (!state.isExcluderReady) {
+                                        Text(
+                                            text = stringResource(R.string.excluder_manga_required_notice),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.error,
+                                        )
+                                    }
+                                }
                             },
                             leadingIcon = {
                                 Icon(
-                                    imageVector = Icons.Rounded.CleaningServices,
+                                    imageVector = Icons.Rounded.AutoFixHigh,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.error,
                                 )
                             },
+                            enabled = state.isExcluderReady && state.isConverterPathReady,
                             onClick = {
                                 overflowMenuExpanded = false
-                                onCbzReformatClick()
+                                onReFixClick()
                             },
-                            modifier = Modifier.testTag("library_overflow_cbz_reformat"),
+                            modifier = Modifier.testTag("library_overflow_refix"),
                         )
                     }
                 }
@@ -492,6 +519,41 @@ fun MangaLibraryScreen(
                 }
             }
 
+            if (reFixState.isJobActiveInBackground) {
+                Surface(
+                    color = MaterialTheme.colorScheme.tertiaryContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onReFixClick)
+                        .testTag("library_refix_active_banner"),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = stringResource(
+                                R.string.refix_progress,
+                                reFixState.processedFoldersCount,
+                                reFixState.totalFoldersToProcess,
+                            ),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                        )
+                        val total = reFixState.totalFoldersToProcess.coerceAtLeast(1)
+                        LinearProgressIndicator(
+                            progress = {
+                                (reFixState.processedFoldersCount.toFloat() / total.toFloat())
+                                    .coerceIn(0f, 1f)
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            }
+
             if (state.isScanning) {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             } else {
@@ -548,6 +610,15 @@ fun MangaLibraryScreen(
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f),
                                 )
+                                if (selectedDirectory?.effectiveLocked == true) {
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Icon(
+                                        imageVector = Icons.Rounded.Lock,
+                                        contentDescription = stringResource(R.string.library_dir_locked_badge),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(15.dp),
+                                    )
+                                }
                                 Icon(
                                     imageVector = if (directoryDropdownExpanded) {
                                         Icons.Rounded.ExpandLess
@@ -581,6 +652,21 @@ fun MangaLibraryScreen(
                                                 overflow = TextOverflow.Ellipsis,
                                                 modifier = Modifier.weight(1f, fill = false),
                                             )
+                                            if (entry.effectiveLocked) {
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Lock,
+                                                    contentDescription = stringResource(
+                                                        if (entry.isSystemProtected) {
+                                                            R.string.library_dir_system_protected_badge
+                                                        } else {
+                                                            R.string.library_dir_locked_badge
+                                                        },
+                                                    ),
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(14.dp),
+                                                )
+                                            }
                                             if (needsReconnect) {
                                                 Spacer(modifier = Modifier.width(6.dp))
                                                 Text(
@@ -644,11 +730,12 @@ fun MangaLibraryScreen(
                         )
                     }
 
+                    val canRemoveSelected = selectedDirectory != null && !selectedDirectory.effectiveLocked
                     IconButton(
                         onClick = {
                             selectedDirectory?.let(onRemoveDirectoryClick)
                         },
-                        enabled = selectedDirectory != null,
+                        enabled = canRemoveSelected,
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .testTag("library_directory_remove_button"),
@@ -656,10 +743,10 @@ fun MangaLibraryScreen(
                         Icon(
                             imageVector = Icons.Rounded.Remove,
                             contentDescription = stringResource(R.string.library_dir_remove),
-                            tint = if (selectedDirectory != null) {
+                            tint = if (canRemoveSelected) {
                                 MaterialTheme.colorScheme.error
                             } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
                             },
                         )
                     }
@@ -965,6 +1052,20 @@ fun MangaLibraryScreen(
         }
     }
 
+}
+
+@Composable
+fun LibraryDirectoryDialogs(
+    directoryDialogState: LibraryDirectoryDialogState?,
+    onUpdateAddDirectoryName: (String) -> Unit,
+    onConfirmAddDirectory: () -> Unit,
+    onUpdateEditDirectoryName: (String) -> Unit,
+    onToggleEditDirectoryLocked: (Boolean) -> Unit,
+    onPickEditDirectoryFolder: (String) -> Unit,
+    onSaveEditedDirectory: () -> Unit,
+    onConfirmRemoveDirectory: (String) -> Unit,
+    onDismissDirectoryDialog: () -> Unit,
+) {
     when (directoryDialogState) {
         is LibraryDirectoryDialogState.AddName -> {
             AlertDialog(
@@ -1011,12 +1112,73 @@ fun MangaLibraryScreen(
                             onValueChange = onUpdateEditDirectoryName,
                             label = { Text(stringResource(R.string.library_dir_name_label)) },
                             placeholder = { Text(stringResource(R.string.library_dir_name_hint)) },
+                            readOnly = directoryDialogState.isSystemProtected,
+                            enabled = !directoryDialogState.isSystemProtected,
                             singleLine = true,
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("library_dir_edit_name_input"),
                         )
+
+                        if (directoryDialogState.isSystemProtected) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Lock,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = stringResource(R.string.library_dir_system_protected_note),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        } else {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = stringResource(R.string.library_dir_lock_unlock_title),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.library_dir_lock_unlock_desc),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Switch(
+                                        checked = directoryDialogState.isLocked,
+                                        onCheckedChange = onToggleEditDirectoryLocked,
+                                        modifier = Modifier.testTag("library_dir_lock_switch"),
+                                    )
+                                }
+                            }
+                        }
+
                         OutlinedButton(
                             onClick = { onPickEditDirectoryFolder(directoryDialogState.entryId) },
                             shape = RoundedCornerShape(12.dp),

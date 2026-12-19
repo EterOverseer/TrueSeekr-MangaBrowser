@@ -1,6 +1,6 @@
 package com.example.data.backup
 
-import com.example.browser.HighThicknessBarSpec
+import com.example.browser.BarHeightRegistry
 import com.example.browser.TabGroupManager
 import com.example.browser.TabWorkspaceState
 import com.example.browser.UrlUtils
@@ -99,20 +99,27 @@ data class BackupDirectoryRecord(
     val providerAuthority: String = "",
     val pathHint: String = "",
     val orderIndex: Int = 0,
+    val isLocked: Boolean = false,
 ) {
-    fun toEntry(): LibraryDirectoryEntry = LibraryDirectoryEntry(
-        id = id,
-        displayName = displayName,
-        treeUri = treeUri,
-        isDefault = isDefault,
-        defaultKind = DefaultDirectoryKind.fromId(defaultKindId),
-        providerAuthority = providerAuthority.ifBlank {
-            LibraryDirectoryConfig.extractAuthorityFromUri(treeUri)
-        },
-        pathHint = pathHint.ifBlank {
-            LibraryDirectoryConfig.extractPathHintFromUri(treeUri)
-        },
-    )
+    fun toEntry(): LibraryDirectoryEntry {
+        val kind = DefaultDirectoryKind.fromId(defaultKindId)
+        val normalizedName = LibraryDirectoryConfig.normalizedDefaultName(kind, displayName)
+        val effectiveLocked = isLocked || isDefault || kind != null
+        return LibraryDirectoryEntry(
+            id = id,
+            displayName = normalizedName,
+            treeUri = treeUri,
+            isDefault = isDefault,
+            defaultKind = kind,
+            providerAuthority = providerAuthority.ifBlank {
+                LibraryDirectoryConfig.extractAuthorityFromUri(treeUri)
+            },
+            pathHint = pathHint.ifBlank {
+                LibraryDirectoryConfig.extractPathHintFromUri(treeUri)
+            },
+            isLocked = effectiveLocked,
+        )
+    }
 
     companion object {
         fun fromEntry(entry: LibraryDirectoryEntry, index: Int): BackupDirectoryRecord =
@@ -129,6 +136,7 @@ data class BackupDirectoryRecord(
                     LibraryDirectoryConfig.extractPathHintFromUri(entry.treeUri)
                 },
                 orderIndex = index,
+                isLocked = entry.effectiveLocked,
             )
     }
 }
@@ -147,6 +155,10 @@ data class BackupSettingsRecord(
     val darkThemeEnabled: Boolean? = null,
     val mangaLibraryUri: String? = null,
     val converterOutputUri: String? = null,
+    val excluderMangaUri: String? = null,
+    val initialSetupCompleted: Boolean? = null,
+    val deleteAfterConvertedEnabled: Boolean? = null,
+    val refixDeleteSucceededSources: Boolean? = null,
     val libraryDirectoriesConfigEncoded: String? = null,
     val selectedLibraryDirectoryId: String? = null,
     val menuStyleId: String? = null,
@@ -154,14 +166,16 @@ data class BackupSettingsRecord(
     val menuAnimationSpeedId: String? = null,
     val customLayoutConfigEncoded: String? = null,
     val barDesignConfigEncoded: String? = null,
-    val highThicknessBarHeightDp: Int? = null,
     val libraryGridView: Boolean? = null,
     val confirmBeforeExitingGroup: Boolean? = null,
     val extraValues: Map<String, Any?> = emptyMap(),
 ) {
     companion object {
-        fun fromSettings(state: BrowserSettingsState): BackupSettingsRecord =
-            BackupSettingsRecord(
+        fun fromSettings(state: BrowserSettingsState): BackupSettingsRecord {
+            val dynamicBarHeights = BarHeightRegistry.specs.associate { spec ->
+                spec.backupKey to state.barHeightFor(spec.block)
+            }
+            return BackupSettingsRecord(
                 homepageUrl = state.homepageUrl,
                 searchEngineId = state.searchEngine.id,
                 globalAdBlockEnabled = state.globalAdBlockEnabled,
@@ -169,6 +183,10 @@ data class BackupSettingsRecord(
                 darkThemeEnabled = state.darkThemeEnabled,
                 mangaLibraryUri = state.mangaLibraryUri,
                 converterOutputUri = state.converterOutputUri,
+                excluderMangaUri = state.excluderMangaUri,
+                initialSetupCompleted = state.initialSetupCompleted,
+                deleteAfterConvertedEnabled = state.deleteAfterConvertedEnabled,
+                refixDeleteSucceededSources = state.refixDeleteSucceededSources,
                 libraryDirectoriesConfigEncoded = state.libraryDirectoriesConfig.encode(),
                 selectedLibraryDirectoryId = state.selectedLibraryDirectoryId,
                 menuStyleId = state.menuStyle.id,
@@ -176,10 +194,11 @@ data class BackupSettingsRecord(
                 menuAnimationSpeedId = state.menuAnimationSpeed.id,
                 customLayoutConfigEncoded = state.customLayoutConfig.encode(),
                 barDesignConfigEncoded = state.barDesignConfig.encode(),
-                highThicknessBarHeightDp = HighThicknessBarSpec.clamp(state.highThicknessBarHeightDp),
                 libraryGridView = state.libraryGridView,
                 confirmBeforeExitingGroup = state.confirmBeforeExitingGroup,
+                extraValues = dynamicBarHeights,
             )
+        }
     }
 
     fun applyOnto(base: BrowserSettingsState): BrowserSettingsState =
@@ -229,7 +248,7 @@ data class BrowserBackupSnapshot(
         const val CURRENT_FORMAT = "trueseekr_browser_backup"
         const val LEGACY_FORMAT = "trueseekr_backup"
         const val ZIP_MANIFEST_FORMAT = "trueseekr_manga_browser_backup"
-        const val CURRENT_VERSION = 2
+        const val CURRENT_VERSION = 3
     }
 }
 
@@ -472,6 +491,7 @@ object BrowserDataBackupCodec {
             writer.keyString("providerAuthority", d.providerAuthority)
             writer.keyString("pathHint", d.pathHint)
             writer.keyInt("orderIndex", d.orderIndex)
+            writer.keyBoolean("isLocked", d.isLocked)
             writer.endObject()
         }
         writer.endArray()
@@ -724,12 +744,15 @@ object BrowserDataBackupCodec {
             val displayName = obj.stringOrNull("displayName")?.trim().orEmpty()
             val treeUri = obj.stringOrNull("treeUri")?.trim().orEmpty()
             if (id.isEmpty() || displayName.isEmpty()) return@mapIndexedNotNull null
+            val isDefault = obj.booleanOrDefault("isDefault", false)
+            val defaultKindId = obj.stringOrNull("defaultKindId")?.takeIf { it.isNotBlank() }
+            val isLocked = obj.booleanOrDefault("isLocked", isDefault || !defaultKindId.isNullOrBlank())
             BackupDirectoryRecord(
                 id = id,
                 displayName = displayName,
                 treeUri = treeUri,
-                isDefault = obj.booleanOrDefault("isDefault", false),
-                defaultKindId = obj.stringOrNull("defaultKindId")?.takeIf { it.isNotBlank() },
+                isDefault = isDefault,
+                defaultKindId = defaultKindId,
                 providerAuthority = obj.stringOrNull("providerAuthority")
                     ?.takeIf { it.isNotBlank() }
                     ?: LibraryDirectoryConfig.extractAuthorityFromUri(treeUri),
@@ -737,6 +760,7 @@ object BrowserDataBackupCodec {
                     ?.takeIf { it.isNotBlank() }
                     ?: LibraryDirectoryConfig.extractPathHintFromUri(treeUri),
                 orderIndex = obj.intOrDefault("orderIndex", idx),
+                isLocked = isLocked,
             )
         }.distinctBy { it.id }.sortedBy { it.orderIndex }
 

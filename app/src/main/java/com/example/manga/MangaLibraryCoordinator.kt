@@ -31,6 +31,8 @@ data class MangaLibraryUiState(
     val selectedEffectiveTreeUri: String = "",
     val directoryErrorMessage: String? = null,
     val reconnectionNeededDirectoryIds: Set<String> = emptySet(),
+    val isExcluderReady: Boolean = false,
+    val isConverterPathReady: Boolean = false,
     val searchQuery: String = "",
     val seriesGroups: List<LibrarySeriesGroup> = emptyList(),
     val progressMap: Map<String, ReadingProgressEntity> = emptyMap(),
@@ -177,13 +179,15 @@ class MangaLibraryCoordinator(
                 config = settings.libraryDirectoriesConfig,
                 legacyMangaLibraryUri = settings.mangaLibraryUri,
                 legacyConverterOutputUri = settings.converterOutputUri,
+                legacyExcluderMangaUri = settings.excluderMangaUri,
             )
             if (syncedConfig != settings.libraryDirectoriesConfig) {
                 repository.setLibraryDirectoriesConfig(syncedConfig)
             }
 
+            val browsable = LibraryDirectoryManager.browsableEntries(syncedConfig)
             val savedSelectedId = settings.selectedLibraryDirectoryId
-                .takeIf { savedId -> savedId.isNotBlank() && syncedConfig.entries.any { it.id == savedId } }
+                .takeIf { savedId -> savedId.isNotBlank() && browsable.any { it.id == savedId } }
             val desiredId = when {
                 !preferredSelectionId.isNullOrBlank() -> preferredSelectionId
                 selectDefaultOnOpen -> savedSelectedId
@@ -196,8 +200,9 @@ class MangaLibraryCoordinator(
             val resolvedId = selectedEntry?.id
             val displayName = selectedEntry?.displayName.orEmpty()
             val effectiveUri = LibraryDirectoryManager.effectiveTreeUri(syncedConfig, resolvedId)
+            val health = DirectoryHealthChecker.evaluate(context, settings)
 
-            val reconnectionNeededIds = syncedConfig.entries
+            val reconnectionNeededIds = browsable
                 .filter { entry ->
                     entry.treeUri.isNotBlank() &&
                         !SafLibrarySaver.hasReadTreePermission(context, entry.treeUri)
@@ -208,12 +213,14 @@ class MangaLibraryCoordinator(
             _libraryState.update {
                 it.copy(
                     isScanning = true,
-                    directories = syncedConfig.entries,
+                    directories = browsable,
                     selectedDirectoryId = resolvedId,
                     selectedDirectoryDisplayName = displayName,
                     selectedEffectiveTreeUri = effectiveUri,
                     directoryErrorMessage = null,
                     reconnectionNeededDirectoryIds = reconnectionNeededIds,
+                    isExcluderReady = health.isExcluderReady,
+                    isConverterPathReady = health.isConverterPathReady,
                 )
             }
 
@@ -233,12 +240,14 @@ class MangaLibraryCoordinator(
                     isScanning = false,
                     hasValidPermission = result.hasValidLibraryPermission,
                     hasWritePermission = canWrite,
-                    directories = syncedConfig.entries,
+                    directories = browsable,
                     selectedDirectoryId = resolvedId,
                     selectedDirectoryDisplayName = displayName,
                     selectedEffectiveTreeUri = effectiveUri,
                     directoryErrorMessage = errorMsg,
                     reconnectionNeededDirectoryIds = reconnectionNeededIds,
+                    isExcluderReady = health.isExcluderReady,
+                    isConverterPathReady = health.isConverterPathReady,
                     seriesGroups = result.seriesGroups,
                 )
             }

@@ -1,7 +1,9 @@
 package com.example
 
+import com.example.browser.BarHeightRegistry
+import com.example.browser.BrowserBarBlock
+import com.example.browser.BrowserBarDesignConfig
 import com.example.browser.GroupManagementExitAction
-import com.example.browser.HighThicknessBarSpec
 import com.example.browser.MenuAnimationSpeed
 import com.example.browser.MenuStyle
 import com.example.browser.SearchEngine
@@ -349,7 +351,9 @@ class GroupExitAndBackupUnitTest {
         assertTrue(SensitiveBackupGuard.isSensitiveKey("gemini_api_key"))
         assertTrue(SensitiveBackupGuard.isSensitiveKey("totp_secret"))
         assertTrue(SensitiveBackupGuard.isSensitiveKey("recovery_code"))
-        assertFalse(SensitiveBackupGuard.isSensitiveKey("highThicknessBarHeightDp"))
+        assertFalse(SensitiveBackupGuard.isSensitiveKey("barHeightTabStripDp"))
+        assertFalse(SensitiveBackupGuard.isSensitiveKey("barHeightAddressBarDp"))
+        assertFalse(SensitiveBackupGuard.isSensitiveKey("barHeightButtonBarDp"))
 
         val cleaned = SensitiveBackupGuard.stripSensitiveEntries(
             mapOf(
@@ -366,17 +370,28 @@ class GroupExitAndBackupUnitTest {
 
     @Test
     fun `zip backup export and import round-trip preserves full structure checksums and Thai content`() {
+        val customDesign = BrowserBarDesignConfig.defaultConfig()
+            .withHeight(BrowserBarBlock.TAB_STRIP, 38)
+            .withHeight(BrowserBarBlock.ADDRESS_BAR, 66)
+            .withHeight(BrowserBarBlock.BUTTON_BAR, 46)
         val settings = BrowserSettingsState(
             homepageUrl = "https://manga.example.org/home",
             searchEngine = SearchEngine.DUCKDUCKGO,
             globalAdBlockEnabled = false,
             popupBlockerEnabled = true,
             darkThemeEnabled = true,
+            mangaLibraryUri = "content://com.android.externalstorage.documents/tree/primary%3AMangaFolder",
+            converterOutputUri = "content://com.android.externalstorage.documents/tree/primary%3ACbzOut",
+            excluderMangaUri = "content://com.android.externalstorage.documents/tree/primary%3AExcluder",
+            initialSetupCompleted = true,
+            deleteAfterConvertedEnabled = false,
+            refixDeleteSucceededSources = true,
             selectedLibraryDirectoryId = "custom_dir_1",
             menuStyle = MenuStyle.LIST,
             menuAnimationEnabled = false,
             menuAnimationSpeed = MenuAnimationSpeed.SLOW,
-            highThicknessBarHeightDp = 42,
+            barDesignConfig = customDesign,
+            barHeights = customDesign.barHeights,
             libraryGridView = true,
             confirmBeforeExitingGroup = false,
         )
@@ -425,6 +440,7 @@ class GroupExitAndBackupUnitTest {
                     providerAuthority = "com.android.externalstorage.documents",
                     pathHint = "primary:Manga",
                     orderIndex = 0,
+                    isLocked = true,
                 ),
             ),
             adFilterLists = listOf(
@@ -465,11 +481,19 @@ class GroupExitAndBackupUnitTest {
         assertEquals(snapshot.adFilterLists, restored.adFilterLists)
 
         val appliedSettings = restored.settings!!.applyOnto(BrowserSettingsState())
-        assertEquals(42, appliedSettings.highThicknessBarHeightDp)
+        assertEquals(3, restored.version)
+        assertEquals(38, appliedSettings.barHeightFor(BrowserBarBlock.TAB_STRIP))
+        assertEquals(66, appliedSettings.barHeightFor(BrowserBarBlock.ADDRESS_BAR))
+        assertEquals(46, appliedSettings.barHeightFor(BrowserBarBlock.BUTTON_BAR))
+        assertEquals(BarHeightRegistry.clamp(BrowserBarBlock.TAB_STRIP, 38), appliedSettings.barDesignConfig.heightFor(BrowserBarBlock.TAB_STRIP))
+        assertEquals(settings.excluderMangaUri, appliedSettings.excluderMangaUri)
+        assertTrue(appliedSettings.initialSetupCompleted)
+        assertFalse(appliedSettings.deleteAfterConvertedEnabled)
+        assertTrue(appliedSettings.refixDeleteSucceededSources)
+        assertTrue(restored.directories.first().isLocked)
         assertEquals("custom_dir_1", appliedSettings.selectedLibraryDirectoryId)
         assertEquals(MenuStyle.LIST, appliedSettings.menuStyle)
         assertEquals(MenuAnimationSpeed.SLOW, appliedSettings.menuAnimationSpeed)
-        assertEquals(HighThicknessBarSpec.clamp(42), appliedSettings.barDesignConfig.highThicknessBarHeightDp)
         assertFalse(appliedSettings.confirmBeforeExitingGroup)
     }
 
@@ -551,7 +575,7 @@ class GroupExitAndBackupUnitTest {
             entries = listOf(
                 LibraryDirectoryEntry(
                     id = "default_destination",
-                    displayName = "โฟลเดอร์ปลายทาง",
+                    displayName = "CBZ Converter Path",
                     treeUri = "content://auth/tree/dest",
                     isDefault = true,
                     defaultKind = DefaultDirectoryKind.DESTINATION,
@@ -578,7 +602,7 @@ class GroupExitAndBackupUnitTest {
             ),
         )
         assertEquals(2, mergedDirs.entries.size)
-        assertEquals("โฟลเดอร์ปลายทาง", mergedDirs.entries.first { it.id == "default_destination" }.displayName)
+        assertEquals("CBZ Converter Path", mergedDirs.entries.first { it.id == "default_destination" }.displayName)
         assertEquals("คลังสำรอง", mergedDirs.entries.first { it.id == "extra_dir" }.displayName)
     }
 }

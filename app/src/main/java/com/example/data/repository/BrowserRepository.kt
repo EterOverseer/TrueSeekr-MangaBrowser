@@ -2,6 +2,7 @@ package com.example.data.repository
 
 import androidx.room.withTransaction
 import com.example.browser.AdBlockEngine
+import com.example.browser.BrowserBarBlock
 import com.example.browser.BrowserBarDesignConfig
 import com.example.browser.BrowserCustomLayoutConfig
 import com.example.browser.BrowserCustomLayoutManager
@@ -249,6 +250,17 @@ class BrowserRepository(
 
     suspend fun setConverterOutputUri(uri: String) = preferences.setConverterOutputUri(uri)
 
+    suspend fun setExcluderMangaUri(uri: String) = preferences.setExcluderMangaUri(uri)
+
+    suspend fun setInitialSetupCompleted(completed: Boolean) =
+        preferences.setInitialSetupCompleted(completed)
+
+    suspend fun setDeleteAfterConvertedEnabled(enabled: Boolean) =
+        preferences.setDeleteAfterConvertedEnabled(enabled)
+
+    suspend fun setRefixDeleteSucceededSources(enabled: Boolean) =
+        preferences.setRefixDeleteSucceededSources(enabled)
+
     suspend fun setLibraryDirectoriesConfig(config: LibraryDirectoryConfig) =
         preferences.setLibraryDirectoriesConfig(config)
 
@@ -269,8 +281,8 @@ class BrowserRepository(
     suspend fun setBarDesignConfig(config: BrowserBarDesignConfig) =
         preferences.setBarDesignConfig(config)
 
-    suspend fun setHighThicknessBarHeightDp(heightDp: Int) =
-        preferences.setHighThicknessBarHeightDp(heightDp)
+    suspend fun setBarHeightDp(block: BrowserBarBlock, heightDp: Int) =
+        preferences.setBarHeightDp(block, heightDp)
 
     suspend fun setLibraryGridView(isGrid: Boolean) = preferences.setLibraryGridView(isGrid)
 
@@ -298,6 +310,7 @@ class BrowserRepository(
             config = currentSettings.libraryDirectoriesConfig,
             legacyMangaLibraryUri = currentSettings.mangaLibraryUri,
             legacyConverterOutputUri = currentSettings.converterOutputUri,
+            legacyExcluderMangaUri = currentSettings.excluderMangaUri,
         )
 
         return BrowserBackupSnapshot(
@@ -651,6 +664,7 @@ class BrowserRepository(
             config = currentSettings.libraryDirectoriesConfig,
             legacyMangaLibraryUri = currentSettings.mangaLibraryUri,
             legacyConverterOutputUri = currentSettings.converterOutputUri,
+            legacyExcluderMangaUri = currentSettings.excluderMangaUri,
         )
 
         var resultingDirsConfig = currentDirs
@@ -670,6 +684,9 @@ class BrowserRepository(
                             converterOutputUri = currentSettings.converterOutputUri.ifBlank {
                                 snapshot.settings.converterOutputUri.orEmpty()
                             },
+                            excluderMangaUri = currentSettings.excluderMangaUri.ifBlank {
+                                snapshot.settings.excluderMangaUri.orEmpty()
+                            },
                             selectedLibraryDirectoryId = currentSettings.selectedLibraryDirectoryId.ifBlank {
                                 snapshot.settings.selectedLibraryDirectoryId.orEmpty()
                             },
@@ -682,17 +699,25 @@ class BrowserRepository(
 
             if (mode == ImportMode.REPLACE) {
                 val restoredDirConfig = if (snapshot.directories.isNotEmpty()) {
-                    BrowserDataBackupCodec.restoreDirectories(snapshot.directories)
+                    LibraryDirectoryManager.initializeOrSync(
+                        config = BrowserDataBackupCodec.restoreDirectories(snapshot.directories),
+                        legacyMangaLibraryUri = baseNext.mangaLibraryUri,
+                        legacyConverterOutputUri = baseNext.converterOutputUri,
+                        legacyExcluderMangaUri = baseNext.excluderMangaUri,
+                    )
                 } else {
                     LibraryDirectoryManager.initializeOrSync(
                         config = baseNext.libraryDirectoriesConfig,
                         legacyMangaLibraryUri = baseNext.mangaLibraryUri,
                         legacyConverterOutputUri = baseNext.converterOutputUri,
+                        legacyExcluderMangaUri = baseNext.excluderMangaUri,
                     )
                 }
                 resultingDirsConfig = restoredDirConfig
                 importedDirectoriesCount = restoredDirConfig.entries.size
-                val sanitizedDesign = BrowserBarDesignConfig.sanitize(baseNext.barDesignConfig)
+                val sanitizedDesign = BrowserBarDesignConfig.sanitize(
+                    baseNext.barDesignConfig.copy(barHeights = baseNext.barHeights),
+                )
 
                 preferences.setHomepageUrl(baseNext.homepageUrl)
                 preferences.setSearchEngine(baseNext.searchEngine)
@@ -701,6 +726,10 @@ class BrowserRepository(
                 preferences.setDarkThemeEnabled(baseNext.darkThemeEnabled)
                 preferences.setMangaLibraryUri(baseNext.mangaLibraryUri)
                 preferences.setConverterOutputUri(baseNext.converterOutputUri)
+                preferences.setExcluderMangaUri(baseNext.excluderMangaUri)
+                preferences.setInitialSetupCompleted(baseNext.initialSetupCompleted)
+                preferences.setDeleteAfterConvertedEnabled(baseNext.deleteAfterConvertedEnabled)
+                preferences.setRefixDeleteSucceededSources(baseNext.refixDeleteSucceededSources)
                 preferences.setLibraryDirectoriesConfig(restoredDirConfig)
                 val restoredSelectedDirId = baseNext.selectedLibraryDirectoryId
                     .takeIf { id -> id.isNotBlank() && restoredDirConfig.entries.any { it.id == id } }
@@ -713,7 +742,6 @@ class BrowserRepository(
                     BrowserCustomLayoutManager().sanitize(baseNext.customLayoutConfig),
                 )
                 preferences.setBarDesignConfig(sanitizedDesign)
-                preferences.setHighThicknessBarHeightDp(sanitizedDesign.highThicknessBarHeightDp)
                 preferences.setLibraryGridView(baseNext.libraryGridView)
                 preferences.setConfirmBeforeExitingGroup(baseNext.confirmBeforeExitingGroup)
             } else {
@@ -736,6 +764,9 @@ class BrowserRepository(
                 }
                 if (baseNext.converterOutputUri != currentSettings.converterOutputUri) {
                     preferences.setConverterOutputUri(baseNext.converterOutputUri)
+                }
+                if (baseNext.excluderMangaUri != currentSettings.excluderMangaUri) {
+                    preferences.setExcluderMangaUri(baseNext.excluderMangaUri)
                 }
                 if (baseNext.selectedLibraryDirectoryId != currentSettings.selectedLibraryDirectoryId) {
                     preferences.setSelectedLibraryDirectoryId(baseNext.selectedLibraryDirectoryId)

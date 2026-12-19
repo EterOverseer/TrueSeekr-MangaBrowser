@@ -12,7 +12,7 @@ Inside the archive (`BrowserBackupZipCodec`), three UTF-8 JSON entries are writt
 
 1. `manifest.json`
    - `format`: `"trueseekr_manga_browser_backup"`
-   - `backupSchemaVersion`: `2` (`BrowserBackupSnapshot.CURRENT_VERSION`)
+   - `backupSchemaVersion`: `3` (`BrowserBackupSnapshot.CURRENT_VERSION`)
    - `appVersionName`, `appVersionCode` (from `BuildConfig`)
    - `createdAtMs` (epoch milliseconds)
    - `checksums`: lowercase SHA-256 hex digests for `data/app-data.json` and `data/settings.json`
@@ -31,11 +31,11 @@ Inside the archive (`BrowserBackupZipCodec`), three UTF-8 JSON entries are writt
    - `readingProgress`
 
 3. `data/settings.json`
-   - `settings`: serialized via `BackupSettingsRegistry` (all persistent `BrowserSettingsState` / `BrowserPreferences` keys)
-   - `directories`: managed Manga Library directories (`id`, `displayName`, `treeUri`, `isDefault`, `defaultKindId`, `providerAuthority`, `pathHint`, `orderIndex`)
+   - `settings`: serialized via `BackupSettingsRegistry` (all persistent `BrowserSettingsState` / `BrowserPreferences` keys, including `barDesignConfigEncoded`, per-bar registered heights `barHeight*` from `BarHeightRegistry`, `mangaLibraryUri`, `converterOutputUri`, `excluderMangaUri`, `initialSetupCompleted`, `deleteAfterConvertedEnabled`, and `refixDeleteSucceededSources`)
+   - `directories`: managed Manga Library & Converter directories (`id`, `displayName`, `treeUri`, `isDefault`, `defaultKindId`, `providerAuthority`, `pathHint`, `orderIndex`, `isLocked`)
    - `adFilterLists`: filter subscription metadata (`name`, `url`, `isEnabled`)
 
-Legacy v1 single-JSON backups (`trueseekr_browser_backup` / `trueseekr_backup`) remain readable through `BrowserBackupZipCodec.decodeAuto(...)`.
+Legacy v1 single-JSON backups (`trueseekr_browser_backup` / `trueseekr_backup`) and v2 ZIP backups remain readable through `BrowserBackupZipCodec.decodeAuto(...)` with defaults preserved for newly introduced fields (including migrating legacy `highThicknessBarHeightDp` cleanly without breaking restores).
 
 ---
 
@@ -50,7 +50,7 @@ Backups use a strict **allowlist** (`BackupSettingsRegistry` + typed entity reco
 - Raw SQLite/Room `.db`, `-wal`, `-shm` files
 - OS `DownloadManager` queue IDs
 - Native adblock filter cache binaries (`.cache` / downloaded rules payloads; only subscription URLs & enabled states are exported)
-- Actual `.cbz` / `.zip` manga archives or cover image binaries on disk
+- Actual `.cbz` / `.zip` / `.pdf` manga archives or cover image binaries on disk
 
 ---
 
@@ -62,7 +62,7 @@ Before modifying any database table or DataStore preference:
 2. `ImportBackupConfirmDialog` displays the **real parsed counts** from the validated snapshot and warns the user when restored directories need Android SAF folder reconnection.
 3. `BrowserRepository.applyBackupSnapshot(...)` applies all Room mutations inside a single atomic `database.withTransaction { ... }`:
    - **Merge (`ImportMode.MERGE`)**: preserves existing records and inserts only non-conflicting bookmarks, history items, tabs/groups (with remapped IDs on collision), site rules, series presets, tags, reading progress, directories, and ad filter subscriptions.
-   - **Replace (`ImportMode.REPLACE`)**: clears app database records and replaces them with the backup snapshot, restoring settings cleanly. **Replace never deletes actual manga `.cbz`/`.zip` files from device storage.**
+   - **Replace (`ImportMode.REPLACE`)**: clears app database records and replaces them with the backup snapshot, restoring settings cleanly. **Replace never deletes actual manga `.cbz`/`.zip`/`.pdf` files from device storage.**
 
 ---
 
@@ -70,9 +70,10 @@ Before modifying any database table or DataStore preference:
 
 Android SAF URI permissions (`takePersistableUriPermission`) are bound to the originating app installation/device and cannot be silently restored from a backup file alone.
 
-- Export stores `displayName`, `treeUri`, `providerAuthority`, `pathHint`, and `orderIndex`.
+- Export stores `displayName`, `treeUri`, `providerAuthority`, `pathHint`, `orderIndex`, and `isLocked`.
+- Protected system roles (`MangaFolder`, `CBZ Converter Path`, `Excluder Manga`) and locked custom directories keep their lock state across Export/Import.
 - On import, `BrowserRepository.applyBackupSnapshot(...)` preserves all directory entries, their custom display names, and their order without silently switching the user's selected directory.
-- Directories lacking an active read tree permission are surfaced in `MangaLibraryUiState.reconnectionNeededDirectoryIds`, showing a reconnection prompt (`"เชื่อมต่อโฟลเดอร์ใหม่"`) and badge in `MangaLibraryScreen` so the user can re-grant access in one tap.
+- `DirectoryHealthChecker` and `MangaLibraryUiState.reconnectionNeededDirectoryIds` detect directories whose configured `treeUri` no longer holds an active Android SAF grant (`Needs Reconnection`), prompting the user cleanly in `InitialSetupScreen` and `MangaLibraryScreen` (`"เชื่อมต่อโฟลเดอร์ใหม่"`) without ever inventing `MANAGE_EXTERNAL_STORAGE`.
 
 ---
 
@@ -81,6 +82,7 @@ Android SAF URI permissions (`takePersistableUriPermission`) are bound to the or
 Every new persistent preference or setting added to `BrowserPreferences` / `BrowserSettingsState` **MUST** automatically participate in backup Export and Import:
 
 1. Declare the key name in `BrowserPreferences.Keys.ALL_DECLARED_KEY_NAMES`.
-2. Add a `BackupSettingDescriptor` entry to `BackupSettingsRegistry.descriptors` (unless it is a runtime entity pointer in `data/app-data.json`, in which case add its key to `BackupSettingsRegistry.APP_DATA_COVERED_PREF_KEYS`).
-3. Keep `BackupSettingsRecord` and `BrowserRepository` aligned with the new setting.
-4. Run `GroupExitAndBackupUnitTest` — the test `backup settings registry covers every declared preference key` fails automatically if any key in `BrowserPreferences.declaredPreferenceKeyNames()` is missing from `BackupSettingsRegistry`.
+2. For any new adjustable Bar, register it in `BarHeightRegistry.specs` (which automatically exposes its `CustomDesignScreen` slider, height DataStore key, and `BackupSettingsRegistry` descriptor).
+3. For other settings, add a `BackupSettingDescriptor` entry to `BackupSettingsRegistry.descriptors` (or `APP_DATA_COVERED_PREF_KEYS` if stored in `data/app-data.json`).
+4. Keep `BackupSettingsRecord` and `BrowserRepository` aligned with the new setting.
+5. Run `GroupExitAndBackupUnitTest` — the test `backup settings registry covers every declared preference key and blocks sensitive keys` fails automatically if any key in `BrowserPreferences.declaredPreferenceKeyNames()` is missing from `BackupSettingsRegistry`.

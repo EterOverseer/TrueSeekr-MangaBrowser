@@ -66,14 +66,16 @@ import com.example.ui.components.CbzReformatDialog
 import com.example.ui.components.CustomDesignScreen
 import com.example.ui.components.CustomLayoutScreen
 import com.example.ui.components.DownloadsBottomSheet
-import com.example.ui.components.HighThicknessBar
 import com.example.ui.components.HistoryBottomSheet
 import com.example.ui.components.ImportBackupConfirmDialog
+import com.example.ui.components.InitialSetupScreen
+import com.example.ui.components.LibraryDirectoryDialogs
 import com.example.ui.components.MangaCaptureDialog
 import com.example.ui.components.MangaLibraryScreen
 import com.example.ui.components.MangaReaderScreen
 import com.example.ui.components.PopupBlockedBanner
 import com.example.ui.components.QuickConverterDialog
+import com.example.ui.components.ReFixDialog
 import com.example.ui.components.SeriesEditDialog
 import com.example.ui.components.SettingsBottomSheet
 import com.example.ui.components.ShieldDetailsSheet
@@ -149,12 +151,15 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
     val quickConverterState by viewModel.quickConverterState.collectAsStateWithLifecycle()
     val seriesEditState by viewModel.seriesEditState.collectAsStateWithLifecycle()
     val cbzReformatState by viewModel.cbzReformatState.collectAsStateWithLifecycle()
+    val reFixState by viewModel.reFixState.collectAsStateWithLifecycle()
     val adFilterState by viewModel.adFilterState.collectAsStateWithLifecycle()
     val customBlockRules by viewModel.customBlockRules.collectAsStateWithLifecycle()
     val longPressTarget by viewModel.longPressTarget.collectAsStateWithLifecycle()
     val directoryDialogState by viewModel.directoryDialogState.collectAsStateWithLifecycle()
     val pendingImportConfirmation by viewModel.pendingImportConfirmation.collectAsStateWithLifecycle()
     val openTabsSheetInGroupOrganizer by viewModel.openTabsSheetInGroupOrganizer.collectAsStateWithLifecycle()
+    val directoryHealth by viewModel.directoryHealth.collectAsStateWithLifecycle()
+    val showInitialSetup by viewModel.showInitialSetup.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -409,6 +414,7 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
                         activeTabId = state.activeTabId,
                         showTopDivider = isBottomZone && index == 0,
                         showBottomDivider = !isBottomZone && index == totalInZone - 1,
+                        heightDp = barDesign.heightFor(BrowserBarBlock.TAB_STRIP),
                         onSelectTab = { viewModel.switchTab(it) },
                         onCloseTab = { viewModel.closeTab(it) },
                         onNewTab = { viewModel.openNewTab() },
@@ -435,6 +441,7 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
                         hasSslError = state.activeLiveState.sslFailure != null,
                         isEditingAddress = isEditingAddress,
                         isInBottomZone = isBottomZone,
+                        heightDp = barDesign.heightFor(BrowserBarBlock.ADDRESS_BAR),
                         onAddressFocusChange = { editing -> isEditingAddress = editing },
                         onSubmitAddress = { input -> viewModel.submitOmnibox(input) },
                         onShieldClick = { viewModel.openSheet(BrowserSheet.SHIELD) },
@@ -468,6 +475,7 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
                         isAdBlockActive = state.isAdBlockEnabledForCurrentSite,
                         tabCount = state.tabs.size.coerceAtLeast(1),
                         showBottomDivider = isBottomZone && index < totalInZone - 1,
+                        heightDp = barDesign.heightFor(BrowserBarBlock.BUTTON_BAR),
                         onExecuteAction = executeBrowserAction,
                     )
                 }
@@ -534,7 +542,6 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
                     .fillMaxWidth()
                     .windowInsetsPadding(bottomZoneInsets),
             ) {
-                HighThicknessBar(heightDp = barDesign.highThicknessBarHeightDp)
                 barDesign.bottomBars.forEachIndexed { idx, block ->
                     renderBarBlock(block, true, idx, barDesign.bottomBars.size)
                 }
@@ -634,9 +641,12 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
             },
             onOpenCustomLayout = { viewModel.openSheet(BrowserSheet.CUSTOM_LAYOUT) },
             onOpenCustomDesign = { viewModel.openSheet(BrowserSheet.CUSTOM_DESIGN) },
+            directoryHealth = directoryHealth,
             onChooseMangaLibraryFolder = { viewModel.requestSafFolderPicker() },
             onChooseConverterOutputFolder = { viewModel.requestConverterOutputFolderPicker() },
             onResetConverterOutputFolder = { viewModel.resetConverterOutputFolder() },
+            onChooseExcluderMangaFolder = { viewModel.requestExcluderMangaFolderPicker() },
+            onOpenInitialSetup = { viewModel.openInitialSetup() },
             onExportBackup = { viewModel.requestExportBackup() },
             onImportBackup = { viewModel.requestImportBackup() },
             onClearHistory = { viewModel.clearHistory() },
@@ -693,6 +703,7 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
             quickConverterState = quickConverterState,
             seriesEditState = seriesEditState,
             cbzReformatState = cbzReformatState,
+            reFixState = reFixState,
             directoryDialogState = directoryDialogState,
             isBackEnabled = !readerState.isOpen,
             onClose = { viewModel.libraryCoordinator.closeLibrary() },
@@ -716,6 +727,7 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
             onUpdateAddDirectoryName = { name -> viewModel.updateAddDirectoryName(name) },
             onConfirmAddDirectory = { viewModel.confirmAddLibraryDirectory() },
             onUpdateEditDirectoryName = { name -> viewModel.updateEditDirectoryName(name) },
+            onToggleEditDirectoryLocked = { locked -> viewModel.toggleEditDirectoryLocked(locked) },
             onPickEditDirectoryFolder = { entryId -> viewModel.requestPickFolderForEditDirectory(entryId) },
             onSaveEditedDirectory = { viewModel.saveEditedDirectory() },
             onConfirmRemoveDirectory = { entryId -> viewModel.confirmRemoveDirectory(entryId) },
@@ -725,6 +737,7 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
             onImportZipClick = { viewModel.requestZipPicker() },
             onQuickConverterClick = { viewModel.openQuickConverter() },
             onCbzReformatClick = { viewModel.openCbzReformat() },
+            onReFixClick = { viewModel.openReFix() },
             onReopenSeriesEdit = { viewModel.seriesEditCoordinator.reopenSheet() },
             onEditSeries = { group -> viewModel.openEditSeries(group) },
             onOpenChapter = { chapter, seriesChapters ->
@@ -785,10 +798,40 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
         QuickConverterDialog(
             state = quickConverterState,
             onDismiss = { viewModel.quickConverterCoordinator.closeOrMinimizeSheet() },
+            onAddSourceFolder = { viewModel.requestAddLibraryDirectory() },
+            onEditSourceFolder = { entry -> viewModel.openEditDirectoryDialog(entry) },
+            onRemoveSourceFolder = { entry -> viewModel.requestRemoveDirectory(entry) },
+            onToggleSourceFolderSelect = { id ->
+                viewModel.quickConverterCoordinator.toggleSourceFolderSelection(id)
+            },
+            onAddFolderToQueue = { id ->
+                viewModel.quickConverterCoordinator.addFolderToQueue(id)
+            },
+            onAddSelectedFoldersToQueue = {
+                viewModel.quickConverterCoordinator.addSelectedFoldersToQueue()
+            },
+            onRemoveFolderFromQueue = { id ->
+                viewModel.quickConverterCoordinator.removeFolderFromQueue(id)
+            },
+            onMoveQueuedFolder = { id, delta ->
+                viewModel.quickConverterCoordinator.moveQueuedFolder(id, delta)
+            },
+            onScanQueue = { viewModel.quickConverterCoordinator.startScanningQueue() },
+            onBackToQueue = { viewModel.quickConverterCoordinator.backToQueueSetup() },
             onToggleItem = { id -> viewModel.quickConverterCoordinator.toggleItemSelected(id) },
             onSelectAll = { all -> viewModel.quickConverterCoordinator.setAllSelected(all) },
-            onPickSourceFolder = { viewModel.requestQuickConverterSourcePicker() },
-            onPickOutputFolder = { viewModel.requestConverterOutputFolderPicker() },
+            onToggleDeleteAfterConverted = { checked ->
+                viewModel.quickConverterCoordinator.setDeleteAfterConvertedChecked(checked)
+            },
+            onRequestApproveDelete = {
+                viewModel.quickConverterCoordinator.requestApproveDeleteAfterConverted()
+            },
+            onAdvanceDeleteConfirm = {
+                viewModel.quickConverterCoordinator.advanceDeleteConfirmation()
+            },
+            onCancelDeleteConfirm = {
+                viewModel.quickConverterCoordinator.cancelDeleteConfirmation()
+            },
             onStartConvert = { viewModel.quickConverterCoordinator.startConversion() },
             onCancelConvert = { viewModel.quickConverterCoordinator.cancelConversion() },
         )
@@ -828,6 +871,19 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
             onConfirmStart = { viewModel.cbzReformatCoordinator.confirmAndStartReformat() },
             onDismissSecondConfirm = { viewModel.cbzReformatCoordinator.dismissSecondConfirmation() },
             onStopAfterCurrent = { viewModel.cbzReformatCoordinator.requestStopAfterCurrentFile() },
+        )
+    }
+
+    if (reFixState.isSheetOpen) {
+        ReFixDialog(
+            state = reFixState,
+            onDismiss = { viewModel.reFixCoordinator.closeOrMinimizeSheet() },
+            onToggleDeleteSucceededSources = { checked ->
+                viewModel.reFixCoordinator.setDeleteSucceededSourcesChecked(checked)
+            },
+            onStartReFix = { viewModel.reFixCoordinator.startBatchReFix() },
+            onCancelProcessing = { viewModel.reFixCoordinator.cancelProcessing() },
+            onDeleteSucceededNow = { viewModel.reFixCoordinator.deleteSucceededSourceFoldersNow() },
         )
     }
 
@@ -874,6 +930,31 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
             onConfirmMerge = { viewModel.confirmApplyBackupImport(ImportMode.MERGE) },
             onConfirmReplace = { viewModel.confirmApplyBackupImport(ImportMode.REPLACE) },
             onDismiss = { viewModel.dismissImportBackupConfirm() },
+        )
+    }
+
+    LibraryDirectoryDialogs(
+        directoryDialogState = directoryDialogState,
+        onUpdateAddDirectoryName = { name -> viewModel.updateAddDirectoryName(name) },
+        onConfirmAddDirectory = { viewModel.confirmAddLibraryDirectory() },
+        onUpdateEditDirectoryName = { name -> viewModel.updateEditDirectoryName(name) },
+        onToggleEditDirectoryLocked = { locked -> viewModel.toggleEditDirectoryLocked(locked) },
+        onPickEditDirectoryFolder = { entryId -> viewModel.requestPickFolderForEditDirectory(entryId) },
+        onSaveEditedDirectory = { viewModel.saveEditedDirectory() },
+        onConfirmRemoveDirectory = { entryId -> viewModel.confirmRemoveDirectory(entryId) },
+        onDismissDirectoryDialog = { viewModel.dismissDirectoryDialog() },
+    )
+
+    if (showInitialSetup) {
+        InitialSetupScreen(
+            health = directoryHealth,
+            canDismissBack = state.settings.initialSetupCompleted && directoryHealth.coreLibraryReady,
+            onChooseMangaFolder = { viewModel.requestSafFolderPicker() },
+            onChooseConverterPath = { viewModel.requestConverterOutputFolderPicker() },
+            onChooseExcluderManga = { viewModel.requestExcluderMangaFolderPicker() },
+            onNotificationPermissionResult = { viewModel.refreshDirectoryHealth() },
+            onContinueAllReady = { viewModel.completeInitialSetup() },
+            onContinueLimited = { viewModel.dismissInitialSetupAllowLimited() },
         )
     }
 }

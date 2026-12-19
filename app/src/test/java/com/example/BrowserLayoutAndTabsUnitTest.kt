@@ -2,6 +2,7 @@ package com.example
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Star
+import com.example.browser.BarHeightRegistry
 import com.example.browser.BarZone
 import com.example.browser.BrowserActionId
 import com.example.browser.BrowserActionRegistry
@@ -10,7 +11,6 @@ import com.example.browser.BrowserBarBlock
 import com.example.browser.BrowserBarDesignConfig
 import com.example.browser.BrowserCustomLayoutConfig
 import com.example.browser.BrowserCustomLayoutManager
-import com.example.browser.HighThicknessBarSpec
 import com.example.browser.MenuStyle
 import com.example.browser.TabGroupManager
 import com.example.browser.TabSheetEntry
@@ -264,22 +264,52 @@ class BrowserLayoutAndTabsUnitTest {
     }
 
     @Test
-    fun `high thickness bar spec clamps bounds and round-trips through bar design encoding`() {
-        assertEquals(8, HighThicknessBarSpec.MIN_HEIGHT_DP)
-        assertEquals(24, HighThicknessBarSpec.DEFAULT_HEIGHT_DP)
-        assertEquals(64, HighThicknessBarSpec.MAX_HEIGHT_DP)
-        assertEquals(8, HighThicknessBarSpec.clamp(2))
-        assertEquals(64, HighThicknessBarSpec.clamp(120))
-        assertEquals(36, HighThicknessBarSpec.clamp(36))
-
-        val customDesign = BrowserBarDesignConfig.defaultConfig().copy(highThicknessBarHeightDp = 48)
-        val decoded = BrowserBarDesignConfig.decode(customDesign.encode())
-        assertEquals(48, decoded.highThicknessBarHeightDp)
-
-        val outOfBoundsDesign = BrowserBarDesignConfig.sanitize(
-            BrowserBarDesignConfig.defaultConfig().copy(highThicknessBarHeightDp = 500),
+    fun `bar height registry adjusts each bar independently, clamps bounds, resets, and round-trips`() {
+        assertEquals(8, BarHeightRegistry.MIN_HEIGHT_DP)
+        assertEquals(80, BarHeightRegistry.MAX_HEIGHT_DP)
+        assertEquals(1, BarHeightRegistry.STEP_DP)
+        assertEquals(
+            setOf(
+                BrowserBarBlock.TAB_STRIP,
+                BrowserBarBlock.ADDRESS_BAR,
+                BrowserBarBlock.BUTTON_BAR,
+            ),
+            BarHeightRegistry.specs.map { it.block }.toSet(),
         )
-        assertEquals(HighThicknessBarSpec.MAX_HEIGHT_DP, outOfBoundsDesign.highThicknessBarHeightDp)
+
+        val defaults = BrowserBarDesignConfig.defaultConfig()
+        assertEquals(48, defaults.heightFor(BrowserBarBlock.TAB_STRIP))
+        assertEquals(54, defaults.heightFor(BrowserBarBlock.ADDRESS_BAR))
+        assertEquals(52, defaults.heightFor(BrowserBarBlock.BUTTON_BAR))
+
+        // Adjust each bar independently
+        val custom = defaults
+            .withHeight(BrowserBarBlock.TAB_STRIP, 36)
+            .withHeight(BrowserBarBlock.ADDRESS_BAR, 68)
+            .withHeight(BrowserBarBlock.BUTTON_BAR, 44)
+        assertEquals(36, custom.heightFor(BrowserBarBlock.TAB_STRIP))
+        assertEquals(68, custom.heightFor(BrowserBarBlock.ADDRESS_BAR))
+        assertEquals(44, custom.heightFor(BrowserBarBlock.BUTTON_BAR))
+
+        // Round-trip via encode/decode
+        val decoded = BrowserBarDesignConfig.decode(custom.encode())
+        assertEquals(36, decoded.heightFor(BrowserBarBlock.TAB_STRIP))
+        assertEquals(68, decoded.heightFor(BrowserBarBlock.ADDRESS_BAR))
+        assertEquals(44, decoded.heightFor(BrowserBarBlock.BUTTON_BAR))
+
+        // Clamping lower & upper bounds
+        val clamped = custom
+            .withHeight(BrowserBarBlock.TAB_STRIP, 2)
+            .withHeight(BrowserBarBlock.ADDRESS_BAR, 500)
+        assertEquals(BarHeightRegistry.MIN_HEIGHT_DP, clamped.heightFor(BrowserBarBlock.TAB_STRIP))
+        assertEquals(BarHeightRegistry.MAX_HEIGHT_DP, clamped.heightFor(BrowserBarBlock.ADDRESS_BAR))
+        assertEquals(44, clamped.heightFor(BrowserBarBlock.BUTTON_BAR))
+
+        // Reset restores only target bar default
+        val resetAddress = clamped.resetHeight(BrowserBarBlock.ADDRESS_BAR)
+        assertEquals(54, resetAddress.heightFor(BrowserBarBlock.ADDRESS_BAR))
+        assertEquals(BarHeightRegistry.MIN_HEIGHT_DP, resetAddress.heightFor(BrowserBarBlock.TAB_STRIP))
+        assertEquals(44, resetAddress.heightFor(BrowserBarBlock.BUTTON_BAR))
     }
 
     @Test

@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
@@ -78,7 +79,10 @@ import com.example.data.db.BookmarkEntity
 import com.example.data.db.CustomBlockRuleEntity
 import com.example.data.db.HistoryEntity
 import com.example.data.prefs.BrowserSettingsState
+import com.example.manga.DirectoryAccessStatus
+import com.example.manga.DirectoryHealthSnapshot
 import com.example.manga.SafLibrarySaver
+import com.example.manga.SystemDirectoryRoleStatus
 import com.example.ui.PendingImportConfirmation
 import io.github.edsuns.adfilter.DownloadState
 import java.text.SimpleDateFormat
@@ -547,9 +551,12 @@ fun SettingsBottomSheet(
     onToggleConfirmBeforeExitingGroup: (Boolean) -> Unit = {},
     onOpenCustomLayout: () -> Unit = {},
     onOpenCustomDesign: () -> Unit = {},
+    directoryHealth: DirectoryHealthSnapshot? = null,
     onChooseMangaLibraryFolder: () -> Unit,
     onChooseConverterOutputFolder: () -> Unit,
-    onResetConverterOutputFolder: () -> Unit,
+    onChooseExcluderMangaFolder: () -> Unit = {},
+    onResetConverterOutputFolder: () -> Unit = {},
+    onOpenInitialSetup: () -> Unit = {},
     onExportBackup: () -> Unit = {},
     onImportBackup: () -> Unit = {},
     onClearHistory: () -> Unit,
@@ -1057,89 +1064,70 @@ fun SettingsBottomSheet(
             val mangaFolderLabel = remember(settings.mangaLibraryUri) {
                 SafLibrarySaver.formatTreeDisplayName(context, settings.mangaLibraryUri)
             }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(R.string.settings_manga_folder),
-                        style = MaterialTheme.typography.bodyLarge,
-                    )
-                    Text(
-                        text = mangaFolderLabel.ifBlank {
-                            stringResource(R.string.settings_manga_folder_none)
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Spacer(modifier = Modifier.width(8.dp))
-                OutlinedButton(
-                    onClick = onChooseMangaLibraryFolder,
-                    modifier = Modifier.testTag("settings_choose_manga_folder_button"),
-                ) {
-                    Text(stringResource(R.string.settings_manga_folder_choose))
-                }
-            }
+            SettingsSystemDirectoryRow(
+                title = stringResource(R.string.settings_manga_folder),
+                description = stringResource(R.string.settings_manga_folder_desc),
+                folderLabel = mangaFolderLabel,
+                roleStatus = directoryHealth?.mangaFolder,
+                onChooseClick = onChooseMangaLibraryFolder,
+                buttonTestTag = "settings_choose_manga_folder_button",
+            )
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            val converterFolderLabel = remember(settings.converterOutputUri, mangaFolderLabel) {
-                if (settings.converterOutputUri.isBlank()) {
-                    null
-                } else {
-                    SafLibrarySaver.formatTreeDisplayName(context, settings.converterOutputUri)
+            val converterFolderLabel = remember(settings.converterOutputUri) {
+                SafLibrarySaver.formatTreeDisplayName(context, settings.converterOutputUri)
+            }
+            SettingsSystemDirectoryRow(
+                title = stringResource(R.string.settings_converter_output_folder),
+                description = stringResource(R.string.settings_converter_output_desc),
+                folderLabel = converterFolderLabel,
+                roleStatus = directoryHealth?.cbzConverterPath,
+                onChooseClick = onChooseConverterOutputFolder,
+                buttonTestTag = "settings_choose_converter_output_button",
+            )
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            val excluderFolderLabel = remember(settings.excluderMangaUri) {
+                SafLibrarySaver.formatTreeDisplayName(context, settings.excluderMangaUri)
+            }
+            SettingsSystemDirectoryRow(
+                title = stringResource(R.string.settings_excluder_manga_folder),
+                description = stringResource(R.string.settings_excluder_manga_desc),
+                folderLabel = excluderFolderLabel,
+                roleStatus = directoryHealth?.excluderManga,
+                onChooseClick = onChooseExcluderMangaFolder,
+                buttonTestTag = "settings_choose_excluder_manga_button",
+            )
+
+            if (directoryHealth != null && !directoryHealth.isExcluderReady) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_excluder_required_notice"),
+                ) {
+                    Text(
+                        text = stringResource(R.string.excluder_manga_required_notice),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
                 }
             }
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(R.string.settings_converter_output_folder),
-                            style = MaterialTheme.typography.bodyLarge,
-                        )
-                        val descText = if (converterFolderLabel.isNullOrBlank()) {
-                            if (mangaFolderLabel.isNotBlank()) {
-                                stringResource(
-                                    R.string.settings_converter_output_default_with_path,
-                                    mangaFolderLabel,
-                                )
-                            } else {
-                                stringResource(R.string.settings_converter_output_default)
-                            }
-                        } else {
-                            converterFolderLabel
-                        }
-                        Text(
-                            text = descText,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    OutlinedButton(
-                        onClick = onChooseConverterOutputFolder,
-                        modifier = Modifier.testTag("settings_choose_converter_output_button"),
-                    ) {
-                        Text(stringResource(R.string.settings_manga_folder_choose))
-                    }
-                }
-                if (settings.converterOutputUri.isNotBlank()) {
-                    TextButton(
-                        onClick = onResetConverterOutputFolder,
-                        modifier = Modifier.testTag("settings_reset_converter_output_button"),
-                    ) {
-                        Text(stringResource(R.string.settings_converter_output_reset))
-                    }
-                }
+
+            Spacer(modifier = Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = onOpenInitialSetup,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .testTag("settings_open_permission_setup_button"),
+            ) {
+                Text(stringResource(R.string.setup_title))
             }
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
@@ -1549,3 +1537,116 @@ private fun FilterListSettingsCard(
         }
     }
 }
+
+@Composable
+private fun SettingsSystemDirectoryRow(
+    title: String,
+    description: String,
+    folderLabel: String,
+    roleStatus: SystemDirectoryRoleStatus?,
+    onChooseClick: () -> Unit,
+    buttonTestTag: String,
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Lock,
+                    contentDescription = stringResource(R.string.library_dir_system_protected_badge),
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                val statusLabel = when (roleStatus?.accessStatus) {
+                    DirectoryAccessStatus.ACCESS_GRANTED ->
+                        stringResource(R.string.dir_status_access_granted)
+                    DirectoryAccessStatus.NEEDS_RECONNECTION ->
+                        stringResource(R.string.dir_status_needs_reconnection)
+                    DirectoryAccessStatus.ACCESS_MISSING,
+                    null -> if (folderLabel.isNotBlank()) {
+                        stringResource(R.string.dir_status_configured)
+                    } else {
+                        stringResource(R.string.dir_status_access_missing)
+                    }
+                }
+                val statusContainerColor = when (roleStatus?.accessStatus) {
+                    DirectoryAccessStatus.ACCESS_GRANTED -> MaterialTheme.colorScheme.secondaryContainer
+                    DirectoryAccessStatus.NEEDS_RECONNECTION,
+                    DirectoryAccessStatus.ACCESS_MISSING,
+                    null -> MaterialTheme.colorScheme.errorContainer
+                }
+                val statusTextColor = when (roleStatus?.accessStatus) {
+                    DirectoryAccessStatus.ACCESS_GRANTED -> MaterialTheme.colorScheme.onSecondaryContainer
+                    DirectoryAccessStatus.NEEDS_RECONNECTION,
+                    DirectoryAccessStatus.ACCESS_MISSING,
+                    null -> MaterialTheme.colorScheme.onErrorContainer
+                }
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = statusContainerColor,
+                ) {
+                    Text(
+                        text = statusLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = statusTextColor,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
+            }
+
+            Text(
+                text = description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = folderLabel.ifBlank { stringResource(R.string.settings_manga_folder_none) },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                OutlinedButton(
+                    onClick = onChooseClick,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag(buttonTestTag),
+                ) {
+                    Text(
+                        text = if (roleStatus?.accessStatus == DirectoryAccessStatus.NEEDS_RECONNECTION) {
+                            stringResource(R.string.setup_reconnect_folder_button)
+                        } else {
+                            stringResource(R.string.settings_manga_folder_choose)
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
