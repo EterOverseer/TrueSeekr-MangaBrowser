@@ -21,9 +21,28 @@ data class ComicInfoMetadata(
     val writer: String = "",
     val summary: String = "",
     val pageCount: Int = 0,
+    val extraRawFields: Map<String, String> = emptyMap(),
 )
 
 object ComicInfoXmlBuilder {
+
+    private val KNOWN_TAGS = setOf(
+        "Title",
+        "Series",
+        "Number",
+        "Volume",
+        "Summary",
+        "Writer",
+        "Genre",
+        "Tags",
+        "SeriesGroup",
+        "Web",
+        "LanguageISO",
+        "PageCount",
+        "Manga",
+    )
+
+    private val KNOWN_TAGS_LOWER = KNOWN_TAGS.map { it.lowercase() }.toSet()
 
     fun buildXml(meta: ComicInfoMetadata): String {
         val docFactory = DocumentBuilderFactory.newInstance()
@@ -63,6 +82,23 @@ object ComicInfoXmlBuilder {
             "Manga",
             if (meta.rightToLeft) "YesAndRightToLeft" else "Yes",
         )
+        meta.extraRawFields.forEach { (rawTag, rawValue) ->
+            val safeTag = rawTag.trim()
+            val safeVal = rawValue.trim()
+            if (safeTag.isNotEmpty() &&
+                safeVal.isNotEmpty() &&
+                safeTag.lowercase() !in KNOWN_TAGS_LOWER &&
+                isValidXmlTagName(safeTag)
+            ) {
+                try {
+                    val el = doc.createElement(safeTag)
+                    el.appendChild(doc.createTextNode(safeVal))
+                    root.appendChild(el)
+                } catch (_: Exception) {
+                    // Skip invalid tag names defensively
+                }
+            }
+        }
 
         val transformer = TransformerFactory.newInstance().newTransformer().apply {
             setOutputProperty(OutputKeys.ENCODING, "UTF-8")
@@ -72,6 +108,13 @@ object ComicInfoXmlBuilder {
         val writer = StringWriter()
         transformer.transform(DOMSource(doc), StreamResult(writer))
         return writer.toString()
+    }
+
+    private fun isValidXmlTagName(tag: String): Boolean {
+        if (tag.isEmpty()) return false
+        val first = tag[0]
+        if (!first.isLetter() && first != '_') return false
+        return tag.all { it.isLetterOrDigit() || it == '_' || it == '-' || it == '.' }
     }
 
     fun buildQuickConverterXml(
@@ -132,6 +175,30 @@ object ComicInfoXmlBuilder {
                 return nodes.item(0)?.textContent?.trim().orEmpty()
             }
 
+            val extraFields = linkedMapOf<String, String>()
+            val children = root.childNodes
+            for (i in 0 until children.length) {
+                val node = children.item(i) ?: continue
+                if (node.nodeType != org.w3c.dom.Node.ELEMENT_NODE) continue
+                val tag = node.nodeName?.trim().orEmpty()
+                if (tag.isEmpty() || tag.lowercase() in KNOWN_TAGS_LOWER) continue
+                // Preserve leaf text elements only (avoid flattening nested Pages/etc.)
+                var hasElementChild = false
+                val sub = node.childNodes
+                for (j in 0 until sub.length) {
+                    if (sub.item(j)?.nodeType == org.w3c.dom.Node.ELEMENT_NODE) {
+                        hasElementChild = true
+                        break
+                    }
+                }
+                if (!hasElementChild) {
+                    val text = node.textContent?.trim().orEmpty()
+                    if (text.isNotEmpty()) {
+                        extraFields[tag] = text
+                    }
+                }
+            }
+
             val mangaTag = childText("Manga")
             val rtl = when {
                 mangaTag.equals("YesAndRightToLeft", ignoreCase = true) -> true
@@ -154,6 +221,7 @@ object ComicInfoXmlBuilder {
                 writer = childText("Writer"),
                 summary = childText("Summary"),
                 pageCount = childText("PageCount").toIntOrNull() ?: 0,
+                extraRawFields = extraFields,
             )
         } catch (_: Exception) {
             null

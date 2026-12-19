@@ -50,6 +50,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.ViewAgenda
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -93,6 +94,7 @@ import com.example.data.db.ReadingProgressEntity
 import com.example.manga.CbzChapterItem
 import com.example.manga.CbzReformatUiState
 import com.example.manga.LibraryDirectoryEntry
+import com.example.manga.LibraryFileStatus
 import com.example.manga.LibrarySeriesGroup
 import com.example.manga.MangaLibraryUiState
 import com.example.manga.QuickConverterUiState
@@ -177,6 +179,7 @@ fun MangaLibraryScreen(
     onQuickConverterClick: () -> Unit,
     onCbzReformatClick: () -> Unit,
     onReFixClick: () -> Unit = {},
+    onExcluderViewerClick: () -> Unit = {},
     onReopenSeriesEdit: () -> Unit,
     onEditSeries: (LibrarySeriesGroup) -> Unit,
     onOpenChapter: (CbzChapterItem, List<CbzChapterItem>) -> Unit,
@@ -409,6 +412,22 @@ fun MangaLibraryScreen(
                                 onReFixClick()
                             },
                             modifier = Modifier.testTag("library_overflow_refix"),
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(stringResource(R.string.excluder_viewer_menu_item))
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Visibility,
+                                    contentDescription = null,
+                                )
+                            },
+                            onClick = {
+                                overflowMenuExpanded = false
+                                onExcluderViewerClick()
+                            },
+                            modifier = Modifier.testTag("library_overflow_excluder_viewer"),
                         )
                     }
                 }
@@ -1467,6 +1486,55 @@ private fun ChapterRowCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                Spacer(modifier = Modifier.height(2.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = if (chapter.isCbz) {
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                        } else {
+                            MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.85f)
+                        },
+                    ) {
+                        Text(
+                            text = chapter.fileType.extension.uppercase(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (chapter.isCbz) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onTertiaryContainer
+                            },
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                    }
+                    val (statusText, statusColor) = when (chapter.fileStatus) {
+                        LibraryFileStatus.READY_TO_READ ->
+                            stringResource(R.string.library_status_ready_to_read) to MaterialTheme.colorScheme.secondary
+                        LibraryFileStatus.VALID_CBZ ->
+                            stringResource(R.string.library_status_valid_cbz) to MaterialTheme.colorScheme.secondary
+                        LibraryFileStatus.AWAITING_CONVERSION ->
+                            stringResource(R.string.library_status_awaiting_conversion) to MaterialTheme.colorScheme.tertiary
+                        LibraryFileStatus.NEEDS_VALIDATION ->
+                            stringResource(R.string.library_status_needs_validation) to SeriesYellowBorder
+                        LibraryFileStatus.FAILED ->
+                            stringResource(R.string.library_status_failed) to MaterialTheme.colorScheme.error
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = statusColor.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, statusColor.copy(alpha = 0.55f)),
+                    ) {
+                        Text(
+                            text = statusText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = statusColor,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                    }
+                }
                 val metaDetails = buildString {
                     if (chapter.pageCount > 0) {
                         append(stringResource(R.string.library_pages_count, chapter.pageCount))
@@ -1504,17 +1572,19 @@ private fun ChapterRowCard(
                 }
             }
 
-            IconButton(
-                onClick = onEditClick,
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .testTag("library_edit_${chapter.fileName}"),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Edit,
-                    contentDescription = stringResource(R.string.library_edit_info),
-                    tint = MaterialTheme.colorScheme.primary,
-                )
+            if (chapter.isCbz) {
+                IconButton(
+                    onClick = onEditClick,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("library_edit_${chapter.fileName}"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Edit,
+                        contentDescription = stringResource(R.string.library_edit_info),
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
             }
         }
     }

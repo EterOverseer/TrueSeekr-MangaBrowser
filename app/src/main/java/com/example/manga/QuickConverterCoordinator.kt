@@ -3,7 +3,11 @@ package com.example.manga
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.pdf.PdfRenderer
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
 import com.example.R
 import com.example.data.repository.BrowserRepository
@@ -20,6 +24,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -45,6 +50,25 @@ enum class DeleteConfirmStage {
     STAGE_3,
 }
 
+enum class ConverterSourceKind(val label: String) {
+    ZIP("ZIP"),
+    PDF("PDF"),
+    CBZ("CBZ"),
+    ;
+
+    companion object {
+        fun fromFileName(name: String): ConverterSourceKind? {
+            val lower = name.lowercase(Locale.US)
+            return when {
+                lower.endsWith(".zip") -> ZIP
+                lower.endsWith(".pdf") -> PDF
+                lower.endsWith(".cbz") -> CBZ
+                else -> null
+            }
+        }
+    }
+}
+
 data class QuickConverterPreviewItem(
     val id: String,
     val sourceFolderId: String,
@@ -61,6 +85,7 @@ data class QuickConverterPreviewItem(
     val coverCacheFile: File?,
     val selected: Boolean = true,
     val scanWarning: String? = null,
+    val sourceFileKind: ConverterSourceKind = ConverterSourceKind.fromFileName(zipFileName) ?: ConverterSourceKind.ZIP,
 ) {
     val isChapter: Boolean
         get() = chapterNumber != null
@@ -165,7 +190,11 @@ class QuickConverterCoordinator(
         scanJob?.cancel()
         cleanupCoverCache()
         scope.launch {
-            val snapshot = loadQueueSetupSnapshot(preserveQueue = emptyList(), preserveSelection = emptySet())
+            val snapshot = loadQueueSetupSnapshot(
+                preserveQueue = emptyList(),
+                preserveSelection = emptySet(),
+                autoQueueMangaFolder = true,
+            )
             _state.value = snapshot.copy(
                 isSheetOpen = true,
                 stage = QuickConverterStage.QUEUE_SETUP,
@@ -611,140 +640,37 @@ class QuickConverterCoordinator(
                                     ),
                                 )
                             } else {
-                                val extractedImages = withContext(Dispatchers.IO) {
-                                    context.contentResolver.openInputStream(item.documentUri)?.use { stream ->
-                                        ZipSafety.extractValidatedImagesFromZip(stream, extractDir)
-                                    } ?: throw IllegalStateException("Cannot open source ZIP")
-                                }
-
-                                if (extractedImages.isEmpty()) {
-                                    val reason = context.getString(R.string.zip_import_no_images)
-                                    val preserved = SafLibrarySaver.preserveFailedItemInExcluder(
-                                        context = context,
-                                        excluderTreeUriString = excluderTreeUriString,
-                                        baseName = item.zipFileName.substringBeforeLast('.'),
-                                        sourceArchiveUri = item.documentUri,
-                                        sourceArchiveFileName = item.zipFileName,
-                                        recoveredImageFiles = emptyList(),
-                                        errorReason = reason,
-                                    )
-                                    failed.add(
-                                        QuickConverterOutcomeEntry(
-                                            sourcePath = displaySourceLabel,
-                                            targetPath = proposedRelativePath,
-                                            reason = reason,
-                                            excluderFolderName = preserved,
-                                        ),
-                                    )
-                                } else {
-                                    val pages = extractedImages.map { img ->
-                                        CbzPageInput(
-                                            file = img.file,
-                                            extension = img.type.extension,
-                                            sha256 = img.sha256,
-                                        )
-                                    }
-                                    val meta = ComicInfoMetadata(
-                                        series = item.seriesName,
-                                        number = item.paddedNumber.orEmpty(),
-                                        title = item.titleFromTrailingText.orEmpty(),
-                                        pageCount = pages.size,
-                                    )
-                                    val tempCbz = File(itemWorkDir, "temp.cbz")
-                                    val built = withContext(Dispatchers.IO) {
-                                        CbzBuilder.buildAndVerify(
-                                            pages = pages,
-                                            metadata = meta,
-                                            tempFile = tempCbz,
-                                            minimalQuickConverterXml = true,
-                                        )
-                                    }
-
-                                    val saveResult = SafLibrarySaver.saveTempCbzNoOverwrite(
-                                        context = context,
-                                        tempCbzFile = built.tempFile,
-                                        outputTreeUriString = outputTreeUriString,
-                                        seriesName = item.seriesName,
-                                        chapterNumber = item.chapterNumber,
-                                        expectedPageCount = pages.size,
-                                    )
-
-                                    when (saveResult) {
-                                        is SafSaveResult.Success -> {
-                                            val deepVerified = SafLibrarySaver.verifySafCbzFullyReadableAndDecodable(
-                                                context = context,
-                                                docUri = saveResult.documentUri,
-                                                expectedPageCount = pages.size,
-                                                requireComicInfo = true,
-                                            )
-                                            if (!deepVerified) {
-                                                SafLibrarySaver.deleteSafDocument(context, saveResult.documentUri)
-                                                val reason = "Destination CBZ verification failed (unreadable image)"
-                                                val preserved = SafLibrarySaver.preserveFailedItemInExcluder(
-                                                    context = context,
-                                                    excluderTreeUriString = excluderTreeUriString,
-                                                    baseName = item.zipFileName.substringBeforeLast('.'),
-                                                    sourceArchiveUri = item.documentUri,
-                                                    sourceArchiveFileName = item.zipFileName,
-                                                    recoveredImageFiles = pages.map { it.file },
-                                                    errorReason = reason,
-                                                )
-                                                failed.add(
-                                                    QuickConverterOutcomeEntry(
-                                                        sourcePath = displaySourceLabel,
-                                                        targetPath = proposedRelativePath,
-                                                        reason = reason,
-                                                        excluderFolderName = preserved,
-                                                    ),
-                                                )
-                                            } else {
-                                                handledSeriesChapterKeys.add(batchChapterKey)
-                                                CbzLibraryScanner.invalidateChapterCache(
-                                                    context,
-                                                    saveResult.documentUri,
-                                                )
-                                                val deleted = if (deleteSourceAfterVerified) {
-                                                    SafLibrarySaver.deleteSafDocument(
-                                                        context,
-                                                        item.documentUri,
-                                                    )
-                                                } else {
-                                                    false
-                                                }
-                                                if (deleted) deletedSources++
-                                                converted.add(
-                                                    QuickConverterConvertedEntry(
-                                                        sourcePath = displaySourceLabel,
-                                                        outputPath = saveResult.displayName,
-                                                        pageCount = pages.size,
-                                                        sizeBytes = saveResult.verifiedSizeBytes,
-                                                        sourceDeleted = deleted,
-                                                    ),
-                                                )
+                                val sourceKind = item.sourceFileKind
+                                when (sourceKind) {
+                                    ConverterSourceKind.CBZ -> {
+                                        val localCbz = File(itemWorkDir, "source_relocate.cbz")
+                                        val copied = withContext(Dispatchers.IO) {
+                                            copySafDocToFile(item.documentUri, localCbz)
+                                        }
+                                        val validPageCount = if (copied) {
+                                            withContext(Dispatchers.IO) {
+                                                validateLocalCbzAndCountImages(localCbz)
                                             }
+                                        } else {
+                                            0
                                         }
-
-                                        is SafSaveResult.AlreadyExists -> {
-                                            handledSeriesChapterKeys.add(batchChapterKey)
-                                            skipped.add(
-                                                QuickConverterOutcomeEntry(
-                                                    sourcePath = displaySourceLabel,
-                                                    targetPath = saveResult.relativePath,
-                                                    reason = context.getString(R.string.quick_converter_reason_exists),
-                                                ),
-                                            )
-                                        }
-
-                                        SafSaveResult.MissingPermission -> {
-                                            val reason = context.getString(R.string.quick_converter_reason_permission)
+                                        if (!copied || validPageCount <= 0) {
+                                            val reason = if (!copied) {
+                                                "Cannot read source CBZ file"
+                                            } else {
+                                                "Source CBZ validation failed (no readable images or corrupt archive)"
+                                            }
                                             val preserved = SafLibrarySaver.preserveFailedItemInExcluder(
                                                 context = context,
                                                 excluderTreeUriString = excluderTreeUriString,
                                                 baseName = item.zipFileName.substringBeforeLast('.'),
                                                 sourceArchiveUri = item.documentUri,
                                                 sourceArchiveFileName = item.zipFileName,
-                                                recoveredImageFiles = pages.map { it.file },
+                                                recoveredImageFiles = emptyList(),
                                                 errorReason = reason,
+                                                sourceFolderName = item.sourceFolderName,
+                                                sourceRelativePath = item.relativeSourcePath,
+                                                fileTypeLabel = "CBZ",
                                             )
                                             failed.add(
                                                 QuickConverterOutcomeEntry(
@@ -754,36 +680,486 @@ class QuickConverterCoordinator(
                                                     excluderFolderName = preserved,
                                                 ),
                                             )
-                                        }
-
-                                        is SafSaveResult.Conflict -> {
-                                            skipped.add(
-                                                QuickConverterOutcomeEntry(
-                                                    sourcePath = displaySourceLabel,
-                                                    targetPath = proposedRelativePath,
-                                                    reason = context.getString(R.string.quick_converter_reason_exists),
-                                                ),
+                                        } else {
+                                            val relocateResult = SafLibrarySaver.relocateValidCbzWithoutRecompress(
+                                                context = context,
+                                                sourceDocUri = item.documentUri,
+                                                sourceTempFile = localCbz,
+                                                outputTreeUriString = outputTreeUriString,
+                                                seriesName = item.seriesName,
+                                                chapterNumber = item.chapterNumber,
+                                                expectedPageCount = validPageCount,
+                                                deleteSourceAfterVerified = deleteSourceAfterVerified,
                                             )
-                                        }
+                                            when (relocateResult) {
+                                                is SafSaveResult.Success -> {
+                                                    handledSeriesChapterKeys.add(batchChapterKey)
+                                                    CbzLibraryScanner.invalidateChapterCache(
+                                                        context,
+                                                        relocateResult.documentUri,
+                                                    )
+                                                    if (deleteSourceAfterVerified) deletedSources++
+                                                    converted.add(
+                                                        QuickConverterConvertedEntry(
+                                                            sourcePath = displaySourceLabel,
+                                                            outputPath = relocateResult.displayName,
+                                                            pageCount = validPageCount,
+                                                            sizeBytes = relocateResult.verifiedSizeBytes,
+                                                            sourceDeleted = deleteSourceAfterVerified,
+                                                        ),
+                                                    )
+                                                }
 
-                                        is SafSaveResult.Error -> {
+                                                is SafSaveResult.AlreadyExists -> {
+                                                    handledSeriesChapterKeys.add(batchChapterKey)
+                                                    skipped.add(
+                                                        QuickConverterOutcomeEntry(
+                                                            sourcePath = displaySourceLabel,
+                                                            targetPath = relocateResult.relativePath,
+                                                            reason = context.getString(R.string.quick_converter_reason_exists),
+                                                        ),
+                                                    )
+                                                }
+
+                                                SafSaveResult.MissingPermission -> {
+                                                    val reason = context.getString(R.string.quick_converter_reason_permission)
+                                                    val preserved = SafLibrarySaver.preserveFailedItemInExcluder(
+                                                        context = context,
+                                                        excluderTreeUriString = excluderTreeUriString,
+                                                        baseName = item.zipFileName.substringBeforeLast('.'),
+                                                        sourceArchiveUri = item.documentUri,
+                                                        sourceArchiveFileName = item.zipFileName,
+                                                        recoveredImageFiles = emptyList(),
+                                                        errorReason = reason,
+                                                        sourceFolderName = item.sourceFolderName,
+                                                        sourceRelativePath = item.relativeSourcePath,
+                                                        fileTypeLabel = "CBZ",
+                                                    )
+                                                    failed.add(
+                                                        QuickConverterOutcomeEntry(
+                                                            sourcePath = displaySourceLabel,
+                                                            targetPath = proposedRelativePath,
+                                                            reason = reason,
+                                                            excluderFolderName = preserved,
+                                                        ),
+                                                    )
+                                                }
+
+                                                is SafSaveResult.Conflict -> {
+                                                    skipped.add(
+                                                        QuickConverterOutcomeEntry(
+                                                            sourcePath = displaySourceLabel,
+                                                            targetPath = proposedRelativePath,
+                                                            reason = context.getString(R.string.quick_converter_reason_exists),
+                                                        ),
+                                                    )
+                                                }
+
+                                                is SafSaveResult.Error -> {
+                                                    val preserved = SafLibrarySaver.preserveFailedItemInExcluder(
+                                                        context = context,
+                                                        excluderTreeUriString = excluderTreeUriString,
+                                                        baseName = item.zipFileName.substringBeforeLast('.'),
+                                                        sourceArchiveUri = item.documentUri,
+                                                        sourceArchiveFileName = item.zipFileName,
+                                                        recoveredImageFiles = emptyList(),
+                                                        errorReason = relocateResult.reason,
+                                                        sourceFolderName = item.sourceFolderName,
+                                                        sourceRelativePath = item.relativeSourcePath,
+                                                        fileTypeLabel = "CBZ",
+                                                    )
+                                                    failed.add(
+                                                        QuickConverterOutcomeEntry(
+                                                            sourcePath = displaySourceLabel,
+                                                            targetPath = proposedRelativePath,
+                                                            reason = relocateResult.reason,
+                                                            excluderFolderName = preserved,
+                                                        ),
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    ConverterSourceKind.PDF -> {
+                                        val localPdf = File(itemWorkDir, "source.pdf")
+                                        val copied = withContext(Dispatchers.IO) {
+                                            copySafDocToFile(item.documentUri, localPdf)
+                                        }
+                                        val pages = if (copied) {
+                                            withContext(Dispatchers.IO) {
+                                                rasterizePdfToPages(localPdf, extractDir)
+                                            }
+                                        } else {
+                                            emptyList()
+                                        }
+                                        if (pages.isEmpty()) {
+                                            val reason = if (!copied) {
+                                                "Cannot read source PDF file"
+                                            } else {
+                                                "PDF is corrupt, encrypted, or has no renderable pages"
+                                            }
                                             val preserved = SafLibrarySaver.preserveFailedItemInExcluder(
                                                 context = context,
                                                 excluderTreeUriString = excluderTreeUriString,
                                                 baseName = item.zipFileName.substringBeforeLast('.'),
                                                 sourceArchiveUri = item.documentUri,
                                                 sourceArchiveFileName = item.zipFileName,
-                                                recoveredImageFiles = pages.map { it.file },
-                                                errorReason = saveResult.reason,
+                                                recoveredImageFiles = emptyList(),
+                                                errorReason = reason,
+                                                sourceFolderName = item.sourceFolderName,
+                                                sourceRelativePath = item.relativeSourcePath,
+                                                fileTypeLabel = "PDF",
                                             )
                                             failed.add(
                                                 QuickConverterOutcomeEntry(
                                                     sourcePath = displaySourceLabel,
                                                     targetPath = proposedRelativePath,
-                                                    reason = saveResult.reason,
+                                                    reason = reason,
                                                     excluderFolderName = preserved,
                                                 ),
                                             )
+                                        } else {
+                                            val meta = ComicInfoMetadata(
+                                                series = item.seriesName,
+                                                number = item.paddedNumber.orEmpty(),
+                                                title = item.titleFromTrailingText.orEmpty(),
+                                                pageCount = pages.size,
+                                            )
+                                            val tempCbz = File(itemWorkDir, "temp.cbz")
+                                            val built = withContext(Dispatchers.IO) {
+                                                CbzBuilder.buildAndVerify(
+                                                    pages = pages,
+                                                    metadata = meta,
+                                                    tempFile = tempCbz,
+                                                    minimalQuickConverterXml = true,
+                                                )
+                                            }
+                                            val saveResult = SafLibrarySaver.saveTempCbzNoOverwrite(
+                                                context = context,
+                                                tempCbzFile = built.tempFile,
+                                                outputTreeUriString = outputTreeUriString,
+                                                seriesName = item.seriesName,
+                                                chapterNumber = item.chapterNumber,
+                                                expectedPageCount = pages.size,
+                                            )
+                                            when (saveResult) {
+                                                is SafSaveResult.Success -> {
+                                                    val deepVerified = SafLibrarySaver.verifySafCbzFullyReadableAndDecodable(
+                                                        context = context,
+                                                        docUri = saveResult.documentUri,
+                                                        expectedPageCount = pages.size,
+                                                        requireComicInfo = true,
+                                                    )
+                                                    if (!deepVerified) {
+                                                        SafLibrarySaver.deleteSafDocument(context, saveResult.documentUri)
+                                                        val reason = "Destination CBZ verification failed (unreadable PDF page)"
+                                                        val preserved = SafLibrarySaver.preserveFailedItemInExcluder(
+                                                            context = context,
+                                                            excluderTreeUriString = excluderTreeUriString,
+                                                            baseName = item.zipFileName.substringBeforeLast('.'),
+                                                            sourceArchiveUri = item.documentUri,
+                                                            sourceArchiveFileName = item.zipFileName,
+                                                            recoveredImageFiles = pages.map { it.file },
+                                                            errorReason = reason,
+                                                            sourceFolderName = item.sourceFolderName,
+                                                            sourceRelativePath = item.relativeSourcePath,
+                                                            fileTypeLabel = "PDF",
+                                                        )
+                                                        failed.add(
+                                                            QuickConverterOutcomeEntry(
+                                                                sourcePath = displaySourceLabel,
+                                                                targetPath = proposedRelativePath,
+                                                                reason = reason,
+                                                                excluderFolderName = preserved,
+                                                            ),
+                                                        )
+                                                    } else {
+                                                        handledSeriesChapterKeys.add(batchChapterKey)
+                                                        CbzLibraryScanner.invalidateChapterCache(
+                                                            context,
+                                                            saveResult.documentUri,
+                                                        )
+                                                        val deleted = if (deleteSourceAfterVerified) {
+                                                            SafLibrarySaver.deleteSafDocument(
+                                                                context,
+                                                                item.documentUri,
+                                                            )
+                                                        } else {
+                                                            false
+                                                        }
+                                                        if (deleted) deletedSources++
+                                                        converted.add(
+                                                            QuickConverterConvertedEntry(
+                                                                sourcePath = displaySourceLabel,
+                                                                outputPath = saveResult.displayName,
+                                                                pageCount = pages.size,
+                                                                sizeBytes = saveResult.verifiedSizeBytes,
+                                                                sourceDeleted = deleted,
+                                                            ),
+                                                        )
+                                                    }
+                                                }
+
+                                                is SafSaveResult.AlreadyExists -> {
+                                                    handledSeriesChapterKeys.add(batchChapterKey)
+                                                    skipped.add(
+                                                        QuickConverterOutcomeEntry(
+                                                            sourcePath = displaySourceLabel,
+                                                            targetPath = saveResult.relativePath,
+                                                            reason = context.getString(R.string.quick_converter_reason_exists),
+                                                        ),
+                                                    )
+                                                }
+
+                                                SafSaveResult.MissingPermission -> {
+                                                    val reason = context.getString(R.string.quick_converter_reason_permission)
+                                                    val preserved = SafLibrarySaver.preserveFailedItemInExcluder(
+                                                        context = context,
+                                                        excluderTreeUriString = excluderTreeUriString,
+                                                        baseName = item.zipFileName.substringBeforeLast('.'),
+                                                        sourceArchiveUri = item.documentUri,
+                                                        sourceArchiveFileName = item.zipFileName,
+                                                        recoveredImageFiles = pages.map { it.file },
+                                                        errorReason = reason,
+                                                        sourceFolderName = item.sourceFolderName,
+                                                        sourceRelativePath = item.relativeSourcePath,
+                                                        fileTypeLabel = "PDF",
+                                                    )
+                                                    failed.add(
+                                                        QuickConverterOutcomeEntry(
+                                                            sourcePath = displaySourceLabel,
+                                                            targetPath = proposedRelativePath,
+                                                            reason = reason,
+                                                            excluderFolderName = preserved,
+                                                        ),
+                                                    )
+                                                }
+
+                                                is SafSaveResult.Conflict -> {
+                                                    skipped.add(
+                                                        QuickConverterOutcomeEntry(
+                                                            sourcePath = displaySourceLabel,
+                                                            targetPath = proposedRelativePath,
+                                                            reason = context.getString(R.string.quick_converter_reason_exists),
+                                                        ),
+                                                    )
+                                                }
+
+                                                is SafSaveResult.Error -> {
+                                                    val preserved = SafLibrarySaver.preserveFailedItemInExcluder(
+                                                        context = context,
+                                                        excluderTreeUriString = excluderTreeUriString,
+                                                        baseName = item.zipFileName.substringBeforeLast('.'),
+                                                        sourceArchiveUri = item.documentUri,
+                                                        sourceArchiveFileName = item.zipFileName,
+                                                        recoveredImageFiles = pages.map { it.file },
+                                                        errorReason = saveResult.reason,
+                                                        sourceFolderName = item.sourceFolderName,
+                                                        sourceRelativePath = item.relativeSourcePath,
+                                                        fileTypeLabel = "PDF",
+                                                    )
+                                                    failed.add(
+                                                        QuickConverterOutcomeEntry(
+                                                            sourcePath = displaySourceLabel,
+                                                            targetPath = proposedRelativePath,
+                                                            reason = saveResult.reason,
+                                                            excluderFolderName = preserved,
+                                                        ),
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    ConverterSourceKind.ZIP -> {
+                                        val extractedImages = withContext(Dispatchers.IO) {
+                                            context.contentResolver.openInputStream(item.documentUri)?.use { stream ->
+                                                ZipSafety.extractValidatedImagesFromZip(stream, extractDir)
+                                            } ?: throw IllegalStateException("Cannot open source ZIP")
+                                        }
+
+                                        if (extractedImages.isEmpty()) {
+                                            val reason = context.getString(R.string.zip_import_no_images)
+                                            val preserved = SafLibrarySaver.preserveFailedItemInExcluder(
+                                                context = context,
+                                                excluderTreeUriString = excluderTreeUriString,
+                                                baseName = item.zipFileName.substringBeforeLast('.'),
+                                                sourceArchiveUri = item.documentUri,
+                                                sourceArchiveFileName = item.zipFileName,
+                                                recoveredImageFiles = emptyList(),
+                                                errorReason = reason,
+                                                sourceFolderName = item.sourceFolderName,
+                                                sourceRelativePath = item.relativeSourcePath,
+                                                fileTypeLabel = "ZIP",
+                                            )
+                                            failed.add(
+                                                QuickConverterOutcomeEntry(
+                                                    sourcePath = displaySourceLabel,
+                                                    targetPath = proposedRelativePath,
+                                                    reason = reason,
+                                                    excluderFolderName = preserved,
+                                                ),
+                                            )
+                                        } else {
+                                            val pages = extractedImages.map { img ->
+                                                CbzPageInput(
+                                                    file = img.file,
+                                                    extension = img.type.extension,
+                                                    sha256 = img.sha256,
+                                                )
+                                            }
+                                            val meta = ComicInfoMetadata(
+                                                series = item.seriesName,
+                                                number = item.paddedNumber.orEmpty(),
+                                                title = item.titleFromTrailingText.orEmpty(),
+                                                pageCount = pages.size,
+                                            )
+                                            val tempCbz = File(itemWorkDir, "temp.cbz")
+                                            val built = withContext(Dispatchers.IO) {
+                                                CbzBuilder.buildAndVerify(
+                                                    pages = pages,
+                                                    metadata = meta,
+                                                    tempFile = tempCbz,
+                                                    minimalQuickConverterXml = true,
+                                                )
+                                            }
+
+                                            val saveResult = SafLibrarySaver.saveTempCbzNoOverwrite(
+                                                context = context,
+                                                tempCbzFile = built.tempFile,
+                                                outputTreeUriString = outputTreeUriString,
+                                                seriesName = item.seriesName,
+                                                chapterNumber = item.chapterNumber,
+                                                expectedPageCount = pages.size,
+                                            )
+
+                                            when (saveResult) {
+                                                is SafSaveResult.Success -> {
+                                                    val deepVerified = SafLibrarySaver.verifySafCbzFullyReadableAndDecodable(
+                                                        context = context,
+                                                        docUri = saveResult.documentUri,
+                                                        expectedPageCount = pages.size,
+                                                        requireComicInfo = true,
+                                                    )
+                                                    if (!deepVerified) {
+                                                        SafLibrarySaver.deleteSafDocument(context, saveResult.documentUri)
+                                                        val reason = "Destination CBZ verification failed (unreadable image)"
+                                                        val preserved = SafLibrarySaver.preserveFailedItemInExcluder(
+                                                            context = context,
+                                                            excluderTreeUriString = excluderTreeUriString,
+                                                            baseName = item.zipFileName.substringBeforeLast('.'),
+                                                            sourceArchiveUri = item.documentUri,
+                                                            sourceArchiveFileName = item.zipFileName,
+                                                            recoveredImageFiles = pages.map { it.file },
+                                                            errorReason = reason,
+                                                            sourceFolderName = item.sourceFolderName,
+                                                            sourceRelativePath = item.relativeSourcePath,
+                                                            fileTypeLabel = "ZIP",
+                                                        )
+                                                        failed.add(
+                                                            QuickConverterOutcomeEntry(
+                                                                sourcePath = displaySourceLabel,
+                                                                targetPath = proposedRelativePath,
+                                                                reason = reason,
+                                                                excluderFolderName = preserved,
+                                                            ),
+                                                        )
+                                                    } else {
+                                                        handledSeriesChapterKeys.add(batchChapterKey)
+                                                        CbzLibraryScanner.invalidateChapterCache(
+                                                            context,
+                                                            saveResult.documentUri,
+                                                        )
+                                                        val deleted = if (deleteSourceAfterVerified) {
+                                                            SafLibrarySaver.deleteSafDocument(
+                                                                context,
+                                                                item.documentUri,
+                                                            )
+                                                        } else {
+                                                            false
+                                                        }
+                                                        if (deleted) deletedSources++
+                                                        converted.add(
+                                                            QuickConverterConvertedEntry(
+                                                                sourcePath = displaySourceLabel,
+                                                                outputPath = saveResult.displayName,
+                                                                pageCount = pages.size,
+                                                                sizeBytes = saveResult.verifiedSizeBytes,
+                                                                sourceDeleted = deleted,
+                                                            ),
+                                                        )
+                                                    }
+                                                }
+
+                                                is SafSaveResult.AlreadyExists -> {
+                                                    handledSeriesChapterKeys.add(batchChapterKey)
+                                                    skipped.add(
+                                                        QuickConverterOutcomeEntry(
+                                                            sourcePath = displaySourceLabel,
+                                                            targetPath = saveResult.relativePath,
+                                                            reason = context.getString(R.string.quick_converter_reason_exists),
+                                                        ),
+                                                    )
+                                                }
+
+                                                SafSaveResult.MissingPermission -> {
+                                                    val reason = context.getString(R.string.quick_converter_reason_permission)
+                                                    val preserved = SafLibrarySaver.preserveFailedItemInExcluder(
+                                                        context = context,
+                                                        excluderTreeUriString = excluderTreeUriString,
+                                                        baseName = item.zipFileName.substringBeforeLast('.'),
+                                                        sourceArchiveUri = item.documentUri,
+                                                        sourceArchiveFileName = item.zipFileName,
+                                                        recoveredImageFiles = pages.map { it.file },
+                                                        errorReason = reason,
+                                                        sourceFolderName = item.sourceFolderName,
+                                                        sourceRelativePath = item.relativeSourcePath,
+                                                        fileTypeLabel = "ZIP",
+                                                    )
+                                                    failed.add(
+                                                        QuickConverterOutcomeEntry(
+                                                            sourcePath = displaySourceLabel,
+                                                            targetPath = proposedRelativePath,
+                                                            reason = reason,
+                                                            excluderFolderName = preserved,
+                                                        ),
+                                                    )
+                                                }
+
+                                                is SafSaveResult.Conflict -> {
+                                                    skipped.add(
+                                                        QuickConverterOutcomeEntry(
+                                                            sourcePath = displaySourceLabel,
+                                                            targetPath = proposedRelativePath,
+                                                            reason = context.getString(R.string.quick_converter_reason_exists),
+                                                        ),
+                                                    )
+                                                }
+
+                                                is SafSaveResult.Error -> {
+                                                    val preserved = SafLibrarySaver.preserveFailedItemInExcluder(
+                                                        context = context,
+                                                        excluderTreeUriString = excluderTreeUriString,
+                                                        baseName = item.zipFileName.substringBeforeLast('.'),
+                                                        sourceArchiveUri = item.documentUri,
+                                                        sourceArchiveFileName = item.zipFileName,
+                                                        recoveredImageFiles = pages.map { it.file },
+                                                        errorReason = saveResult.reason,
+                                                        sourceFolderName = item.sourceFolderName,
+                                                        sourceRelativePath = item.relativeSourcePath,
+                                                        fileTypeLabel = "ZIP",
+                                                    )
+                                                    failed.add(
+                                                        QuickConverterOutcomeEntry(
+                                                            sourcePath = displaySourceLabel,
+                                                            targetPath = proposedRelativePath,
+                                                            reason = saveResult.reason,
+                                                            excluderFolderName = preserved,
+                                                        ),
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -800,6 +1176,9 @@ class QuickConverterCoordinator(
                             sourceArchiveFileName = item.zipFileName,
                             recoveredImageFiles = recovered,
                             errorReason = reason,
+                            sourceFolderName = item.sourceFolderName,
+                            sourceRelativePath = item.relativeSourcePath,
+                            fileTypeLabel = item.sourceFileKind.label,
                         )
                         failed.add(
                             QuickConverterOutcomeEntry(
@@ -822,6 +1201,9 @@ class QuickConverterCoordinator(
                             sourceArchiveFileName = item.zipFileName,
                             recoveredImageFiles = recovered,
                             errorReason = reason,
+                            sourceFolderName = item.sourceFolderName,
+                            sourceRelativePath = item.relativeSourcePath,
+                            fileTypeLabel = item.sourceFileKind.label,
                         )
                         failed.add(
                             QuickConverterOutcomeEntry(
@@ -884,6 +1266,7 @@ class QuickConverterCoordinator(
     private suspend fun loadQueueSetupSnapshot(
         preserveQueue: List<LibraryDirectoryEntry>,
         preserveSelection: Set<String>,
+        autoQueueMangaFolder: Boolean = false,
     ): QuickConverterUiState {
         val settings = repository.settings.first()
         val synced = LibraryDirectoryManager.initializeOrSync(
@@ -892,16 +1275,28 @@ class QuickConverterCoordinator(
             legacyConverterOutputUri = settings.converterOutputUri,
             legacyExcluderMangaUri = settings.excluderMangaUri,
         )
-        val registered = LibraryDirectoryManager.customSourceEntries(synced)
+        val registered = LibraryDirectoryManager.converterSourceEntries(synced)
         val validIds = registered.map { it.id }.toSet()
         val entryById = registered.associateBy { it.id }
         val health = DirectoryHealthChecker.evaluate(context, settings)
         val outputDisplay = SafLibrarySaver.formatTreeDisplayName(context, settings.converterOutputUri)
 
+        val initialQueue = if (preserveQueue.isNotEmpty()) {
+            preserveQueue.mapNotNull { entryById[it.id] }
+        } else if (autoQueueMangaFolder) {
+            registered.filter {
+                it.defaultKind == DefaultDirectoryKind.MANGA_LIBRARY &&
+                    it.treeUri.isNotBlank() &&
+                    SafLibrarySaver.hasReadTreePermission(context, it.treeUri)
+            }
+        } else {
+            emptyList()
+        }
+
         return QuickConverterUiState(
             registeredSourceFolders = registered,
             selectedSourceFolderIds = preserveSelection.filter { it in validIds }.toSet(),
-            queuedSourceFolders = preserveQueue.mapNotNull { entryById[it.id] },
+            queuedSourceFolders = initialQueue,
             outputFolderUri = settings.converterOutputUri.trim(),
             outputFolderDisplay = outputDisplay,
             excluderFolderUri = settings.excluderMangaUri.trim(),
@@ -916,6 +1311,7 @@ class QuickConverterCoordinator(
         val displayName: String,
         val relativePath: String,
         val sizeBytes: Long,
+        val sourceKind: ConverterSourceKind,
     )
 
     private data class FolderScanOutcome(
@@ -959,22 +1355,26 @@ class QuickConverterCoordinator(
                     val rel = if (relativePrefix.isEmpty()) name else "$relativePrefix/$name"
                     if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
                         walkFolder(docId, rel)
-                    } else if (name.lowercase(Locale.US).endsWith(".zip")) {
-                        val canonicalKey = docId.ifBlank { "${rootTreeUri}|$rel" }
-                        if (seenCanonicalKeys.add(canonicalKey)) {
-                            val docUri = DocumentsContract.buildDocumentUriUsingTree(rootTreeUri, docId)
-                            foundZips.add(
-                                ZipWalkEntry(
-                                    uri = docUri,
-                                    canonicalKey = canonicalKey,
-                                    displayName = name,
-                                    relativePath = rel,
-                                    sizeBytes = size,
-                                ),
-                            )
-                        }
                     } else {
-                        ignoredNonZip++
+                        val kind = ConverterSourceKind.fromFileName(name)
+                        if (kind != null) {
+                            val canonicalKey = docId.ifBlank { "${rootTreeUri}|$rel" }
+                            if (seenCanonicalKeys.add(canonicalKey)) {
+                                val docUri = DocumentsContract.buildDocumentUriUsingTree(rootTreeUri, docId)
+                                foundZips.add(
+                                    ZipWalkEntry(
+                                        uri = docUri,
+                                        canonicalKey = canonicalKey,
+                                        displayName = name,
+                                        relativePath = rel,
+                                        sizeBytes = size,
+                                        sourceKind = kind,
+                                    ),
+                                )
+                            }
+                        } else {
+                            ignoredNonZip++
+                        }
                     }
                 }
             }
@@ -1020,19 +1420,31 @@ class QuickConverterCoordinator(
             var warning: String? = null
 
             try {
-                val extractedCover = extractFirstImageCover(
-                    docUri = zipEntry.uri,
-                    coverCacheDir = coverCacheDir,
-                )
-                if (extractedCover == null) {
-                    warning = context.getString(R.string.zip_import_no_images)
+                if (zipEntry.sourceKind == ConverterSourceKind.PDF) {
+                    val extractedCover = extractFirstPdfCover(
+                        docUri = zipEntry.uri,
+                        coverCacheDir = coverCacheDir,
+                    )
+                    if (extractedCover == null) {
+                        warning = "PDF is corrupt, encrypted, or has no renderable pages"
+                    } else {
+                        coverFile = extractedCover
+                    }
                 } else {
-                    coverFile = extractedCover
+                    val extractedCover = extractFirstImageCover(
+                        docUri = zipEntry.uri,
+                        coverCacheDir = coverCacheDir,
+                    )
+                    if (extractedCover == null) {
+                        warning = context.getString(R.string.zip_import_no_images)
+                    } else {
+                        coverFile = extractedCover
+                    }
                 }
             } catch (unsafe: UnsafeZipPathException) {
                 warning = context.getString(R.string.zip_import_unsafe_path, unsafe.entryPath)
             } catch (e: Exception) {
-                warning = e.message ?: "ZIP error"
+                warning = e.message ?: "Archive error"
             }
 
             items.add(
@@ -1052,6 +1464,7 @@ class QuickConverterCoordinator(
                     coverCacheFile = coverFile,
                     selected = warning == null,
                     scanWarning = warning,
+                    sourceFileKind = zipEntry.sourceKind,
                 ),
             )
         }
@@ -1072,6 +1485,171 @@ class QuickConverterCoordinator(
             .filter { it.isFile && it.length() > 0L }
             .sortedWith(compareBy(NaturalSortComparator) { it.name })
             .toList()
+    }
+
+    private fun copySafDocToFile(docUri: Uri, destFile: File): Boolean {
+        return try {
+            destFile.parentFile?.mkdirs()
+            context.contentResolver.openInputStream(docUri)?.use { input ->
+                BufferedOutputStream(FileOutputStream(destFile)).use { out ->
+                    val buf = ByteArray(16 * 1024)
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n <= 0) break
+                        out.write(buf, 0, n)
+                    }
+                    out.flush()
+                }
+            } ?: return false
+            destFile.exists() && destFile.length() > 0L
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun validateLocalCbzAndCountImages(cbzFile: File): Int {
+        if (!cbzFile.exists() || cbzFile.length() <= 0L) return 0
+        return try {
+            var count = 0
+            ZipInputStream(BufferedInputStream(cbzFile.inputStream())).use { zipIn ->
+                while (true) {
+                    val entry = zipIn.nextEntry ?: break
+                    val name = entry.name
+                    if (!ZipSafety.isSafeEntryPath(name)) return 0
+                    if (entry.isDirectory || name.equals("ComicInfo.xml", ignoreCase = true)) {
+                        zipIn.closeEntry()
+                        continue
+                    }
+                    val fileNameOnly = name.replace('\\', '/').substringAfterLast('/')
+                    if (name.startsWith("__MACOSX/", ignoreCase = true) ||
+                        fileNameOnly.startsWith("._")
+                    ) {
+                        zipIn.closeEntry()
+                        continue
+                    }
+                    val bytes = zipIn.readBytes()
+                    zipIn.closeEntry()
+                    if (bytes.isEmpty()) continue
+                    if (!ImageInspector.detectType(bytes).isValidImage) continue
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return 0
+                    count++
+                }
+            }
+            count
+        } catch (_: Throwable) {
+            0
+        }
+    }
+
+    private fun rasterizePdfToPages(pdfFile: File, destDir: File): List<CbzPageInput> {
+        val result = mutableListOf<CbzPageInput>()
+        destDir.mkdirs()
+        var pfd: ParcelFileDescriptor? = null
+        var renderer: PdfRenderer? = null
+        try {
+            pfd = ParcelFileDescriptor.open(pdfFile, ParcelFileDescriptor.MODE_READ_ONLY)
+            renderer = PdfRenderer(pfd)
+            val total = renderer.pageCount
+            if (total <= 0) return emptyList()
+            for (idx in 0 until total) {
+                var page: PdfRenderer.Page? = null
+                var bitmap: Bitmap? = null
+                try {
+                    page = renderer.openPage(idx)
+                    val maxDim = 2048f
+                    val rawW = (page.width * 2f).coerceAtLeast(1f)
+                    val rawH = (page.height * 2f).coerceAtLeast(1f)
+                    val factor = minOf(1f, maxDim / maxOf(rawW, rawH))
+                    val w = (rawW * factor).toInt().coerceAtLeast(1)
+                    val h = (rawH * factor).toInt().coerceAtLeast(1)
+                    bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                    Canvas(bitmap).drawColor(Color.WHITE)
+                    page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+
+                    val outFile = File(destDir, String.format(Locale.US, "page_%04d.png", idx + 1))
+                    FileOutputStream(outFile).use { out ->
+                        bitmap.compress(Bitmap.CompressFormat.PNG, 95, out)
+                    }
+                    val sha = sha256File(outFile)
+                    result.add(CbzPageInput(file = outFile, extension = "png", sha256 = sha))
+                } finally {
+                    bitmap?.recycle()
+                    page?.close()
+                }
+            }
+        } catch (_: SecurityException) {
+            return emptyList()
+        } catch (_: Throwable) {
+            return emptyList()
+        } finally {
+            try {
+                renderer?.close()
+            } catch (_: Throwable) {
+            }
+            try {
+                pfd?.close()
+            } catch (_: Throwable) {
+            }
+        }
+        return result
+    }
+
+    private fun extractFirstPdfCover(docUri: Uri, coverCacheDir: File): File? {
+        val hash = sha256Prefix(docUri.toString(), 14)
+        val tempPdf = File(coverCacheDir, "tmp_$hash.pdf")
+        val outFile = File(coverCacheDir, "qc_$hash.jpg")
+        var pfd: ParcelFileDescriptor? = null
+        var renderer: PdfRenderer? = null
+        return try {
+            if (!copySafDocToFile(docUri, tempPdf)) return null
+            pfd = ParcelFileDescriptor.open(tempPdf, ParcelFileDescriptor.MODE_READ_ONLY)
+            renderer = PdfRenderer(pfd)
+            if (renderer.pageCount <= 0) return null
+            val page = renderer.openPage(0)
+            try {
+                val scale = (240f / page.width.coerceAtLeast(1)).coerceIn(0.25f, 2f)
+                val w = (page.width * scale).toInt().coerceAtLeast(1)
+                val h = (page.height * scale).toInt().coerceAtLeast(1)
+                val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                Canvas(bmp).drawColor(Color.WHITE)
+                page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                FileOutputStream(outFile).use { out ->
+                    bmp.compress(Bitmap.CompressFormat.JPEG, 82, out)
+                }
+                bmp.recycle()
+                if (outFile.exists()) outFile else null
+            } finally {
+                page.close()
+            }
+        } catch (_: Throwable) {
+            outFile.delete()
+            null
+        } finally {
+            try {
+                renderer?.close()
+            } catch (_: Throwable) {
+            }
+            try {
+                pfd?.close()
+            } catch (_: Throwable) {
+            }
+            tempPdf.delete()
+        }
+    }
+
+    private fun sha256File(file: File): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buf = ByteArray(16 * 1024)
+            while (true) {
+                val n = input.read(buf)
+                if (n <= 0) break
+                md.update(buf, 0, n)
+            }
+        }
+        return md.digest().joinToString("") { "%02x".format(Locale.US, it) }
     }
 
     private fun extractFirstImageCover(

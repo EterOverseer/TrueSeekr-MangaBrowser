@@ -83,6 +83,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.manga.ConverterSourceKind
 import com.example.manga.DeleteConfirmStage
 import com.example.manga.LibraryDirectoryEntry
 import com.example.manga.QuickConverterPreviewItem
@@ -1102,6 +1103,26 @@ private fun QuickConverterPreviewRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    val (kindLabel, kindColor) = when (item.sourceFileKind) {
+                        ConverterSourceKind.CBZ ->
+                            stringResource(R.string.qc_kind_cbz_relocate) to MaterialTheme.colorScheme.secondary
+                        ConverterSourceKind.PDF ->
+                            stringResource(R.string.qc_kind_pdf_rasterize) to MaterialTheme.colorScheme.tertiary
+                        ConverterSourceKind.ZIP ->
+                            stringResource(R.string.qc_kind_zip_convert) to MaterialTheme.colorScheme.primary
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = kindColor.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, kindColor.copy(alpha = 0.55f)),
+                    ) {
+                        Text(
+                            text = kindLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = kindColor,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                    }
                     if (item.chapterNumber != null) {
                         Surface(
                             shape = RoundedCornerShape(6.dp),

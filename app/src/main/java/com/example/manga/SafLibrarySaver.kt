@@ -1505,6 +1505,81 @@ object SafLibrarySaver {
         )
     }
 
+    suspend fun relocateValidCbzWithoutRecompress(
+        context: Context,
+        sourceDocUri: Uri,
+        sourceTempFile: File,
+        outputTreeUriString: String,
+        seriesName: String,
+        chapterNumber: String?,
+        overrideFileName: String? = null,
+        expectedPageCount: Int,
+        deleteSourceAfterVerified: Boolean = false,
+    ): SafSaveResult = withContext(Dispatchers.IO) {
+        if (!hasValidTreePermission(context, outputTreeUriString)) {
+            return@withContext SafSaveResult.MissingPermission
+        }
+        if (!sourceTempFile.exists() || sourceTempFile.length() <= 0L) {
+            return@withContext SafSaveResult.Error("Source CBZ copy is missing")
+        }
+
+        val rootTreeUri = Uri.parse(outputTreeUriString)
+        val cleanSeries = MangaMetadataUtils.sanitizeFilename(seriesName, fallback = "Manga")
+        val targetFileName = overrideFileName?.takeIf { it.isNotBlank() }
+            ?: MangaMetadataUtils.buildOptionalChapterFileName(seriesName, chapterNumber)
+        val folderDocUri = findOrCreateSubfolder(context, rootTreeUri, cleanSeries)
+            ?: return@withContext SafSaveResult.Error("Cannot create target series folder")
+
+        val existingTarget = findChildDocumentIgnoreCase(context, rootTreeUri, folderDocUri, targetFileName)
+        if (existingTarget != null) {
+            return@withContext SafSaveResult.AlreadyExists(
+                existingUri = existingTarget.first,
+                relativePath = "$cleanSeries/${existingTarget.second}",
+            )
+        }
+
+        val expectedSize = sourceTempFile.length()
+        val newUri = createCbzDocument(context, folderDocUri, targetFileName)
+            ?: return@withContext SafSaveResult.Error("Cannot create destination CBZ file")
+
+        if (!copyFileToUri(context, sourceTempFile, newUri, "w")) {
+            try {
+                DocumentsContract.deleteDocument(context.contentResolver, newUri)
+            } catch (_: Exception) {
+            }
+            return@withContext SafSaveResult.Error("Failed to copy CBZ to destination")
+        }
+
+        val actualSize = queryDocumentSize(context, newUri)
+        val deepVerified = actualSize == expectedSize &&
+            verifySafCbzFullyReadableAndDecodable(
+                context = context,
+                docUri = newUri,
+                expectedPageCount = expectedPageCount,
+                requireComicInfo = false,
+            )
+        if (!deepVerified) {
+            try {
+                DocumentsContract.deleteDocument(context.contentResolver, newUri)
+            } catch (_: Exception) {
+            }
+            return@withContext SafSaveResult.Error("Destination CBZ verification failed")
+        }
+
+        if (deleteSourceAfterVerified && newUri != sourceDocUri) {
+            try {
+                DocumentsContract.deleteDocument(context.contentResolver, sourceDocUri)
+            } catch (_: Exception) {
+            }
+        }
+
+        SafSaveResult.Success(
+            documentUri = newUri,
+            displayName = "$cleanSeries/$targetFileName",
+            verifiedSizeBytes = actualSize,
+        )
+    }
+
     suspend fun preserveFailedItemInExcluder(
         context: Context,
         excluderTreeUriString: String,
@@ -1513,6 +1588,9 @@ object SafLibrarySaver {
         sourceArchiveFileName: String?,
         recoveredImageFiles: List<File>,
         errorReason: String,
+        sourceFolderName: String = "",
+        sourceRelativePath: String = "",
+        fileTypeLabel: String = "",
     ): String? = withContext(Dispatchers.IO) {
         if (!hasValidTreePermission(context, excluderTreeUriString)) return@withContext null
         try {
@@ -1547,10 +1625,16 @@ object SafLibrarySaver {
                     sourceArchiveFileName?.ifBlank { "original.zip" } ?: "original.zip",
                     fallback = "original.zip",
                 )
+                val lowerArchive = archiveName.lowercase(java.util.Locale.US)
+                val archiveMime = when {
+                    lowerArchive.endsWith(".pdf") -> "application/pdf"
+                    lowerArchive.endsWith(".cbz") -> "application/vnd.comicbook+zip"
+                    else -> "application/zip"
+                }
                 val outArchiveUri = DocumentsContract.createDocument(
                     context.contentResolver,
                     itemFolderUri,
-                    "application/zip",
+                    archiveMime,
                     archiveName,
                 )
                 if (outArchiveUri != null) {
@@ -1605,11 +1689,32 @@ object SafLibrarySaver {
                 "failure_info.txt",
             )
             if (logUri != null) {
+                val statusLabel = if (recoveredImageFiles.isNotEmpty()) {
+                    "PARTIAL_RECOVERY"
+                } else {
+                    "FAILED"
+                }
                 val logBody = buildString {
                     appendLine("Item: $baseName")
                     appendLine("Timestamp: $ts")
                     appendLine("Reason: $errorReason")
                     appendLine("RecoveredReadableImages: ${recoveredImageFiles.size}")
+                    appendLine("RecoveryStatus: $statusLabel")
+                    if (sourceArchiveFileName != null) {
+                        appendLine("OriginalFileName: $sourceArchiveFileName")
+                    }
+                    if (sourceFolderName.isNotBlank()) {
+                        appendLine("OriginalSourceFolder: $sourceFolderName")
+                    }
+                    if (sourceRelativePath.isNotBlank()) {
+                        appendLine("OriginalRelativePath: $sourceRelativePath")
+                    }
+                    if (sourceArchiveUri != null) {
+                        appendLine("OriginalSourceUri: $sourceArchiveUri")
+                    }
+                    if (fileTypeLabel.isNotBlank()) {
+                        appendLine("FileType: $fileTypeLabel")
+                    }
                 }
                 context.contentResolver.openOutputStream(logUri, "w")?.use { out ->
                     out.write(logBody.toByteArray(Charsets.UTF_8))

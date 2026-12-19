@@ -72,6 +72,8 @@ import com.example.manga.DirectoryAccessStatus
 import com.example.manga.DirectoryHealthChecker
 import com.example.manga.DirectoryHealthSnapshot
 import com.example.manga.DirectoryMutationResult
+import com.example.manga.ExcluderViewerCoordinator
+import com.example.manga.ExcluderViewerUiState
 import com.example.manga.ImageInspector
 import com.example.manga.LibraryDirectoryEntry
 import com.example.manga.LibraryDirectoryManager
@@ -311,6 +313,15 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     )
 
     val reFixState: StateFlow<ReFixUiState> = reFixCoordinator.state
+
+    val excluderViewerCoordinator = ExcluderViewerCoordinator(
+        context = appContext,
+        scope = viewModelScope,
+        repository = repository,
+        onNotify = { msg -> _events.tryEmit(BrowserUiEvent.ShowMessage(msg)) },
+    )
+
+    val excluderViewerState: StateFlow<ExcluderViewerUiState> = excluderViewerCoordinator.state
 
     private val _longPressTarget = MutableStateFlow<WebLongPressTarget?>(null)
     val longPressTarget: StateFlow<WebLongPressTarget?> = _longPressTarget.asStateFlow()
@@ -2237,6 +2248,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         reFixCoordinator.openOrReopen()
     }
 
+    fun openExcluderViewer() {
+        excluderViewerCoordinator.openViewer()
+    }
+
     fun requestCbzReformatOutputFolderPicker() {
         pendingSafRequest = PendingSafRequest.CbzReformatOutput
         _events.tryEmit(BrowserUiEvent.LaunchSafFolderPicker)
@@ -2525,6 +2540,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         seriesEditCoordinator.cleanupAllTemp()
         cbzReformatCoordinator.cleanupAllTemp()
         reFixCoordinator.cleanupAllTemp()
+        excluderViewerCoordinator.cleanupTemp()
         libraryCoordinator.cleanupReaderTemp()
         webViews.values.forEach {
             it.stopLoading()

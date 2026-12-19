@@ -224,9 +224,11 @@ class MangaLibraryCoordinator(
                 )
             }
 
+            val cbzOnlyForSelected = selectedEntry?.defaultKind == DefaultDirectoryKind.DESTINATION
             val result = CbzLibraryScanner.scanLibrary(
                 context = context,
                 libraryTreeUriString = effectiveUri,
+                cbzOnly = cbzOnlyForSelected,
             )
             val canWrite = SafLibrarySaver.hasValidTreePermission(context, effectiveUri)
             val errorMsg = if (effectiveUri.isNotBlank() && !result.hasValidLibraryPermission) {
@@ -375,6 +377,7 @@ class MangaLibraryCoordinator(
                 val scan = CbzLibraryScanner.scanLibrary(
                     context = context,
                     libraryTreeUriString = sourceTree,
+                    cbzOnly = false,
                 )
                 val targetUri = updatedUri ?: currentSession.chapter.documentUri
                 for (group in scan.seriesGroups) {

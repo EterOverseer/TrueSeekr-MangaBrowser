@@ -3,7 +3,11 @@ package com.example.manga
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.pdf.PdfRenderer
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -18,6 +22,33 @@ import java.util.Locale
 import java.util.Properties
 import java.util.zip.ZipInputStream
 
+enum class LibraryFileType(val extension: String) {
+    CBZ("cbz"),
+    ZIP("zip"),
+    PDF("pdf"),
+    ;
+
+    companion object {
+        fun fromFileName(fileName: String): LibraryFileType? {
+            val lower = fileName.lowercase(Locale.US)
+            return when {
+                lower.endsWith(".cbz") -> CBZ
+                lower.endsWith(".zip") -> ZIP
+                lower.endsWith(".pdf") -> PDF
+                else -> null
+            }
+        }
+    }
+}
+
+enum class LibraryFileStatus {
+    READY_TO_READ,
+    AWAITING_CONVERSION,
+    VALID_CBZ,
+    NEEDS_VALIDATION,
+    FAILED,
+}
+
 data class CbzChapterItem(
     val documentUri: Uri,
     val sourceTreeUri: String,
@@ -29,7 +60,16 @@ data class CbzChapterItem(
     val coverCacheFile: File?,
     val comicInfo: ComicInfoMetadata?,
     val pageCount: Int,
+    val fileType: LibraryFileType = LibraryFileType.fromFileName(fileName) ?: LibraryFileType.CBZ,
+    val fileStatus: LibraryFileStatus = if (fileType == LibraryFileType.CBZ) {
+        LibraryFileStatus.READY_TO_READ
+    } else {
+        LibraryFileStatus.AWAITING_CONVERSION
+    },
 ) {
+    val isCbz: Boolean
+        get() = fileType == LibraryFileType.CBZ && fileName.lowercase(Locale.US).endsWith(".cbz")
+
     val resolvedChapterNumber: String?
         get() = comicInfo?.number?.trim()?.takeIf { it.isNotEmpty() }
             ?: MangaMetadataUtils.extractChapterNumberFromCbzFileName(fileName)
@@ -38,13 +78,14 @@ data class CbzChapterItem(
         get() {
             val number = resolvedChapterNumber.orEmpty()
             val chapterTitle = comicInfo?.title?.takeIf { it.isNotBlank() }
+            val stem = MangaMetadataUtils.stripArchiveExtension(fileName)
             return when {
                 number.isNotBlank() && chapterTitle != null &&
-                    !chapterTitle.equals(stripZipOrCbzExtension(fileName), ignoreCase = true) ->
+                    !chapterTitle.equals(stem, ignoreCase = true) ->
                     "ตอนที่ $number • $chapterTitle"
                 number.isNotBlank() -> "ตอนที่ $number"
                 chapterTitle != null -> chapterTitle
-                else -> stripZipOrCbzExtension(fileName)
+                else -> stem
             }
         }
 }
@@ -99,11 +140,13 @@ object CbzLibraryScanner {
     suspend fun scanLibrary(
         context: Context,
         libraryTreeUriString: String,
-    ): LibraryScanResult = scanLibraries(context, listOf(libraryTreeUriString))
+        cbzOnly: Boolean = true,
+    ): LibraryScanResult = scanLibraries(context, listOf(libraryTreeUriString), cbzOnly = cbzOnly)
 
     suspend fun scanLibraries(
         context: Context,
         treeUriStrings: List<String>,
+        cbzOnly: Boolean = true,
     ): LibraryScanResult = withContext(Dispatchers.IO) {
         val validTreeUris = treeUriStrings
             .map { it.trim() }
@@ -120,6 +163,11 @@ object CbzLibraryScanner {
         val canonicalFolderNames = linkedMapOf<String, String>()
         val seenDocUris = HashSet<String>()
 
+        fun acceptFileType(name: String): LibraryFileType? {
+            val type = LibraryFileType.fromFileName(name) ?: return null
+            return if (cbzOnly && type != LibraryFileType.CBZ) null else type
+        }
+
         for (treeUriString in validTreeUris) {
             val rootTreeUri = Uri.parse(treeUriString)
             val rootDocId = DocumentsContract.getTreeDocumentId(rootTreeUri)
@@ -129,19 +177,22 @@ object CbzLibraryScanner {
                 if (child.isDirectory) {
                     val subDocId = DocumentsContract.getDocumentId(child.uri)
                     val subChildren = queryChildren(context, rootTreeUri, subDocId)
-                    val cbzEntries = subChildren.filter {
-                        !it.isDirectory && it.displayName.lowercase(Locale.US).endsWith(".cbz")
+                    val supportedEntries = subChildren.mapNotNull { doc ->
+                        if (doc.isDirectory) return@mapNotNull null
+                        val type = acceptFileType(doc.displayName) ?: return@mapNotNull null
+                        doc to type
                     }
-                    if (cbzEntries.isNotEmpty()) {
+                    if (supportedEntries.isNotEmpty()) {
                         val seriesName = MangaMetadataUtils.normalizeSeriesDisplay(child.displayName)
                         val mergeKey = MangaMetadataUtils.normalizeSeriesKey(child.displayName)
                         canonicalFolderNames.putIfAbsent(mergeKey, seriesName)
                         val list = chaptersByMergeKey.getOrPut(mergeKey) { mutableListOf() }
-                        for (cbz in cbzEntries) {
-                            if (!seenDocUris.add(cbz.uri.toString())) continue
-                            val item = inspectCbzWithCache(
+                        for ((doc, fileType) in supportedEntries) {
+                            if (!seenDocUris.add(doc.uri.toString())) continue
+                            val item = inspectItemWithCache(
                                 context = context,
-                                doc = cbz,
+                                doc = doc,
+                                fileType = fileType,
                                 sourceTreeUri = treeUriString,
                                 seriesFolder = child.displayName,
                                 coverCacheDir = coverCacheDir,
@@ -149,14 +200,16 @@ object CbzLibraryScanner {
                             list.add(item)
                         }
                     }
-                } else if (child.displayName.lowercase(Locale.US).endsWith(".cbz")) {
+                } else {
+                    val fileType = acceptFileType(child.displayName) ?: continue
                     if (!seenDocUris.add(child.uri.toString())) continue
                     val mergeKey = ROOT_FOLDER_KEY
                     canonicalFolderNames.putIfAbsent(mergeKey, ROOT_FOLDER_KEY)
                     val list = chaptersByMergeKey.getOrPut(mergeKey) { mutableListOf() }
-                    val item = inspectCbzWithCache(
+                    val item = inspectItemWithCache(
                         context = context,
                         doc = child,
+                        fileType = fileType,
                         sourceTreeUri = treeUriString,
                         seriesFolder = ROOT_FOLDER_KEY,
                         coverCacheDir = coverCacheDir,
@@ -215,6 +268,10 @@ object CbzLibraryScanner {
         // Clear previous temporary reader sessions so only active cache exists
         cacheBaseDir.listFiles()?.forEach { it.deleteRecursively() }
         val sessionDir = File(cacheBaseDir, "ch_${System.currentTimeMillis()}").apply { mkdirs() }
+
+        if (chapter.fileType == LibraryFileType.PDF) {
+            return@withContext openPdfForReading(context, chapter, sessionDir)
+        }
 
         var comicInfo: ComicInfoMetadata? = null
         val pageEntries = mutableListOf<Pair<String, File>>()
@@ -310,6 +367,95 @@ object CbzLibraryScanner {
             rightToLeft = rtl,
             sessionDir = sessionDir,
         )
+    }
+
+    private fun openPdfForReading(
+        context: Context,
+        chapter: CbzChapterItem,
+        sessionDir: File,
+    ): OpenedCbzSession {
+        val tempPdf = File(sessionDir, "source.pdf")
+        var pfd: ParcelFileDescriptor? = null
+        var renderer: PdfRenderer? = null
+        try {
+            context.contentResolver.openInputStream(chapter.documentUri)?.use { input ->
+                BufferedOutputStream(FileOutputStream(tempPdf)).use { out ->
+                    val buf = ByteArray(16 * 1024)
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n <= 0) break
+                        out.write(buf, 0, n)
+                    }
+                    out.flush()
+                }
+            } ?: throw IllegalStateException("Cannot open PDF file from library")
+
+            pfd = ParcelFileDescriptor.open(tempPdf, ParcelFileDescriptor.MODE_READ_ONLY)
+            renderer = PdfRenderer(pfd)
+            val totalPages = renderer.pageCount
+            if (totalPages <= 0) {
+                throw IllegalStateException("ไม่พบหน้าในไฟล์ PDF นี้")
+            }
+
+            val pages = mutableListOf<ReaderPageItem>()
+            for (idx in 0 until totalPages) {
+                var page: PdfRenderer.Page? = null
+                var bitmap: Bitmap? = null
+                try {
+                    page = renderer.openPage(idx)
+                    val maxDim = 2048f
+                    val rawW = (page.width * 2f).coerceAtLeast(1f)
+                    val rawH = (page.height * 2f).coerceAtLeast(1f)
+                    val scale = minOf(1f, maxDim / maxOf(rawW, rawH))
+                    val w = (rawW * scale).toInt().coerceAtLeast(1)
+                    val h = (rawH * scale).toInt().coerceAtLeast(1)
+                    bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                    Canvas(bitmap).drawColor(Color.WHITE)
+                    page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+
+                    val pageFile = File(sessionDir, String.format(Locale.US, "pdf_p_%04d.png", idx + 1))
+                    FileOutputStream(pageFile).use { out ->
+                        bitmap.compress(Bitmap.CompressFormat.PNG, 95, out)
+                    }
+                    pages.add(
+                        ReaderPageItem(
+                            index = idx,
+                            entryName = String.format(Locale.US, "page_%04d.png", idx + 1),
+                            file = pageFile,
+                            width = w,
+                            height = h,
+                        ),
+                    )
+                } finally {
+                    bitmap?.recycle()
+                    page?.close()
+                }
+            }
+
+            return OpenedCbzSession(
+                chapter = chapter,
+                comicInfo = chapter.comicInfo,
+                pages = pages,
+                rightToLeft = false,
+                sessionDir = sessionDir,
+            )
+        } catch (se: SecurityException) {
+            sessionDir.deleteRecursively()
+            throw IllegalStateException("ไฟล์ PDF นี้ถูกเข้ารหัสหรือไม่สามารถอ่านได้", se)
+        } catch (e: Exception) {
+            sessionDir.deleteRecursively()
+            throw IllegalStateException(e.message ?: "ไม่สามารถเปิดไฟล์ PDF นี้ได้", e)
+        } finally {
+            try {
+                renderer?.close()
+            } catch (_: Throwable) {
+            }
+            try {
+                pfd?.close()
+            } catch (_: Throwable) {
+            }
+            tempPdf.delete()
+        }
     }
 
     suspend fun extractCbzForEdit(
@@ -481,9 +627,10 @@ object CbzLibraryScanner {
         return result
     }
 
-    private fun inspectCbzWithCache(
+    private fun inspectItemWithCache(
         context: Context,
         doc: SafDocEntry,
+        fileType: LibraryFileType,
         sourceTreeUri: String,
         seriesFolder: String,
         coverCacheDir: File,
@@ -497,6 +644,8 @@ object CbzLibraryScanner {
         if (metaFile.exists()) {
             val cached = readMetaCache(metaFile)
             if (cached != null) {
+                val (cachedMeta, cachedPages, cachedStatus) = cached
+                val resolvedStatus = cachedStatus ?: resolveStatus(fileType, cachedMeta, cachedPages)
                 return CbzChapterItem(
                     documentUri = doc.uri,
                     sourceTreeUri = sourceTreeUri,
@@ -506,8 +655,10 @@ object CbzLibraryScanner {
                     sizeBytes = doc.sizeBytes,
                     lastModifiedMs = doc.lastModifiedMs,
                     coverCacheFile = if (coverFile.exists()) coverFile else null,
-                    comicInfo = cached.first,
-                    pageCount = cached.second,
+                    comicInfo = cachedMeta,
+                    pageCount = cachedPages,
+                    fileType = fileType,
+                    fileStatus = resolvedStatus,
                 )
             }
         }
@@ -517,10 +668,23 @@ object CbzLibraryScanner {
             if (f.name.startsWith(uriHash)) f.delete()
         }
 
+        if (fileType == LibraryFileType.PDF) {
+            return inspectPdfWithCache(
+                context = context,
+                doc = doc,
+                sourceTreeUri = sourceTreeUri,
+                seriesFolder = seriesFolder,
+                chapterKey = chapterKey,
+                coverFile = coverFile,
+                metaFile = metaFile,
+            )
+        }
+
         var comicInfo: ComicInfoMetadata? = null
         var firstImageEntryName: String? = null
         var firstImageBytes: ByteArray? = null
         var imageCount = 0
+        var archiveError = false
 
         try {
             context.contentResolver.openInputStream(doc.uri)?.use { rawIn ->
@@ -584,9 +748,9 @@ object CbzLibraryScanner {
                         zipIn.closeEntry()
                     }
                 }
-            }
+            } ?: run { archiveError = true }
         } catch (_: Exception) {
-            // Leave metadata empty if CBZ couldn't be scanned cleanly
+            archiveError = true
         }
 
         if (firstImageBytes != null) {
@@ -594,7 +758,13 @@ object CbzLibraryScanner {
         }
 
         val resolvedPageCount = imageCount.takeIf { it > 0 } ?: (comicInfo?.pageCount ?: 0)
-        writeMetaCache(metaFile, comicInfo, resolvedPageCount)
+        val status = when {
+            archiveError || resolvedPageCount <= 0 -> LibraryFileStatus.FAILED
+            fileType == LibraryFileType.ZIP -> LibraryFileStatus.AWAITING_CONVERSION
+            comicInfo != null -> LibraryFileStatus.READY_TO_READ
+            else -> LibraryFileStatus.NEEDS_VALIDATION
+        }
+        writeMetaCache(metaFile, comicInfo, resolvedPageCount, status)
 
         return CbzChapterItem(
             documentUri = doc.uri,
@@ -607,7 +777,107 @@ object CbzLibraryScanner {
             coverCacheFile = if (coverFile.exists()) coverFile else null,
             comicInfo = comicInfo,
             pageCount = resolvedPageCount,
+            fileType = fileType,
+            fileStatus = status,
         )
+    }
+
+    private fun inspectPdfWithCache(
+        context: Context,
+        doc: SafDocEntry,
+        sourceTreeUri: String,
+        seriesFolder: String,
+        chapterKey: String,
+        coverFile: File,
+        metaFile: File,
+    ): CbzChapterItem {
+        var pageCount = 0
+        var pdfFailed = false
+        val tempPdf = File(coverFile.parentFile ?: context.cacheDir, "tmp_${coverFile.nameWithoutExtension}.pdf")
+        var pfd: ParcelFileDescriptor? = null
+        var renderer: PdfRenderer? = null
+        try {
+            context.contentResolver.openInputStream(doc.uri)?.use { input ->
+                BufferedOutputStream(FileOutputStream(tempPdf)).use { out ->
+                    val buf = ByteArray(16 * 1024)
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n <= 0) break
+                        out.write(buf, 0, n)
+                    }
+                    out.flush()
+                }
+            } ?: run { pdfFailed = true }
+
+            if (!pdfFailed && tempPdf.exists() && tempPdf.length() > 0L) {
+                pfd = ParcelFileDescriptor.open(tempPdf, ParcelFileDescriptor.MODE_READ_ONLY)
+                renderer = PdfRenderer(pfd)
+                pageCount = renderer.pageCount
+                if (pageCount > 0) {
+                    val page = renderer.openPage(0)
+                    try {
+                        val scale = (300f / page.width.coerceAtLeast(1)).coerceIn(0.25f, 2f)
+                        val w = (page.width * scale).toInt().coerceAtLeast(1)
+                        val h = (page.height * scale).toInt().coerceAtLeast(1)
+                        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                        Canvas(bmp).drawColor(Color.WHITE)
+                        page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        FileOutputStream(coverFile).use { out ->
+                            bmp.compress(Bitmap.CompressFormat.JPEG, 82, out)
+                        }
+                        bmp.recycle()
+                    } finally {
+                        page.close()
+                    }
+                } else {
+                    pdfFailed = true
+                }
+            } else {
+                pdfFailed = true
+            }
+        } catch (_: Throwable) {
+            pdfFailed = true
+            coverFile.delete()
+        } finally {
+            try {
+                renderer?.close()
+            } catch (_: Throwable) {
+            }
+            try {
+                pfd?.close()
+            } catch (_: Throwable) {
+            }
+            tempPdf.delete()
+        }
+
+        val status = if (pdfFailed) LibraryFileStatus.FAILED else LibraryFileStatus.AWAITING_CONVERSION
+        writeMetaCache(metaFile, null, pageCount, status)
+        return CbzChapterItem(
+            documentUri = doc.uri,
+            sourceTreeUri = sourceTreeUri,
+            seriesFolder = seriesFolder,
+            fileName = doc.displayName,
+            chapterKey = chapterKey,
+            sizeBytes = doc.sizeBytes,
+            lastModifiedMs = doc.lastModifiedMs,
+            coverCacheFile = if (coverFile.exists()) coverFile else null,
+            comicInfo = null,
+            pageCount = pageCount,
+            fileType = LibraryFileType.PDF,
+            fileStatus = status,
+        )
+    }
+
+    private fun resolveStatus(
+        fileType: LibraryFileType,
+        meta: ComicInfoMetadata?,
+        pageCount: Int,
+    ): LibraryFileStatus = when {
+        pageCount <= 0 -> LibraryFileStatus.FAILED
+        fileType == LibraryFileType.ZIP || fileType == LibraryFileType.PDF ->
+            LibraryFileStatus.AWAITING_CONVERSION
+        meta != null -> LibraryFileStatus.READY_TO_READ
+        else -> LibraryFileStatus.NEEDS_VALIDATION
     }
 
     private fun saveSampledCover(rawBytes: ByteArray, destFile: File, targetWidth: Int) {
@@ -631,10 +901,16 @@ object CbzLibraryScanner {
         }
     }
 
-    private fun writeMetaCache(file: File, meta: ComicInfoMetadata?, pageCount: Int) {
+    private fun writeMetaCache(
+        file: File,
+        meta: ComicInfoMetadata?,
+        pageCount: Int,
+        status: LibraryFileStatus,
+    ) {
         try {
             val props = Properties()
             props["pageCount"] = pageCount.toString()
+            props["status"] = status.name
             if (meta != null) {
                 props["hasMeta"] = "1"
                 props["series"] = meta.series
@@ -657,11 +933,14 @@ object CbzLibraryScanner {
         }
     }
 
-    private fun readMetaCache(file: File): Pair<ComicInfoMetadata?, Int>? {
+    private fun readMetaCache(file: File): Triple<ComicInfoMetadata?, Int, LibraryFileStatus?>? {
         return try {
             val props = Properties()
             file.inputStream().use { props.load(it) }
             val pageCount = props.getProperty("pageCount")?.toIntOrNull() ?: 0
+            val status = props.getProperty("status")?.let { raw ->
+                LibraryFileStatus.entries.firstOrNull { it.name == raw }
+            }
             val hasMeta = props.getProperty("hasMeta") == "1"
             val meta = if (hasMeta) {
                 ComicInfoMetadata(
@@ -682,7 +961,7 @@ object CbzLibraryScanner {
             } else {
                 null
             }
-            meta to pageCount
+            Triple(meta, pageCount, status)
         } catch (_: Exception) {
             null
         }

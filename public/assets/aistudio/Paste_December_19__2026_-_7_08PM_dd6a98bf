@@ -1,0 +1,966 @@
+# TrueSeekr Browser – Manga Library & CBZ Workflow Refinement
+## Existing Project Modification – Final Implementation Specification
+
+# CRITICAL INSTRUCTIONS
+
+This is an EXISTING Android application with an existing codebase and existing Manga Library, Reader, Converter, Directory Management, Design Settings, and Backup/Restore systems.
+
+Continue developing the CURRENT project.
+
+DO NOT:
+- Create a new application.
+- Create a replacement project.
+- Rebuild existing features from scratch unnecessarily.
+- Replace working implementations with mock functionality.
+- Remove existing functionality without a verified reason.
+- Create duplicate Converter, Directory Management, or Backup systems.
+
+Before implementation, inspect the existing source code and identify:
+- Manga Library file discovery and display logic.
+- Manga Reader and supported archive formats.
+- Quick CBZ Converter.
+- Re-Formatted.
+- Re-Fix.
+- Excluder Manga handling.
+- ComicInfo.xml Editor.
+- Directory management and SAF permissions.
+- Custom Design and Bar height settings.
+- Import/Export and Backup/Restore architecture.
+
+Implement the changes below by extending and correcting the existing application.
+
+Preserve the existing package name, application ID, database, architecture, navigation, and user data.
+
+---
+
+# 1. DIRECTORY ROLES AND FILE FILTERING
+
+The application has three important system directories.
+
+## 1.1 MangaFolder – Main Staging / Download Folder
+
+MangaFolder is the user's main download and staging area.
+
+Most downloaded manga files will initially be stored here before being converted into CBZ.
+
+Supported formats for MangaFolder browsing and reading:
+
+- ZIP
+- PDF
+- CBZ
+
+Requirements:
+- Display supported ZIP, PDF, and CBZ files in Manga Library.
+- Allow opening and reading supported files using the existing Reader architecture.
+- Preserve existing file ordering and display metadata.
+- Allow users to open files without requiring conversion first.
+- Make ZIP files discoverable by Quick CBZ Converter.
+- Make PDF files discoverable by Quick CBZ Converter.
+- Make existing CBZ files discoverable by Quick CBZ Converter for validation and relocation.
+
+MangaFolder is a staging area, not the final CBZ output directory.
+
+**MangaFolder must never be removable or unlockable by the user.**
+
+Do not silently ignore ZIP or PDF files inside MangaFolder.
+
+## 1.2 CBZ Converter Path – Final CBZ Destination
+
+Rename the existing setting:
+
+"โฟลเดอร์ปลายทาง Converter"
+
+To:
+
+**CBZ Converter Path**
+
+This is the fixed destination for:
+- Successfully converted CBZ files.
+- Successfully relocated existing CBZ files.
+- Successfully recovered CBZ files from Re-Fix.
+
+Strict file filtering:
+
+**Only `.cbz` files are valid in CBZ Converter Path.**
+
+All operations that inspect the contents of this destination must ignore non-CBZ files.
+
+Do not:
+- Display unrelated files as manga items.
+- Attempt to convert unrelated files in this directory.
+- Attempt to process non-CBZ files using Re-Formatted.
+- Silently delete unrelated files.
+
+CBZ Converter Path is permanently protected.
+
+It must NEVER be removable or unlockable by the user.
+
+## 1.3 Excluder Manga – Recovery Storage
+
+Add or retain the Settings entry:
+
+**Excluder Manga**
+
+Purpose:
+- Store failed conversion items.
+- Store corrupted or unreadable source archives.
+- Store partially recovered image data.
+- Store recoverable extracted contents.
+- Provide the source data for Re-Fix.
+
+Excluder Manga must be configured before Quick CBZ Converter and Re-Fix can be enabled.
+
+If it has no valid configured path:
+- Disable Quick CBZ Converter.
+- Disable Re-Fix.
+- Display disabled/greyed-out menu entries.
+- Explain that Excluder Manga must be configured in Settings.
+
+Never silently use another directory as a replacement.
+
+---
+
+# 2. FILE FORMAT RULES – GLOBAL BEHAVIOR
+
+Apply consistent file-type rules throughout the application.
+
+| Directory | Supported browsing / processing |
+|---|---|
+| MangaFolder | ZIP, PDF, CBZ |
+| CBZ Converter Path | CBZ only |
+| Excluder Manga | Recoverable source content and supported images |
+| Other Source Folders | All formats already supported by the existing application |
+
+Other Source Folders must retain their existing supported-format behavior. Do not invent support for arbitrary formats that the current Reader or Converter cannot actually handle.
+
+Use the correct operation based on file type.
+
+### ZIP
+- Can be displayed and opened in MangaFolder.
+- Can be read using the existing Reader if supported.
+- Can be converted into CBZ through Quick CBZ Converter.
+
+### PDF
+- Can be displayed and opened in MangaFolder.
+- Can be read using the existing PDF-capable Reader.
+- Can be rasterized into images and converted into CBZ through Quick CBZ Converter.
+
+### CBZ
+- Can be opened and read.
+- Can be validated.
+- Can be relocated to CBZ Converter Path.
+- Can be edited using ComicInfo.xml Editor regardless of its current directory.
+
+### Unsupported or Unreadable Files
+- Do not pretend that changing a file extension makes it valid.
+- Report unsupported formats appropriately.
+- Preserve source files unless explicit safe cleanup rules have been satisfied.
+
+---
+
+# 3. MANGA LIBRARY TOOLBAR
+
+Modify the existing Manga Library toolbar.
+
+Requirements:
+- Remove the Folder icon located to the left of Refresh.
+- Keep the existing Refresh button.
+- Keep the three-dot vertical overflow button in the top-right corner.
+
+Clear all existing entries from the three-dot menu.
+
+Replace them with exactly these four actions:
+
+1. Re-Formatted
+2. Quick CBZ Converter
+3. Re-Fix
+4. Excluder Manga Viewer
+
+Do not leave old menu entries.
+
+Do not duplicate these actions elsewhere.
+
+Keep the existing application theme and visual conventions.
+
+---
+
+# 4. QUICK CBZ CONVERTER – UPDATED WORKFLOW
+
+Quick CBZ Converter must support MangaFolder automatically as the primary staging source.
+
+## 4.1 Automatic Source Registration
+
+When opening Quick CBZ Converter:
+
+- MangaFolder must automatically be included as a default Source Folder.
+- Users should not need to add MangaFolder manually.
+- Other previously registered Source Folders should remain available.
+- Users can select multiple source folders.
+- Users can drag registered folders into the conversion queue.
+- Provide a normal tap-to-add alternative for devices where drag-and-drop is inconvenient.
+
+Users can continue adding and removing custom Source Folder entries through the existing directory management interface.
+
+## 4.2 Recursive Discovery
+
+Scan all selected source folders recursively.
+
+Do not stop at the first directory level.
+
+Discover eligible files at every nested level.
+
+Support:
+- ZIP.
+- PDF.
+- CBZ.
+
+Other Source Folders may use additional formats only when already supported by the existing Converter implementation.
+
+Prevent duplicate discovery when selected folders overlap.
+
+Do not process the same source item concurrently in multiple jobs.
+
+## 4.3 Special Handling for Existing CBZ Files
+
+IMPORTANT:
+
+When the Converter finds an existing CBZ file in MangaFolder or another Source Folder:
+
+**Do not convert or recompress it again unnecessarily.**
+
+Instead:
+
+1. Validate the source CBZ.
+2. Validate its ZIP structure.
+3. Test whether supported image entries can be read.
+4. Copy it to a temporary file in CBZ Converter Path.
+5. Validate the destination copy.
+6. Finalize the destination file.
+7. Remove the source only after the destination is verified and only under the applicable move/cleanup rules.
+
+This is a relocation operation, not a conversion operation.
+
+If validation fails:
+- Do not relocate it as a successful CBZ.
+- Preserve or move it to Excluder Manga for recovery.
+- Report the failure.
+
+Never silently overwrite an existing destination CBZ.
+
+Use safe filename conflict resolution, such as a unique filename or an explicit conflict prompt.
+
+## 4.4 ZIP Conversion
+
+For ZIP source files:
+
+1. Inspect archive structure.
+2. Validate readability.
+3. Extract supported manga images.
+4. Preserve or establish page ordering.
+5. Create CBZ using ZIP-compatible archive structure.
+6. Write to a temporary output file.
+7. Validate ZIP integrity.
+8. Verify image entries can be decoded.
+9. Move the verified result to CBZ Converter Path.
+
+Never load all images into memory simultaneously.
+
+Use streaming extraction and archive creation.
+
+## 4.5 PDF Conversion
+
+For PDF source files:
+
+1. Verify the document is accessible and readable.
+2. Render pages into images.
+3. Preserve the original page order.
+4. Create a CBZ containing the rendered image pages.
+5. Verify the generated CBZ.
+6. Place the verified output in CBZ Converter Path.
+
+Never simply rename a PDF file to `.cbz`.
+
+Handle corrupt, encrypted, or unreadable PDFs gracefully.
+
+## 4.6 Failed Items
+
+If conversion or validation fails:
+- Preserve the original source.
+- Store failed items or recoverable extracted contents in Excluder Manga.
+- Record the failure reason.
+- Continue processing other items.
+- Do not abort the entire queue because one file failed.
+
+Preserve enough metadata for Re-Fix and Excluder Manga Viewer to identify the original source.
+
+---
+
+# 5. DELETE AFTER CONVERTED – EXISTING SAFETY REQUIREMENTS
+
+Keep Delete After Converted disabled by default.
+
+Before enabling destructive cleanup:
+1. User checks Delete After Converted.
+2. User presses Approve.
+3. Show confirmation dialog #1.
+4. Show confirmation dialog #2.
+5. Show confirmation dialog #3.
+
+The three confirmations must be separate explicit actions.
+
+Only after all three confirmations may the current job perform approved source deletion.
+
+A file can only be deleted when:
+- Its conversion or relocation completed successfully.
+- The destination exists.
+- The destination passes validation.
+- The destination contents can actually be read.
+- The source-to-destination relationship is known.
+
+Failed, unprocessed, or unreadable sources must never be deleted.
+
+For partial successes in a folder:
+- Delete only individual successfully processed source files if explicitly approved.
+- Do not delete unrelated or failed files.
+- Do not delete the entire source folder indiscriminately.
+
+Never delete MangaFolder, CBZ Converter Path, or Excluder Manga.
+
+---
+
+# 6. CONVERSION QUEUE AND BACKGROUND PROCESSING
+
+Upgrade the existing queue and background service.
+
+Requirements:
+- Multiple source folders.
+- Recursive scanning.
+- Duplicate-job prevention.
+- Per-file status.
+- Per-folder status.
+- Overall progress bar.
+- Current filename.
+- Success count.
+- Failed count.
+- Skipped count.
+- Cancellation where safe.
+- Recoverable job state after interruptions where supported.
+- Notification support where appropriate.
+
+Use the existing background infrastructure if suitable. Otherwise, extend it with an appropriate Android persistent background-work solution.
+
+Do not run large archive operations on the UI thread.
+
+Use temporary output and atomic finalization wherever possible.
+
+If a job stops unexpectedly:
+- Preserve source data.
+- Preserve completed validated output.
+- Avoid exposing incomplete CBZ files.
+- Allow safe resumption or retry.
+
+---
+
+# 7. RE-FORMATTED
+
+Keep Re-Formatted as a separate operation.
+
+It must inspect files inside:
+
+**CBZ Converter Path**
+
+Strictly:
+- Read `.cbz` files only.
+- Ignore all non-CBZ files.
+- Validate archive integrity.
+- Validate supported image entries.
+- Report success and failure.
+- Preserve existing Re-Formatted functionality wherever possible.
+
+Do not treat it as Quick CBZ Converter.
+
+---
+
+# 8. RE-FIX – AUTOMATIC BATCH RECOVERY
+
+Re-Fix processes recoverable content inside Excluder Manga.
+
+## 8.1 Recursive Discovery and Grouping
+
+Scan Excluder Manga recursively.
+
+The grouping rule is:
+
+**ONE TOP-LEVEL FOLDER = ONE OUTPUT CBZ**
+
+Example:
+
+Excluder Manga/
+- 001/
+  - 001.png
+  - 002.jpg
+  - Chapter A/
+    - 003.webp
+- 002/
+  - 001.jpg
+  - 002.jpg
+- 003/
+  - 001.webp
+  - 002.webp
+
+Expected result:
+
+- 001/ → 001.cbz
+- 002/ → 002.cbz
+- 003/ → 003.cbz
+
+Include all supported images from nested descendant folders belonging to that same top-level folder.
+
+Never mix content from different top-level folders.
+
+## 8.2 Supported Recovery Formats
+
+- PNG
+- JPG
+- JPEG
+- WEBP
+- PDF
+
+PDF pages must be rasterized into images before inclusion in CBZ.
+
+Detect corrupted and unreadable images.
+
+Do not rename unsupported documents and pretend that they are valid images.
+
+## 8.3 Image Ordering
+
+Use natural filename sorting.
+
+Correct:
+1.png
+2.png
+3.png
+10.png
+11.png
+
+Avoid alphabetical ordering that incorrectly places 10 before 2.
+
+Preserve reliable original ordering metadata where available.
+
+Avoid duplicate image entries.
+
+## 8.4 Automatic Batch Execution
+
+The user presses Re-Fix once.
+
+The system automatically:
+1. Scans Excluder Manga.
+2. Discovers top-level source groups.
+3. Searches nested folders.
+4. Identifies supported readable images.
+5. Rasterizes supported PDF pages.
+6. Orders images.
+7. Builds one CBZ per top-level folder.
+8. Writes temporary outputs.
+9. Validates ZIP integrity.
+10. Tests that image entries can be decoded.
+11. Moves verified results to CBZ Converter Path.
+
+A failure in one folder must not stop processing of other folders.
+
+## 8.5 Source Cleanup
+
+After the batch, display per-folder results.
+
+Allow users to optionally select:
+
+**Delete source folders whose CBZ was successfully recovered.**
+
+Default: OFF.
+
+Only delete a source group if:
+- Its output CBZ passed verification.
+- All relevant source content was processed successfully.
+- No unreadable or unprocessed source content would be lost.
+- The user explicitly approved deletion.
+
+Failed groups must remain untouched.
+
+Never delete Excluder Manga itself.
+
+If no readable content is found:
+- Show a red warning.
+- Explain why recovery failed.
+- Indicate that the folder can be considered for manual deletion.
+- Never delete automatically.
+
+---
+
+# 9. EXCLUDER MANGA VIEWER – NEW FEATURE
+
+Add a dedicated Excluder Manga Viewer accessible through:
+
+Manga Library → Three-dot Menu → Excluder Manga Viewer
+
+Purpose:
+
+Allow users to inspect exactly what the Converter or recovery workflow placed into Excluder Manga.
+
+## 9.1 File Browser
+
+Display all Excluder Manga content recursively.
+
+Provide:
+- Folder navigation.
+- Filename.
+- File extension.
+- File size.
+- Modified/created date when available.
+- Original source information.
+- Failure reason.
+- Recovery status.
+- Recoverable image count.
+
+Allow users to open supported files and preview readable manga images.
+
+## 9.2 Status Classification
+
+Provide filters:
+
+- All
+- Recoverable
+- Failed
+- Partial Recovery
+- Ready for Re-Fix
+
+The status must be based on actual file inspection and recorded processing information.
+
+Do not invent status values.
+
+## 9.3 File Details
+
+When a user opens a file or folder, display:
+- Source filename.
+- Original source location information.
+- Detected file type.
+- Readability status.
+- Recovery information.
+- Reason it was sent to Excluder Manga.
+- Available recovery actions.
+
+Where possible, retain metadata linking the failed archive to its extracted files.
+
+## 9.4 User Actions
+
+Provide appropriate actions:
+- Preview.
+- Open.
+- Run Re-Fix.
+- Inspect details.
+- Delete with explicit confirmation.
+
+Do not automatically delete files when opening the Viewer.
+
+Do not automatically delete failed or unreadable files.
+
+The Viewer must remain a safe inspection interface.
+
+---
+
+# 10. COMICINFO.XML EDITOR – ALL CBZ FILES
+
+This is an explicit requirement.
+
+The existing ComicInfo.xml Editor must work with CBZ files in EVERY accessible folder.
+
+It is NOT restricted to CBZ Converter Path.
+
+Examples:
+- MangaFolder/Chapter.cbz
+- CBZ Converter Path/Chapter.cbz
+- Source Folder/Chapter.cbz
+- Excluder Manga/Chapter.cbz
+
+All valid CBZ files must be eligible for editing.
+
+## 10.1 File-Type Restriction
+
+The edit pencil button must only be available for CBZ files.
+
+For ZIP, PDF, and other non-CBZ formats:
+- Hide the ComicInfo.xml edit action or disable it.
+- Do not allow ComicInfo.xml editing on these files.
+
+Do not infer that a file is CBZ merely from its display label.
+
+Inspect the actual extension and archive format.
+
+## 10.2 Create ComicInfo.xml When Missing
+
+**CRITICAL REQUIREMENT: If a valid CBZ does not contain ComicInfo.xml, the Editor must still work.**
+
+When opening the Editor:
+- Inspect the CBZ archive.
+- Look for an existing ComicInfo.xml.
+- If present, load its metadata.
+- If absent, open the editor with a new empty/default metadata model.
+
+Allow users to enter metadata and save it.
+
+When saving a CBZ without an existing ComicInfo.xml:
+- Create a valid ComicInfo.xml.
+- Insert it into the CBZ archive.
+- Preserve all existing image files.
+- Preserve image ordering.
+- Preserve unrelated archive entries.
+- Do not corrupt the CBZ.
+
+Do not create the XML merely because the user opened the editor and then cancelled.
+
+Create it when the user explicitly saves.
+
+## 10.3 Existing ComicInfo.xml
+
+When ComicInfo.xml already exists:
+- Load existing values.
+- Allow editing.
+- Save updated metadata.
+- Preserve supported existing fields that the editor does not directly expose where possible.
+
+Use proper XML serialization and escaping.
+
+Validate generated XML.
+
+Follow the applicable ComicInfo XML schema conventions and avoid invalid field structures.
+
+## 10.4 Safe Archive Update
+
+When modifying a CBZ:
+1. Preserve the original file.
+2. Build a temporary updated archive.
+3. Replace or insert ComicInfo.xml.
+4. Preserve image contents and ordering.
+5. Validate ZIP integrity.
+6. Test image readability.
+7. Finalize replacement only after verification.
+
+If saving fails, keep the original CBZ untouched.
+
+Handle duplicate or incorrectly named ComicInfo.xml entries safely.
+
+Never silently lose manga images or unrelated metadata.
+
+---
+
+# 11. MANGA LIBRARY FILE STATUS
+
+Improve visual file status information where appropriate.
+
+Example states:
+- Ready to Read.
+- Awaiting Conversion.
+- Valid CBZ.
+- Needs Re-Formatted.
+- Failed.
+- Recoverable.
+- Partial Recovery.
+
+Examples:
+
+MangaFolder:
+- Chapter 001.zip – Awaiting Conversion.
+- Chapter 002.pdf – Awaiting Conversion.
+- Chapter 003.cbz – Ready to Read.
+- Chapter 004.cbz – Needs Validation.
+
+These states must reflect real processing and validation results.
+
+Avoid hardcoded or misleading status indicators.
+
+---
+
+# 12. DIRECTORY MANAGEMENT – PROTECTION AND LOCKING
+
+Preserve and verify existing directory protections.
+
+### MangaFolder
+- Permanent system directory.
+- Cannot be deleted.
+- Cannot be unlocked.
+- Used for staging and downloads.
+
+### CBZ Converter Path
+- Permanent system directory.
+- Cannot be deleted.
+- Cannot be unlocked.
+- Stores final verified CBZ files only.
+
+### Excluder Manga
+- Required recovery directory.
+- Configurable.
+- Must not be deleted while it contains recoverable content or active jobs without appropriate warnings and safeguards.
+
+### Custom Source Folders
+- Support Add (+).
+- Support Remove (-).
+- Support Edit (pencil).
+- Support Lock / Unlock.
+
+Locked folders cannot be removed until explicitly unlocked.
+
+Folder lock is an application configuration protection, not a filesystem permission change.
+
+Removing a folder entry must never automatically delete its real files.
+
+---
+
+# 13. FIRST-LAUNCH SETUP AND ANDROID PERMISSIONS
+
+Preserve the existing first-launch setup flow and extend it as necessary.
+
+Before entering the main application for a fresh installation, configure:
+
+1. MangaFolder.
+2. CBZ Converter Path.
+3. Excluder Manga.
+
+Use Android Storage Access Framework folder pickers.
+
+Explain each folder's purpose.
+
+Persist valid URI permissions.
+
+Validate required read/write access.
+
+Display:
+- Configured.
+- Access Granted.
+- Access Missing.
+- Needs Reconnection.
+
+Do not request broad storage permissions unnecessarily.
+
+Prefer SAF over MANAGE_EXTERNAL_STORAGE.
+
+Request notification permissions only where needed and explain their purpose.
+
+If existing folder permissions become invalid:
+- Detect the issue.
+- Ask the user to reconnect the folder.
+- Do not silently change the configured path.
+
+Do not crash or block unrelated features because one folder is unavailable.
+
+---
+
+# 14. DESIGN – EXISTING BAR HEIGHT CUSTOMIZATION
+
+Preserve the previously implemented Custom Design height-adjustment system.
+
+IMPORTANT:
+
+Adjust existing Bar components only.
+
+Do not create a new HighThickness Bar or any separate Thickness Bar.
+
+Support independent height adjustment for existing:
+- Tab Bar.
+- URL Bar.
+- Menu Bar.
+- Other existing Bar components.
+
+Requirements:
+- Slider.
+- dp units.
+- Live Preview.
+- Persistent settings.
+- Reset to Default.
+- Full-screen width remains unchanged.
+- Future Bar components can register their height preference through the existing reusable mechanism.
+
+Ensure all Bar height settings are included in Backup/Restore.
+
+---
+
+# 15. COMPLETE BACKUP / RESTORE – PERMANENT DEVELOPMENT RULE
+
+Preserve and extend the existing JSON-based ZIP Backup/Restore architecture.
+
+Include:
+- History.
+- Tabs.
+- Groups.
+- Bookmarks.
+- Reading progress.
+- MangaFolder configuration.
+- CBZ Converter Path configuration.
+- Excluder Manga configuration.
+- Custom Source Folders.
+- Folder locks.
+- Directory display names.
+- Directory URI references.
+- All supported Design settings.
+- All Layout settings.
+- Existing Bar heights.
+- ComicInfo-related user preferences if any.
+- Converter settings.
+- Recovery settings.
+- All other persistent non-sensitive settings.
+
+Never export:
+- Passwords.
+- Saved credentials.
+- Authentication tokens.
+- Cookies.
+- Refresh tokens.
+- API secrets.
+- Private keys.
+- TOTP or recovery credentials.
+
+Use an explicit allowlist.
+
+Preserve ZIP container, versioned JSON, checksum validation, and migration support.
+
+Directory URI permissions must be validated and reconnected through SAF when necessary.
+
+## Permanent Future Development Rule
+
+Whenever a future feature adds or modifies a persistent setting, Design property, Layout property, Bar height, Directory configuration, Converter preference, or other user-configurable data:
+
+It MUST automatically be integrated into the centralized Export/Import registry.
+
+The feature is not complete until:
+- Export support is implemented.
+- Import support is implemented.
+- Default values exist.
+- Backward compatibility is handled.
+- Input validation exists.
+- Backup/Restore tests pass.
+
+Document this rule in the project's permanent development documentation.
+
+Do not rely on developers remembering to manually add new settings to unrelated export locations.
+
+---
+
+# 16. TESTING AND ACCEPTANCE CRITERIA
+
+Run existing tests and add relevant new tests.
+
+## MangaFolder
+- ZIP is displayed and opened correctly.
+- PDF is displayed and opened correctly.
+- CBZ is displayed and opened correctly.
+- ZIP and PDF can enter conversion workflow.
+- Valid CBZ can be relocated without unnecessary conversion.
+- Non-supported files are handled correctly.
+
+## CBZ Converter Path
+- Only CBZ files are displayed and inspected.
+- Re-Formatted ignores all non-CBZ files.
+- Successful conversion outputs are valid.
+- Existing outputs are not silently overwritten.
+
+## Quick CBZ Converter
+- MangaFolder automatically appears as a source.
+- Custom source folders work.
+- Recursive scanning works.
+- ZIP conversion works.
+- PDF rasterization works.
+- CBZ relocation works.
+- Duplicate prevention works.
+- Failed files reach Excluder Manga safely.
+- Delete-after-conversion safety works.
+- Background processing works.
+
+## Re-Fix
+- Recursive discovery works.
+- One top-level folder produces one CBZ.
+- Nested content is included correctly.
+- Different groups are never combined.
+- Natural sorting works.
+- Supported image formats work.
+- PDF rasterization works.
+- ZIP integrity verification works.
+- Failed folders do not stop other jobs.
+- No automatic deletion occurs.
+
+## Excluder Manga Viewer
+- Displays real files.
+- Displays real file types and sizes.
+- Shows recorded failure information where available.
+- Filters work.
+- Preview works for supported content.
+- No unexpected file deletion occurs.
+
+## ComicInfo.xml Editor
+- Edit button appears for CBZ files in all accessible folders.
+- Edit button is unavailable for ZIP and PDF.
+- Existing ComicInfo.xml can be edited.
+- Missing ComicInfo.xml can be created.
+- Saving creates valid XML.
+- Images and archive contents remain intact.
+- Cancel does not modify the original file.
+- Failed saves preserve the original CBZ.
+
+## Backup / Restore
+- New settings are exported.
+- New settings are restored.
+- Bar height values are preserved.
+- Directory configurations are preserved.
+- Credentials are excluded.
+- Backward compatibility is maintained.
+
+## Final Build
+- Build the existing Android application.
+- Run unit tests.
+- Run Robolectric tests where applicable.
+- Fix discovered regressions.
+- Verify actual APK generation.
+
+---
+
+# 17. FINAL DELIVERABLES
+
+After implementation provide:
+
+1. Summary of changes.
+2. Root causes of the previous MangaFolder ZIP/PDF discovery issues.
+3. Explanation of file-format handling.
+4. Quick CBZ Converter workflow.
+5. Re-Fix workflow.
+6. Excluder Manga Viewer behavior.
+7. ComicInfo.xml Editor behavior, including creation when missing.
+8. Directory protection behavior.
+9. Android permission/setup behavior.
+10. Backup/Restore integration details.
+11. List of modified files.
+12. Unit and Robolectric test results.
+13. Final build result.
+14. Exact location of the generated APK.
+
+Do not claim any feature is complete unless it has been implemented and tested.
+
+If a requirement is blocked by a genuine Android or existing-project limitation, clearly explain the limitation and implement the safest supported alternative.
+
+---
+
+# FINAL OBJECTIVE
+
+Improve the existing TrueSeekr Browser Manga Library into a reliable staging, reading, conversion, organization, and recovery workflow.
+
+MangaFolder is the download and staging area for ZIP, PDF, and CBZ.
+
+CBZ Converter Path is the final destination for verified CBZ files only.
+
+Excluder Manga stores recoverable failures and allows users to inspect what was discarded or preserved.
+
+Quick CBZ Converter handles source discovery, ZIP/PDF conversion, and existing CBZ relocation.
+
+Re-Fix automatically rebuilds CBZ archives from recoverable image folders.
+
+ComicInfo.xml Editor must work for CBZ files in every accessible folder and must create ComicInfo.xml when it does not exist.
+
+Maintain complete Backup/Restore support for all new and existing user settings.
+
+**Modify the existing application. Preserve existing user data. Never delete original content without the required explicit approval.**

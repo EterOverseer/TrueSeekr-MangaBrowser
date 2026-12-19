@@ -380,6 +380,7 @@ object MangaMetadataUtils {
             writer = patch.writer?.trim() ?: existing?.writer.orEmpty(),
             summary = patch.summary?.trim() ?: existing?.summary.orEmpty(),
             pageCount = pageCount,
+            extraRawFields = existing?.extraRawFields.orEmpty(),
         )
     }
 

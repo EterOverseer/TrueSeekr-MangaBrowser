@@ -1118,6 +1118,7 @@ class MangaCaptureCoordinator(
                     writer = form.writer.trim(),
                     summary = form.summary.trim(),
                     pageCount = extracted.pages.size,
+                    extraRawFields = extracted.comicInfo?.extraRawFields.orEmpty(),
                 )
                 val tempCbz = File(jobDir, "verified_edited.cbz")
                 expectedEditPageCount = extracted.pages.size

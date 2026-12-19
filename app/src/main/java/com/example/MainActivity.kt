@@ -66,6 +66,7 @@ import com.example.ui.components.CbzReformatDialog
 import com.example.ui.components.CustomDesignScreen
 import com.example.ui.components.CustomLayoutScreen
 import com.example.ui.components.DownloadsBottomSheet
+import com.example.ui.components.ExcluderMangaViewerScreen
 import com.example.ui.components.HistoryBottomSheet
 import com.example.ui.components.ImportBackupConfirmDialog
 import com.example.ui.components.InitialSetupScreen
@@ -152,6 +153,7 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
     val seriesEditState by viewModel.seriesEditState.collectAsStateWithLifecycle()
     val cbzReformatState by viewModel.cbzReformatState.collectAsStateWithLifecycle()
     val reFixState by viewModel.reFixState.collectAsStateWithLifecycle()
+    val excluderViewerState by viewModel.excluderViewerState.collectAsStateWithLifecycle()
     val adFilterState by viewModel.adFilterState.collectAsStateWithLifecycle()
     val customBlockRules by viewModel.customBlockRules.collectAsStateWithLifecycle()
     val longPressTarget by viewModel.longPressTarget.collectAsStateWithLifecycle()
@@ -705,7 +707,7 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
             cbzReformatState = cbzReformatState,
             reFixState = reFixState,
             directoryDialogState = directoryDialogState,
-            isBackEnabled = !readerState.isOpen,
+            isBackEnabled = !readerState.isOpen && !excluderViewerState.isOpen,
             onClose = { viewModel.libraryCoordinator.closeLibrary() },
             onSearchQueryChange = { q -> viewModel.libraryCoordinator.updateSearchQuery(q) },
             onToggleSeriesExpanded = { folderKey ->
@@ -738,6 +740,7 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
             onQuickConverterClick = { viewModel.openQuickConverter() },
             onCbzReformatClick = { viewModel.openCbzReformat() },
             onReFixClick = { viewModel.openReFix() },
+            onExcluderViewerClick = { viewModel.openExcluderViewer() },
             onReopenSeriesEdit = { viewModel.seriesEditCoordinator.reopenSheet() },
             onEditSeries = { group -> viewModel.openEditSeries(group) },
             onOpenChapter = { chapter, seriesChapters ->
@@ -746,6 +749,47 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
             onEditChapterInfo = { chapter ->
                 viewModel.openEditCbzInfo(chapter)
             },
+        )
+    }
+
+    if (excluderViewerState.isOpen) {
+        ExcluderMangaViewerScreen(
+            state = excluderViewerState,
+            isBackEnabled = !readerState.isOpen && !reFixState.isSheetOpen,
+            onCloseOrBack = { viewModel.excluderViewerCoordinator.navigateBackOrClose() },
+            onRefresh = { viewModel.excluderViewerCoordinator.refreshCurrentFolder() },
+            onNavigateBreadcrumb = { idx ->
+                viewModel.excluderViewerCoordinator.navigateToBreadcrumb(idx)
+            },
+            onOpenSubfolder = { item ->
+                viewModel.excluderViewerCoordinator.openSubfolder(item)
+            },
+            onSelectFilter = { filter ->
+                viewModel.excluderViewerCoordinator.setFilter(filter)
+            },
+            onShowDetails = { item ->
+                viewModel.excluderViewerCoordinator.showItemDetails(item)
+            },
+            onDismissDetails = { viewModel.excluderViewerCoordinator.dismissItemDetails() },
+            onPreviewImage = { item ->
+                viewModel.excluderViewerCoordinator.previewImageFile(item)
+            },
+            onDismissImagePreview = {
+                viewModel.excluderViewerCoordinator.dismissImagePreview()
+            },
+            onOpenReadableFile = { item ->
+                viewModel.excluderViewerCoordinator.buildChapterItemForReader(item)?.let { ch ->
+                    viewModel.libraryCoordinator.openChapterToRead(ch, listOf(ch))
+                }
+            },
+            onRunReFix = { viewModel.openReFix() },
+            onRequestDelete = { item ->
+                viewModel.excluderViewerCoordinator.requestDeleteItem(item)
+            },
+            onConfirmDelete = {
+                viewModel.excluderViewerCoordinator.confirmDeletePendingItem()
+            },
+            onDismissDelete = { viewModel.excluderViewerCoordinator.dismissDeleteConfirm() },
         )
     }
 

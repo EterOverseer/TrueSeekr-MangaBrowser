@@ -468,17 +468,19 @@ fun MangaReaderScreen(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
-                            IconButton(
-                                onClick = { onEditChapterInfo(session.chapter) },
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("reader_edit_info_button"),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Edit,
-                                    contentDescription = stringResource(R.string.library_edit_info),
-                                    tint = Color.White,
-                                )
+                            if (session.chapter.isCbz) {
+                                IconButton(
+                                    onClick = { onEditChapterInfo(session.chapter) },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("reader_edit_info_button"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Edit,
+                                        contentDescription = stringResource(R.string.library_edit_info),
+                                        tint = Color.White,
+                                    )
+                                }
                             }
                             IconButton(
                                 onClick = { onToggleFullscreen(true) },

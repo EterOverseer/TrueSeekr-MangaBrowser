@@ -342,6 +342,17 @@ object LibraryDirectoryManager {
     fun customSourceEntries(config: LibraryDirectoryConfig): List<LibraryDirectoryEntry> =
         config.entries.filter { !it.isSystemProtected }
 
+    fun converterSourceEntries(config: LibraryDirectoryConfig): List<LibraryDirectoryEntry> {
+        val mangaFolder = config.entries.firstOrNull {
+            it.defaultKind == DefaultDirectoryKind.MANGA_LIBRARY
+        }
+        val customs = config.entries.filter { !it.isSystemProtected }
+        return buildList {
+            if (mangaFolder != null) add(mangaFolder)
+            addAll(customs)
+        }
+    }
+
     fun systemEntry(config: LibraryDirectoryConfig, kind: DefaultDirectoryKind): LibraryDirectoryEntry? =
         config.entries.firstOrNull { it.defaultKind == kind }
 
