@@ -62,6 +62,8 @@ data class BrowserSettingsState(
     val activeNavProfileId: NavigationProfileId = NavigationProfileId.DEFAULT,
     val navProfilesConfig: NavigationProfilesConfig = NavigationProfilesConfig.defaultConfig(),
     val processWidgetDisplayMode: ProcessWidgetDisplayMode = ProcessWidgetDisplayMode.STANDARD,
+    val enhancerConfigJson: String = "",
+    val enhancerModelsMetadataJson: String = "",
 ) {
     fun barHeightFor(block: BrowserBarBlock): Int =
         BarHeightRegistry.clamp(
@@ -111,6 +113,8 @@ class BrowserPreferences(private val context: Context) {
         val ACTIVE_NAV_PROFILE_ID = stringPreferencesKey("active_nav_profile_id")
         val NAV_PROFILES_CONFIG = stringPreferencesKey("nav_profiles_config")
         val PROCESS_WIDGET_DISPLAY_MODE = stringPreferencesKey("process_widget_display_mode")
+        val ENHANCER_CONFIG_JSON = stringPreferencesKey("enhancer_config_json")
+        val ENHANCER_MODELS_METADATA_JSON = stringPreferencesKey("enhancer_models_metadata_json")
 
         val ALL_DECLARED_KEY_NAMES: Set<String> = setOf(
             ACTIVE_TAB_ID.name,
@@ -147,6 +151,8 @@ class BrowserPreferences(private val context: Context) {
             ACTIVE_NAV_PROFILE_ID.name,
             NAV_PROFILES_CONFIG.name,
             PROCESS_WIDGET_DISPLAY_MODE.name,
+            ENHANCER_CONFIG_JSON.name,
+            ENHANCER_MODELS_METADATA_JSON.name,
         ) + BAR_HEIGHT_KEYS.values.map { it.name }
     }
 
@@ -199,6 +205,8 @@ class BrowserPreferences(private val context: Context) {
             activeNavProfileId = NavigationProfileId.fromId(prefs[Keys.ACTIVE_NAV_PROFILE_ID]),
             navProfilesConfig = NavigationProfilesConfig.decode(prefs[Keys.NAV_PROFILES_CONFIG]),
             processWidgetDisplayMode = ProcessWidgetDisplayMode.fromId(prefs[Keys.PROCESS_WIDGET_DISPLAY_MODE]),
+            enhancerConfigJson = prefs[Keys.ENHANCER_CONFIG_JSON].orEmpty(),
+            enhancerModelsMetadataJson = prefs[Keys.ENHANCER_MODELS_METADATA_JSON].orEmpty(),
         )
     }
 
@@ -351,6 +359,14 @@ class BrowserPreferences(private val context: Context) {
 
     suspend fun setProcessWidgetDisplayMode(mode: ProcessWidgetDisplayMode) {
         context.browserDataStore.edit { it[Keys.PROCESS_WIDGET_DISPLAY_MODE] = mode.id }
+    }
+
+    suspend fun setEnhancerConfigJson(json: String) {
+        context.browserDataStore.edit { it[Keys.ENHANCER_CONFIG_JSON] = json }
+    }
+
+    suspend fun setEnhancerModelsMetadataJson(json: String) {
+        context.browserDataStore.edit { it[Keys.ENHANCER_MODELS_METADATA_JSON] = json }
     }
 
     companion object {

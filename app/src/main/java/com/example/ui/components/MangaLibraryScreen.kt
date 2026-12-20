@@ -35,6 +35,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoAwesomeMotion
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Checklist
@@ -196,6 +197,15 @@ fun MangaLibraryScreen(
     onToggleSelectAllCbz: () -> Unit = {},
     onMoveSelectedClick: () -> Unit = {},
     onCasSelectedClick: () -> Unit = {},
+    onEnhanceSelectedClick: () -> Unit = {},
+    compareAndDeleteActiveInBackground: Boolean = false,
+    onReopenCompareAndDelete: () -> Unit = {},
+    quickMoveFailedActiveInBackground: Boolean = false,
+    onReopenQuickMoveFailed: () -> Unit = {},
+    enhancerActiveInBackground: Boolean = false,
+    enhancerStatusText: String = "",
+    enhancerAwaitingApprovalCount: Int = 0,
+    onOpenEnhancementCenter: () -> Unit = {},
     onReopenSeriesEdit: () -> Unit,
     onEditSeries: (LibrarySeriesGroup) -> Unit,
     onOpenChapter: (CbzChapterItem, List<CbzChapterItem>) -> Unit,
@@ -311,49 +321,6 @@ fun MangaLibraryScreen(
                                     .padding(horizontal = 4.dp),
                             )
                             TextButton(
-                                onClick = onMoveSelectedClick,
-                                enabled = selectedCbzCount > 0,
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("library_selection_move_button"),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.DriveFileMove,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(stringResource(R.string.library_multiselect_move))
-                            }
-                            TextButton(
-                                onClick = onCasSelectedClick,
-                                enabled = selectedCbzCount > 0,
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("library_selection_cas_button"),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.CreateNewFolder,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(stringResource(R.string.library_multiselect_cas))
-                            }
-                        }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(
-                                text = "เลือกได้เฉพาะไฟล์ CBZ เท่านั้น",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f),
-                            )
-                            TextButton(
                                 onClick = onToggleSelectAllCbz,
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
@@ -365,6 +332,81 @@ fun MangaLibraryScreen(
                                 )
                             }
                         }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            TextButton(
+                                onClick = onMoveSelectedClick,
+                                enabled = selectedCbzCount > 0,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("library_selection_move_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DriveFileMove,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(stringResource(R.string.library_multiselect_move), maxLines = 1)
+                            }
+                            TextButton(
+                                onClick = onCasSelectedClick,
+                                enabled = selectedCbzCount > 0,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("library_selection_cas_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CreateNewFolder,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(stringResource(R.string.library_multiselect_cas), maxLines = 1)
+                            }
+                            TextButton(
+                                onClick = onEnhanceSelectedClick,
+                                enabled = selectedCbzCount > 0,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("library_selection_enhance_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = if (selectedCbzCount > 0) {
+                                        com.example.ui.theme.EnhancerPurpleLight
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                                    },
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = stringResource(R.string.library_multiselect_enhance),
+                                    maxLines = 1,
+                                    color = if (selectedCbzCount > 0) {
+                                        com.example.ui.theme.EnhancerPurpleLight
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                                    },
+                                )
+                            }
+                        }
+                        Text(
+                            text = "เลือกได้เฉพาะไฟล์ CBZ เท่านั้น",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f),
+                            modifier = Modifier.padding(start = 16.dp, bottom = 6.dp),
+                        )
                     }
                 }
             } else {
@@ -752,6 +794,90 @@ fun MangaLibraryScreen(
                             },
                             modifier = Modifier.fillMaxWidth(),
                         )
+                    }
+                }
+            }
+
+            if (compareAndDeleteActiveInBackground) {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onReopenCompareAndDelete)
+                        .testTag("library_compare_active_banner"),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = "Compare & Delete running in background — tap to view",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                }
+            }
+
+            if (quickMoveFailedActiveInBackground) {
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onReopenQuickMoveFailed)
+                        .testTag("library_quick_move_active_banner"),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = "Quick Move Failed File running in background — tap to view",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                        LinearProgressIndicator(
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            }
+
+            if (enhancerActiveInBackground || enhancerAwaitingApprovalCount > 0) {
+                Surface(
+                    color = com.example.ui.theme.EnhancerPurpleContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenEnhancementCenter)
+                        .testTag("library_enhancer_active_banner"),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        val label = when {
+                            enhancerActiveInBackground -> enhancerStatusText.ifBlank { "Enhancing CBZ in background…" }
+                            else -> "$enhancerAwaitingApprovalCount enhanced CBZ ready — tap to preview & approve"
+                        }
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = com.example.ui.theme.EnhancerPurpleLight,
+                        )
+                        if (enhancerActiveInBackground) {
+                            LinearProgressIndicator(
+                                color = com.example.ui.theme.EnhancerPurple,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
                     }
                 }
             }

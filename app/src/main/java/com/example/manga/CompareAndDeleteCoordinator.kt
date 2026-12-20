@@ -103,6 +103,9 @@ data class CompareAndDeleteUiState(
     val lastDeleteSummary: CompareDeleteSummary? = null,
     val previewState: ComparePreviewState? = null,
 ) {
+    val isJobActiveInBackground: Boolean
+        get() = (isScanning || isDeleting) && !isOpen
+
     val exactCount: Int get() = results.count { it.classification == MatchClassification.EXACT_MATCH }
     val probableCount: Int get() = results.count { it.classification == MatchClassification.PROBABLE_MATCH }
     val inspectionCount: Int get() = results.count { it.classification == MatchClassification.INSPECTION_REQUIRED }
@@ -139,8 +142,26 @@ class CompareAndDeleteCoordinator(
     private var scanJob: Job? = null
     private var deleteJob: Job? = null
     private var previewJob: Job? = null
+    @Volatile
+    private var activeScanProcessJobId: String? = null
+    @Volatile
+    private var activeDeleteProcessJobId: String? = null
 
-    fun openAndStartScan() {
+    fun reopen() {
+        _state.update { it.copy(isOpen = true) }
+    }
+
+    fun openAndStartScan(forceRescan: Boolean = false) {
+        val current = _state.value
+        if (!forceRescan && (current.isScanning || current.isDeleting)) {
+            _state.update { it.copy(isOpen = true) }
+            return
+        }
+        if (current.isDeleting) {
+            onNotify("กำลังลบไฟล์ในเบื้องหลัง กรุณารอสักครู่")
+            _state.update { it.copy(isOpen = true) }
+            return
+        }
         scanJob?.cancel()
         _state.update {
             CompareAndDeleteUiState(
@@ -149,7 +170,7 @@ class CompareAndDeleteCoordinator(
                 scanStatusText = "กำลังเตรียมสแกนโฟลเดอร์…",
             )
         }
-        scanJob = scope.launch {
+        scanJob = scope.launch(Dispatchers.IO) {
             val settings = repository.settings.first()
             val config = LibraryDirectoryManager.initializeOrSync(
                 config = settings.libraryDirectoriesConfig,
@@ -225,44 +246,90 @@ class CompareAndDeleteCoordinator(
             _state.update { it.copy(scanTotal = totalFiles, scanCompleted = 0) }
             tempDir.mkdirs()
 
-            // Step 1: Fingerprint destination CBZ files in CBZ Converter Path
-            val destByHash = linkedMapOf<String, MutableList<Pair<CompareSourceDoc, ArchiveContentFingerprint>>>()
-            val allDestFingerprints = mutableListOf<Pair<CompareSourceDoc, ArchiveContentFingerprint>>()
-            var processed = 0
-            for (doc in destDocs) {
-                processed++
-                _state.update {
-                    it.copy(
-                        scanCompleted = processed,
-                        scanStatusText = "วิเคราะห์ไฟล์ปลายทาง ($processed/$totalFiles): ${doc.fileName}",
-                    )
-                }
-                val fp = ContentFingerprintEngine.computeFingerprint(
-                    context = context,
-                    docUri = doc.documentUri,
-                    fileType = LibraryFileType.CBZ,
-                    tempDir = tempDir,
-                ) ?: continue
-                allDestFingerprints.add(doc to fp)
-                destByHash.getOrPut(fp.orderedSequenceSha256) { mutableListOf() }.add(doc to fp)
-            }
+            val pcJob = processCenter?.startJobOrNull(
+                com.example.process.JobSubmissionRequest(
+                    type = com.example.process.ProcessJobType.COMPARE,
+                    displayName = "Compare Scan ($sourceName ↔ $destName)",
+                    sourceLocation = sourceName,
+                    destinationLocation = destName,
+                    totalItems = totalFiles,
+                    supportsPause = true,
+                    isDestructive = false,
+                    dedupeKey = "compare_scan_${sourceUri.hashCode()}_${destUri.hashCode()}",
+                    onCancelRequested = { scanJob?.cancel() },
+                ),
+            )
+            activeScanProcessJobId = pcJob?.jobId
 
-            // Step 2: Fingerprint each source file in MangaFolder and match against destination CBZ
-            val matchItems = mutableListOf<CompareMatchItem>()
-            for (src in sourceDocs) {
-                processed++
-                _state.update {
-                    it.copy(
-                        scanCompleted = processed,
-                        scanStatusText = "เปรียบเทียบไฟล์ต้นทาง ($processed/$totalFiles): ${src.fileName}",
-                    )
+            try {
+                // Step 1: Fingerprint destination CBZ files in CBZ Converter Path
+                val destByHash = linkedMapOf<String, MutableList<Pair<CompareSourceDoc, ArchiveContentFingerprint>>>()
+                val allDestFingerprints = mutableListOf<Pair<CompareSourceDoc, ArchiveContentFingerprint>>()
+                var processed = 0
+                for (doc in destDocs) {
+                    if (pcJob != null) {
+                        processCenter?.awaitIfPaused(pcJob.jobId)
+                        if (processCenter?.isCancelRequested(pcJob.jobId) == true) {
+                            throw kotlinx.coroutines.CancellationException("Compare scan cancelled")
+                        }
+                    }
+                    processed++
+                    _state.update {
+                        it.copy(
+                            scanCompleted = processed,
+                            scanStatusText = "วิเคราะห์ไฟล์ปลายทาง ($processed/$totalFiles): ${doc.fileName}",
+                        )
+                    }
+                    pcJob?.let {
+                        processCenter?.updateProgress(
+                            jobId = it.jobId,
+                            completedItems = processed,
+                            totalItems = totalFiles,
+                            currentStage = "Scanning destination CBZ",
+                            currentFile = doc.fileName,
+                        )
+                    }
+                    val fp = ContentFingerprintEngine.computeFingerprint(
+                        context = context,
+                        docUri = doc.documentUri,
+                        fileType = LibraryFileType.CBZ,
+                        tempDir = tempDir,
+                    ) ?: continue
+                    allDestFingerprints.add(doc to fp)
+                    destByHash.getOrPut(fp.orderedSequenceSha256) { mutableListOf() }.add(doc to fp)
                 }
-                val srcFp = ContentFingerprintEngine.computeFingerprint(
-                    context = context,
-                    docUri = src.documentUri,
-                    fileType = src.fileType,
-                    tempDir = tempDir,
-                )
+
+                // Step 2: Fingerprint each source file in MangaFolder and match against destination CBZ
+                val matchItems = mutableListOf<CompareMatchItem>()
+                for (src in sourceDocs) {
+                    if (pcJob != null) {
+                        processCenter?.awaitIfPaused(pcJob.jobId)
+                        if (processCenter?.isCancelRequested(pcJob.jobId) == true) {
+                            throw kotlinx.coroutines.CancellationException("Compare scan cancelled")
+                        }
+                    }
+                    processed++
+                    _state.update {
+                        it.copy(
+                            scanCompleted = processed,
+                            scanStatusText = "เปรียบเทียบไฟล์ต้นทาง ($processed/$totalFiles): ${src.fileName}",
+                        )
+                    }
+                    pcJob?.let {
+                        processCenter?.updateProgress(
+                            jobId = it.jobId,
+                            completedItems = processed,
+                            totalItems = totalFiles,
+                            currentStage = "Comparing source files",
+                            currentFile = src.fileName,
+                        )
+                    }
+                    val srcFp = ContentFingerprintEngine.computeFingerprint(
+                        context = context,
+                        docUri = src.documentUri,
+                        fileType = src.fileType,
+                        tempDir = tempDir,
+                    )
                 if (srcFp == null) {
                     matchItems.add(
                         CompareMatchItem(
@@ -371,22 +438,80 @@ class CompareAndDeleteCoordinator(
                     CompareFilter.INSPECTION_REQUIRED
                 else -> CompareFilter.NO_MATCH
             }
-            _state.update {
-                it.copy(
-                    isScanning = false,
-                    results = sortedResults,
-                    selectedFilter = initialFilter,
-                    scanStatusText = "สแกนเสร็จสิ้น (${sortedResults.size} ไฟล์ต้นทาง เทียบกับ ${allDestFingerprints.size} CBZ)",
-                )
+                _state.update {
+                    it.copy(
+                        isScanning = false,
+                        results = sortedResults,
+                        selectedFilter = initialFilter,
+                        scanStatusText = "สแกนเสร็จสิ้น (${sortedResults.size} ไฟล์ต้นทาง เทียบกับ ${allDestFingerprints.size} CBZ)",
+                    )
+                }
+                pcJob?.let {
+                    processCenter?.completeJob(
+                        jobId = it.jobId,
+                        finalStatus = com.example.process.ProcessJobStatus.COMPLETED,
+                        completedItems = processed,
+                        totalItems = totalFiles,
+                        summaryMessage = "Compare scan complete: ${sortedResults.size} source vs ${allDestFingerprints.size} CBZ (${sortedResults.count { r -> r.classification == MatchClassification.EXACT_MATCH }} exact)",
+                    )
+                }
+                if (!_state.value.isOpen) {
+                    val exact = sortedResults.count { it.classification == MatchClassification.EXACT_MATCH }
+                    onNotify("Compare & Delete สแกนเสร็จสิ้น: ตรงกัน 100% จำนวน $exact ไฟล์")
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                pcJob?.let {
+                    processCenter?.completeJob(
+                        jobId = it.jobId,
+                        finalStatus = com.example.process.ProcessJobStatus.CANCELLED,
+                        summaryMessage = "Compare scan cancelled",
+                    )
+                }
+                _state.update {
+                    it.copy(
+                        isScanning = false,
+                        scanStatusText = "ยกเลิกการสแกนแล้ว",
+                    )
+                }
+                throw e
+            } finally {
+                activeScanProcessJobId = null
             }
         }
     }
 
+    /**
+     * Minimizes/closes the Compare & Delete UI WITHOUT cancelling any active background
+     * scan or delete job. Active jobs continue in Global Process Center.
+     */
     fun close() {
-        scanJob?.cancel()
         previewJob?.cancel()
-        _state.update { CompareAndDeleteUiState() }
-        cleanupTemp()
+        val running = _state.value.isScanning || _state.value.isDeleting
+        if (running) {
+            _state.update { it.copy(isOpen = false, previewState = null) }
+            onNotify("Compare & Delete กำลังทำงานในเบื้องหลัง (ดูความคืบหน้าได้ใน Process Center)")
+        } else {
+            _state.update { CompareAndDeleteUiState() }
+            cleanupTemp()
+        }
+    }
+
+    fun cancelActiveScan() {
+        val jobId = activeScanProcessJobId
+        if (!jobId.isNullOrBlank() && processCenter != null) {
+            processCenter.requestCancel(jobId)
+        } else {
+            scanJob?.cancel()
+        }
+    }
+
+    fun cancelActiveDelete() {
+        val jobId = activeDeleteProcessJobId
+        if (!jobId.isNullOrBlank() && processCenter != null) {
+            processCenter.requestCancel(jobId)
+        } else {
+            deleteJob?.cancel()
+        }
     }
 
     fun selectFilter(filter: CompareFilter) {
@@ -454,7 +579,7 @@ class CompareAndDeleteCoordinator(
         }
 
         _state.update { it.copy(showDeleteConfirmDialog = false, isDeleting = true) }
-        deleteJob = scope.launch {
+        deleteJob = scope.launch(Dispatchers.IO) {
             var deletedCount = 0
             var failedCount = 0
             val failureDetails = mutableListOf<String>()
@@ -466,16 +591,21 @@ class CompareAndDeleteCoordinator(
                     sourceLocation = snapshot.sourceFolderName,
                     destinationLocation = snapshot.destFolderName,
                     totalItems = targets.size,
+                    supportsPause = true,
                     isDestructive = true,
                     dedupeKey = "compare_delete_${snapshot.sourceTreeUri.hashCode()}",
                     resourceKeys = targets.map { it.sourceUri.toString() }.toSet(),
                     onCancelRequested = { deleteJob?.cancel() },
                 ),
             )
+            activeDeleteProcessJobId = pcJob?.jobId
 
             try {
                 for (item in targets) {
-                    if (pcJob != null && processCenter?.isCancelRequested(pcJob.jobId) == true) break
+                    if (pcJob != null) {
+                        processCenter?.awaitIfPaused(pcJob.jobId)
+                        if (processCenter?.isCancelRequested(pcJob.jobId) == true) break
+                    }
                     pcJob?.let {
                         processCenter?.updateProgress(
                             jobId = it.jobId,
@@ -597,6 +727,8 @@ class CompareAndDeleteCoordinator(
                     )
                 }
                 throw e
+            } finally {
+                activeDeleteProcessJobId = null
             }
 
             _state.update { cur ->

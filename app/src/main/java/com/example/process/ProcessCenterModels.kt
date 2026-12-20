@@ -25,6 +25,7 @@ enum class ProcessJobType(
     EXPORT("EXPORT", "Export Backup", ProcessLogCategory.IMPORT_EXPORT, isHeavy = false),
     IMPORT("IMPORT", "Import Backup", ProcessLogCategory.IMPORT_EXPORT, isHeavy = true),
     VALIDATION("VALIDATION", "Validation", ProcessLogCategory.SCAN, isHeavy = false),
+    MANGA_IMAGE_ENHANCEMENT("MANGA_IMAGE_ENHANCEMENT", "Enhance", ProcessLogCategory.ENHANCE, isHeavy = true),
     ;
 
     companion object {
@@ -86,6 +87,7 @@ enum class ProcessLogCategory(val id: String, val label: String) {
     CAS("CAS", "CAS"),
     COMPARE_DELETE("COMPARE_DELETE", "Compare & Delete"),
     RE_FIX("RE_FIX", "Re-Fix"),
+    ENHANCE("ENHANCE", "Enhancer"),
     IMPORT_EXPORT("IMPORT_EXPORT", "Import / Export"),
     SYSTEM("SYSTEM", "System"),
     ;
@@ -105,6 +107,7 @@ enum class ProcessLogFilter(val id: String, val label: String) {
     CAS("CAS", "CAS"),
     COMPARE_DELETE("COMPARE_DELETE", "Compare & Delete"),
     RE_FIX("RE_FIX", "Re-Fix"),
+    ENHANCE("ENHANCE", "Enhancer"),
     IMPORT_EXPORT("IMPORT_EXPORT", "Import / Export"),
     WARNING("WARNING", "Warning"),
     ERROR("ERROR", "Error"),
@@ -382,6 +385,7 @@ data class ProcessCenterUiState(
                 ProcessLogFilter.CAS -> log.category == ProcessLogCategory.CAS
                 ProcessLogFilter.COMPARE_DELETE -> log.category == ProcessLogCategory.COMPARE_DELETE
                 ProcessLogFilter.RE_FIX -> log.category == ProcessLogCategory.RE_FIX
+                ProcessLogFilter.ENHANCE -> log.category == ProcessLogCategory.ENHANCE
                 ProcessLogFilter.IMPORT_EXPORT -> log.category == ProcessLogCategory.IMPORT_EXPORT
                 ProcessLogFilter.WARNING -> log.severity == ProcessLogSeverity.WARNING
                 ProcessLogFilter.ERROR -> log.severity == ProcessLogSeverity.ERROR

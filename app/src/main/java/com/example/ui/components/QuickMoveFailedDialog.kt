@@ -43,6 +43,7 @@ fun QuickMoveFailedDialog(
     state: QuickMoveFailedUiState,
     onConfirmMove: () -> Unit,
     onDismiss: () -> Unit,
+    onCancelActive: (() -> Unit)? = null,
 ) {
     if (!state.isOpen) return
 
@@ -99,7 +100,7 @@ fun QuickMoveFailedDialog(
     }
 
     AlertDialog(
-        onDismissRequest = { if (!state.isMoving) onDismiss() },
+        onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.quick_move_failed_title)) },
         text = {
             Column(
@@ -244,12 +245,31 @@ fun QuickMoveFailedDialog(
             }
         },
         dismissButton = {
-            if (!state.isMoving) {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if ((state.isScanning || state.isMoving) && onCancelActive != null) {
+                    TextButton(
+                        onClick = onCancelActive,
+                        modifier = Modifier.testTag("quick_move_cancel_job_button"),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.action_cancel),
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
                 TextButton(
                     onClick = onDismiss,
                     modifier = Modifier.testTag("quick_move_cancel_button"),
                 ) {
-                    Text(stringResource(R.string.action_close))
+                    Text(
+                        text = stringResource(
+                            if (state.isScanning || state.isMoving) {
+                                R.string.bg_work_run_in_background
+                            } else {
+                                R.string.action_close
+                            },
+                        ),
+                    )
                 }
             }
         },

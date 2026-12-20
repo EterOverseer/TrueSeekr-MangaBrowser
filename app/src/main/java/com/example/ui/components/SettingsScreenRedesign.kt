@@ -38,6 +38,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CleaningServices
@@ -234,6 +235,7 @@ internal fun RedesignedSettingsScreen(
     onToggleProcessCenterCompletedCount: (Boolean) -> Unit = {},
     onToggleProcessCenterAnimations: (Boolean) -> Unit = {},
     onSetProcessCenterRetentionDays: (Int) -> Unit = {},
+    onOpenEnhancementCenter: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val palette = rememberSettingsPalette(settings.darkThemeEnabled)
@@ -590,6 +592,7 @@ internal fun RedesignedSettingsScreen(
                                     searchQuery = ""
                                     activeCategory = cat
                                 },
+                                onOpenEnhancementCenter = onOpenEnhancementCenter,
                             )
                         }
 
@@ -661,6 +664,7 @@ internal fun RedesignedSettingsScreen(
                                 onChooseConverterOutputFolder = onChooseConverterOutputFolder,
                                 onChooseExcluderMangaFolder = onChooseExcluderMangaFolder,
                                 onOpenInitialSetup = onOpenInitialSetup,
+                                onOpenEnhancementCenter = onOpenEnhancementCenter,
                             )
                         }
 
@@ -1736,6 +1740,7 @@ private fun SettingsMangaSection(
     onChooseConverterOutputFolder: () -> Unit,
     onChooseExcluderMangaFolder: () -> Unit,
     onOpenInitialSetup: () -> Unit,
+    onOpenEnhancementCenter: () -> Unit = {},
 ) {
     val mangaFolderLabel = remember(settings.mangaLibraryUri) {
         SafLibrarySaver.formatTreeDisplayName(context, settings.mangaLibraryUri)
@@ -1813,6 +1818,15 @@ private fun SettingsMangaSection(
         Spacer(modifier = Modifier.width(8.dp))
         Text(stringResource(R.string.setup_title), color = palette.accent)
     }
+
+    SettingsLinkCard(
+        palette = palette,
+        icon = Icons.Rounded.AutoAwesome,
+        title = stringResource(R.string.enhancer_entry_settings_title),
+        subtitle = stringResource(R.string.enhancer_entry_settings_desc),
+        testTag = "settings_open_enhancer_button",
+        onClick = onOpenEnhancementCenter,
+    )
 }
 
 @Composable
@@ -2217,6 +2231,7 @@ private fun SettingsSearchResultsContent(
     onClearCookies: () -> Unit,
     onRequestClearAll: () -> Unit,
     onJumpToCategory: (SettingsCategory) -> Unit,
+    onOpenEnhancementCenter: () -> Unit = {},
 ) {
     val q = query.trim().lowercase(Locale.getDefault())
     fun matches(vararg keywords: String): Boolean = keywords.any { it.lowercase(Locale.getDefault()).contains(q) }
@@ -2280,6 +2295,7 @@ private fun SettingsSearchResultsContent(
             onChooseConverterOutputFolder = onChooseConverterOutputFolder,
             onChooseExcluderMangaFolder = onChooseExcluderMangaFolder,
             onOpenInitialSetup = onOpenInitialSetup,
+            onOpenEnhancementCenter = onOpenEnhancementCenter,
         )
     }
 

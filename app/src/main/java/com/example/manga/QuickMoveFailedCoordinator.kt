@@ -71,7 +71,10 @@ data class QuickMoveFailedUiState(
     val failedItems: List<QuickMoveFailedItem> = emptyList(),
     val errorMessage: String? = null,
     val resultSummary: QuickMoveResultSummary? = null,
-)
+) {
+    val isJobActiveInBackground: Boolean
+        get() = (isScanning || isMoving) && !isOpen
+}
 
 class QuickMoveFailedCoordinator(
     private val context: Context,
@@ -87,8 +90,21 @@ class QuickMoveFailedCoordinator(
     private val tempDir = File(context.cacheDir, "quick_move_failed_temp")
     private var scanJob: Job? = null
     private var moveJob: Job? = null
+    @Volatile
+    private var activeScanProcessJobId: String? = null
+    @Volatile
+    private var activeMoveProcessJobId: String? = null
+
+    fun reopen() {
+        _state.update { it.copy(isOpen = true) }
+    }
 
     fun openAndScan(currentDirectory: LibraryDirectoryEntry?, currentTreeUri: String) {
+        val current = _state.value
+        if (current.isScanning || current.isMoving) {
+            _state.update { it.copy(isOpen = true) }
+            return
+        }
         scanJob?.cancel()
         if (currentDirectory == null || currentTreeUri.isBlank()) {
             onNotify("ไม่พบโฟลเดอร์ที่เปิดอยู่")
@@ -113,7 +129,7 @@ class QuickMoveFailedCoordinator(
             )
         }
 
-        scanJob = scope.launch {
+        scanJob = scope.launch(Dispatchers.IO) {
             val settings = repository.settings.first()
             val config = LibraryDirectoryManager.initializeOrSync(
                 config = settings.libraryDirectoriesConfig,
@@ -149,52 +165,151 @@ class QuickMoveFailedCoordinator(
             val failedList = mutableListOf<QuickMoveFailedItem>()
             tempDir.mkdirs()
 
-            for (doc in docs) {
-                scannedCount++
-                _state.update {
-                    it.copy(
-                        totalFilesScanned = scannedCount,
-                        progressText = "ตรวจสอบ (${scannedCount}/${docs.size}): ${doc.fileName}",
-                    )
-                }
-                val validation = validateDocument(doc.documentUri, doc.fileName, doc.fileType, doc.sizeBytes)
-                when (validation.status) {
-                    QuickMoveValidationStatus.CORRUPTED -> {
-                        failedList.add(
-                            QuickMoveFailedItem(
-                                documentUri = doc.documentUri,
-                                fileName = doc.fileName,
-                                relativePath = doc.relativePath,
-                                fileType = doc.fileType,
-                                sizeBytes = doc.sizeBytes,
-                                failureReason = validation.reason,
-                            ),
+            val pcJob = if (docs.isNotEmpty()) {
+                processCenter?.startJobOrNull(
+                    com.example.process.JobSubmissionRequest(
+                        type = com.example.process.ProcessJobType.VALIDATION,
+                        displayName = "Scan Failed Files (${currentDirectory.displayName})",
+                        sourceLocation = currentDirectory.displayName,
+                        destinationLocation = excluderName,
+                        totalItems = docs.size,
+                        supportsPause = true,
+                        isDestructive = false,
+                        dedupeKey = "quick_move_scan_${currentTreeUri.hashCode()}",
+                        onCancelRequested = { scanJob?.cancel() },
+                    ),
+                )
+            } else {
+                null
+            }
+            activeScanProcessJobId = pcJob?.jobId
+
+            try {
+                for (doc in docs) {
+                    if (pcJob != null) {
+                        processCenter?.awaitIfPaused(pcJob.jobId)
+                        if (processCenter?.isCancelRequested(pcJob.jobId) == true) {
+                            throw kotlinx.coroutines.CancellationException("Quick Move scan cancelled")
+                        }
+                    }
+                    scannedCount++
+                    _state.update {
+                        it.copy(
+                            totalFilesScanned = scannedCount,
+                            progressText = "ตรวจสอบ (${scannedCount}/${docs.size}): ${doc.fileName}",
                         )
                     }
-                    QuickMoveValidationStatus.PERMISSION_OR_IO -> {
-                        skippedIo++
+                    pcJob?.let {
+                        processCenter?.updateProgress(
+                            jobId = it.jobId,
+                            completedItems = scannedCount,
+                            totalItems = docs.size,
+                            currentStage = "Validating archive integrity",
+                            currentFile = doc.fileName,
+                        )
                     }
-                    QuickMoveValidationStatus.VALID,
-                    QuickMoveValidationStatus.UNSUPPORTED -> Unit
+                    val validation = validateDocument(doc.documentUri, doc.fileName, doc.fileType, doc.sizeBytes)
+                    when (validation.status) {
+                        QuickMoveValidationStatus.CORRUPTED -> {
+                            failedList.add(
+                                QuickMoveFailedItem(
+                                    documentUri = doc.documentUri,
+                                    fileName = doc.fileName,
+                                    relativePath = doc.relativePath,
+                                    fileType = doc.fileType,
+                                    sizeBytes = doc.sizeBytes,
+                                    failureReason = validation.reason,
+                                ),
+                            )
+                        }
+                        QuickMoveValidationStatus.PERMISSION_OR_IO -> {
+                            skippedIo++
+                        }
+                        QuickMoveValidationStatus.VALID,
+                        QuickMoveValidationStatus.UNSUPPORTED -> Unit
+                    }
                 }
-            }
 
-            _state.update {
-                it.copy(
-                    isScanning = false,
-                    totalFilesScanned = scannedCount,
-                    skippedIoErrorCount = skippedIo,
-                    failedItems = failedList,
-                    progressText = "",
-                )
+                _state.update {
+                    it.copy(
+                        isScanning = false,
+                        totalFilesScanned = scannedCount,
+                        skippedIoErrorCount = skippedIo,
+                        failedItems = failedList,
+                        progressText = "",
+                    )
+                }
+                pcJob?.let {
+                    processCenter?.completeJob(
+                        jobId = it.jobId,
+                        finalStatus = if (skippedIo > 0) {
+                            com.example.process.ProcessJobStatus.COMPLETED_WITH_WARNINGS
+                        } else {
+                            com.example.process.ProcessJobStatus.COMPLETED
+                        },
+                        completedItems = scannedCount,
+                        totalItems = docs.size,
+                        warningItems = skippedIo,
+                        summaryMessage = "Validation complete: ${failedList.size} corrupted found out of $scannedCount",
+                    )
+                }
+                if (!_state.value.isOpen && docs.isNotEmpty()) {
+                    onNotify("Quick Move Failed สแกนเสร็จสิ้น: พบไฟล์เสีย ${failedList.size} ไฟล์")
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                pcJob?.let {
+                    processCenter?.completeJob(
+                        jobId = it.jobId,
+                        finalStatus = com.example.process.ProcessJobStatus.CANCELLED,
+                        completedItems = scannedCount,
+                        totalItems = docs.size,
+                        summaryMessage = "Quick Move scan cancelled",
+                    )
+                }
+                _state.update {
+                    it.copy(
+                        isScanning = false,
+                        progressText = "ยกเลิกการสแกนแล้ว",
+                    )
+                }
+                throw e
+            } finally {
+                activeScanProcessJobId = null
             }
         }
     }
 
+    /**
+     * Minimizes/closes the Quick Move Failed File dialog WITHOUT cancelling active background
+     * scanning or moving jobs.
+     */
     fun close() {
-        scanJob?.cancel()
-        _state.update { QuickMoveFailedUiState() }
-        cleanupTemp()
+        val running = _state.value.isScanning || _state.value.isMoving
+        if (running) {
+            _state.update { it.copy(isOpen = false) }
+            onNotify("Quick Move Failed กำลังทำงานในเบื้องหลัง (ดูความคืบหน้าได้ใน Process Center)")
+        } else {
+            _state.update { QuickMoveFailedUiState() }
+            cleanupTemp()
+        }
+    }
+
+    fun cancelActiveScan() {
+        val jobId = activeScanProcessJobId
+        if (!jobId.isNullOrBlank() && processCenter != null) {
+            processCenter.requestCancel(jobId)
+        } else {
+            scanJob?.cancel()
+        }
+    }
+
+    fun cancelActiveMove() {
+        val jobId = activeMoveProcessJobId
+        if (!jobId.isNullOrBlank() && processCenter != null) {
+            processCenter.requestCancel(jobId)
+        } else {
+            moveJob?.cancel()
+        }
     }
 
     fun confirmMoveFailedFiles() {
@@ -212,7 +327,7 @@ class QuickMoveFailedCoordinator(
         }
 
         _state.update { it.copy(isMoving = true, errorMessage = null) }
-        moveJob = scope.launch {
+        moveJob = scope.launch(Dispatchers.IO) {
             var movedCount = 0
             var failedCount = 0
             val failureDetails = mutableListOf<String>()
@@ -223,16 +338,21 @@ class QuickMoveFailedCoordinator(
                     sourceLocation = current.scannedDirectoryName,
                     destinationLocation = current.excluderFolderName,
                     totalItems = current.failedItems.size,
+                    supportsPause = true,
                     isDestructive = true,
                     dedupeKey = "quick_move_failed_${current.scannedTreeUri.hashCode()}",
                     resourceKeys = current.failedItems.map { it.documentUri.toString() }.toSet(),
                     onCancelRequested = { moveJob?.cancel() },
                 ),
             )
+            activeMoveProcessJobId = pcJob?.jobId
 
             try {
                 for ((idx, item) in current.failedItems.withIndex()) {
-                    if (pcJob != null && processCenter?.isCancelRequested(pcJob.jobId) == true) break
+                    if (pcJob != null) {
+                        processCenter?.awaitIfPaused(pcJob.jobId)
+                        if (processCenter?.isCancelRequested(pcJob.jobId) == true) break
+                    }
                     _state.update {
                         it.copy(
                             progressText = "กำลังย้าย (${idx + 1}/${current.failedItems.size}): ${item.fileName}",
@@ -308,6 +428,8 @@ class QuickMoveFailedCoordinator(
                     )
                 }
                 throw e
+            } finally {
+                activeMoveProcessJobId = null
             }
 
             _state.update {

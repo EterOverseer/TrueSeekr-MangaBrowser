@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.CompareArrows
 import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Cancel
@@ -662,4 +663,5 @@ private fun jobTypeIcon(type: ProcessJobType): ImageVector = when (type) {
     ProcessJobType.EXPORT -> Icons.Rounded.SaveAlt
     ProcessJobType.IMPORT -> Icons.Rounded.UploadFile
     ProcessJobType.VALIDATION -> Icons.Rounded.Search
+    ProcessJobType.MANGA_IMAGE_ENHANCEMENT -> Icons.Rounded.AutoAwesome
 }

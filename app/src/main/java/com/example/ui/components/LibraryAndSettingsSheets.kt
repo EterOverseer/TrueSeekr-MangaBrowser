@@ -573,6 +573,7 @@ fun SettingsBottomSheet(
     onToggleProcessCenterCompletedCount: (Boolean) -> Unit = {},
     onToggleProcessCenterAnimations: (Boolean) -> Unit = {},
     onSetProcessCenterRetentionDays: (Int) -> Unit = {},
+    onOpenEnhancementCenter: () -> Unit = {},
 ) {
     RedesignedSettingsScreen(
         settings = settings,
@@ -616,6 +617,7 @@ fun SettingsBottomSheet(
         onToggleProcessCenterCompletedCount = onToggleProcessCenterCompletedCount,
         onToggleProcessCenterAnimations = onToggleProcessCenterAnimations,
         onSetProcessCenterRetentionDays = onSetProcessCenterRetentionDays,
+        onOpenEnhancementCenter = onOpenEnhancementCenter,
     )
 }
 

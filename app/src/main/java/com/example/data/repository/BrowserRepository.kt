@@ -816,6 +816,8 @@ class BrowserRepository(
                 preferences.setActiveNavProfileId(baseNext.activeNavProfileId)
                 preferences.setNavProfilesConfig(baseNext.navProfilesConfig)
                 preferences.setProcessWidgetDisplayMode(baseNext.processWidgetDisplayMode)
+                preferences.setEnhancerConfigJson(baseNext.enhancerConfigJson)
+                preferences.setEnhancerModelsMetadataJson(baseNext.enhancerModelsMetadataJson)
             } else {
                 val mergedDirs = if (snapshot.directories.isNotEmpty()) {
                     BrowserDataBackupCodec.mergeDirectories(currentDirs, snapshot.directories)
@@ -908,4 +910,10 @@ class BrowserRepository(
 
     suspend fun setProcessWidgetDisplayMode(mode: com.example.browser.ProcessWidgetDisplayMode) =
         preferences.setProcessWidgetDisplayMode(mode)
+
+    suspend fun setEnhancerConfigJson(json: String) =
+        preferences.setEnhancerConfigJson(json)
+
+    suspend fun setEnhancerModelsMetadataJson(json: String) =
+        preferences.setEnhancerModelsMetadataJson(json)
 }

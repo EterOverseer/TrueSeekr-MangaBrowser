@@ -113,6 +113,8 @@ object BackupSettingsRegistry {
         "activeNavProfileId",
         "navProfilesConfigEncoded",
         "processWidgetDisplayModeId",
+        "enhancerConfigJson",
+        "enhancerModelsMetadataJson",
     )
 
     private val barHeightDescriptors: List<BackupSettingDescriptor> =
@@ -435,6 +437,24 @@ object BackupSettingsRegistry {
                 state.copy(processWidgetDisplayMode = ProcessWidgetDisplayMode.fromId(id))
             },
         ),
+        BackupSettingDescriptor(
+            backupKey = "enhancerConfigJson",
+            prefKeyName = "enhancer_config_json",
+            extract = { it.enhancerConfigJson },
+            apply = { state, raw ->
+                val v = raw as? String ?: return@BackupSettingDescriptor state
+                state.copy(enhancerConfigJson = v)
+            },
+        ),
+        BackupSettingDescriptor(
+            backupKey = "enhancerModelsMetadataJson",
+            prefKeyName = "enhancer_models_metadata_json",
+            extract = { it.enhancerModelsMetadataJson },
+            apply = { state, raw ->
+                val v = raw as? String ?: return@BackupSettingDescriptor state
+                state.copy(enhancerModelsMetadataJson = v)
+            },
+        ),
     ) + barHeightDescriptors
 
     fun registeredPrefKeyNames(): Set<String> = descriptors.map { it.prefKeyName }.toSet()
@@ -493,6 +513,8 @@ object BackupSettingsRegistry {
         record.activeNavProfileId?.let { raw["activeNavProfileId"] = it }
         record.navProfilesConfigEncoded?.let { raw["navProfilesConfigEncoded"] = it }
         record.processWidgetDisplayModeId?.let { raw["processWidgetDisplayModeId"] = it }
+        record.enhancerConfigJson?.let { raw["enhancerConfigJson"] = it }
+        record.enhancerModelsMetadataJson?.let { raw["enhancerModelsMetadataJson"] = it }
         record.extraValues.forEach { (k, v) ->
             if (k !in raw && v != null) {
                 val barSpec = BarHeightRegistry.specs.firstOrNull { it.backupKey == k }
@@ -553,6 +575,8 @@ object BackupSettingsRegistry {
             activeNavProfileId = clean["activeNavProfileId"] as? String,
             navProfilesConfigEncoded = clean["navProfilesConfigEncoded"] as? String,
             processWidgetDisplayModeId = clean["processWidgetDisplayModeId"] as? String,
+            enhancerConfigJson = clean["enhancerConfigJson"] as? String,
+            enhancerModelsMetadataJson = clean["enhancerModelsMetadataJson"] as? String,
             extraValues = extras,
         )
     }

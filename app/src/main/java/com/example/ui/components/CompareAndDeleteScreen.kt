@@ -92,6 +92,7 @@ fun CompareAndDeleteScreen(
     onConfirmDelete: () -> Unit,
     onDismissDeleteConfirm: () -> Unit,
     onDismissDeleteSummary: () -> Unit,
+    onCancelActive: (() -> Unit)? = null,
 ) {
     BackHandler(enabled = isBackEnabled) {
         onClose()
@@ -201,11 +202,39 @@ fun CompareAndDeleteScreen(
                     } else {
                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     }
-                    Text(
-                        text = if (state.isDeleting) "กำลังตรวจสอบซ้ำและลบไฟล์ต้นฉบับที่เลือก…" else state.scanStatusText,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = if (state.isDeleting) "กำลังตรวจสอบซ้ำและลบไฟล์ต้นฉบับที่เลือก…" else state.scanStatusText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(
+                            onClick = onClose,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("compare_run_background_button"),
+                        ) {
+                            Text(stringResource(R.string.bg_work_run_in_background))
+                        }
+                        if (onCancelActive != null) {
+                            TextButton(
+                                onClick = onCancelActive,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("compare_cancel_job_button"),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.action_cancel),
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                        }
+                    }
                 }
             }
 

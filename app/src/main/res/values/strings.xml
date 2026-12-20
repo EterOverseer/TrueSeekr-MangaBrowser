@@ -920,4 +920,30 @@
     <string name="nav_editor_hold_indicator">Hold progress indicator</string>
     <string name="nav_editor_hold_indicator_desc">Show a circular ring while holding a button</string>
     <string name="nav_app_icon_menu_cd">TrueSeekr menu</string>
+
+    <!-- Background Work & Initial Setup Import Backup -->
+    <string name="bg_work_run_in_background">Run in background</string>
+    <string name="setup_import_backup_title">มีไฟล์สำรองข้อมูลอยู่แล้ว?</string>
+    <string name="setup_import_backup_desc">นำเข้าไฟล์สำรอง (.zip หรือ .json) เพื่อกู้คืนการตั้งค่า แท็บ บุ๊กมาร์ก และรายการโฟลเดอร์ได้ทันที</string>
+    <string name="setup_import_backup_button">Import Backup</string>
+
+    <!-- Manga Image Enhancer -->
+    <string name="library_multiselect_enhance">Enhance</string>
+    <string name="enhancer_title">Manga Image Enhancer</string>
+    <string name="enhancer_subtitle">Offline CBZ upscaling &amp; line-art cleanup</string>
+    <string name="enhancer_entry_settings_title">Manga Image Enhancer</string>
+    <string name="enhancer_entry_settings_desc">Offline upscaling, hardware check, models &amp; enhancement presets</string>
+    <string name="enhancer_capabilities_title">Device Capabilities</string>
+    <string name="enhancer_models_title">Engines &amp; Model Manager</string>
+    <string name="enhancer_presets_title">Presets &amp; Settings</string>
+    <string name="enhancer_queue_title">Queue &amp; Candidates</string>
+    <string name="enhancer_start_button">Start Enhancement (%1$d CBZ)</string>
+    <string name="enhancer_preview_title">Before / After Comparison</string>
+    <string name="enhancer_preview_before">Before</string>
+    <string name="enhancer_preview_after">After</string>
+    <string name="enhancer_replace_original">Replace Original</string>
+    <string name="enhancer_keep_original">Keep Original</string>
+    <string name="enhancer_replace_confirm_title">Replace original CBZ?</string>
+    <string name="enhancer_replace_confirm_body">\"%1$s\" will be verified via SHA-256 and backed up before replacing the original archive. You can cancel to keep the original untouched.</string>
+    <string name="enhancer_open_process_center">Process Center</string>
 </resources>

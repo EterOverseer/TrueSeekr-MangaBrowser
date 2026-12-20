@@ -353,9 +353,11 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     val excluderViewerState: StateFlow<ExcluderViewerUiState> = excluderViewerCoordinator.state
 
+    private val bgScope = (application as? com.example.TrueSeekrApplication)?.appBackgroundScope ?: viewModelScope
+
     val compareAndDeleteCoordinator = CompareAndDeleteCoordinator(
         context = appContext,
-        scope = viewModelScope,
+        scope = bgScope,
         repository = repository,
         onNotify = { msg -> _events.tryEmit(BrowserUiEvent.ShowMessage(msg)) },
         onLibraryChanged = {
@@ -371,7 +373,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     val quickMoveFailedCoordinator = QuickMoveFailedCoordinator(
         context = appContext,
-        scope = viewModelScope,
+        scope = bgScope,
         repository = repository,
         onNotify = { msg -> _events.tryEmit(BrowserUiEvent.ShowMessage(msg)) },
         onCompleted = {
@@ -384,6 +386,31 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     val quickMoveFailedState: StateFlow<QuickMoveFailedUiState> =
         quickMoveFailedCoordinator.state
+
+    val mangaEnhancementManager = com.example.manga.enhancer.MangaEnhancementManager(
+        context = appContext,
+        scope = bgScope,
+        processCenter = processCenter,
+        onNotify = { msg -> _events.tryEmit(BrowserUiEvent.ShowMessage(msg)) },
+        onLibraryChanged = {
+            if (libraryState.value.isLibraryOpen) {
+                libraryCoordinator.refreshLibrary()
+            }
+        },
+        onConfigChanged = { nextCfg ->
+            viewModelScope.launch {
+                repository.setEnhancerConfigJson(nextCfg.toJson())
+            }
+        },
+        onModelsMetadataChanged = { metadataJson ->
+            viewModelScope.launch {
+                repository.setEnhancerModelsMetadataJson(metadataJson)
+            }
+        },
+    )
+
+    val enhancerState: StateFlow<com.example.manga.enhancer.MangaEnhancerUiState> =
+        mangaEnhancementManager.uiState
 
     val seriesMoveCasCoordinator = SeriesMoveCasCoordinator(
         context = appContext,
@@ -432,6 +459,16 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             selectedChapters = selected,
             currentTreeUri = libraryState.value.selectedEffectiveTreeUri,
         )
+    }
+
+    fun openEnhanceSelectedCbz() {
+        val selected = libraryCoordinator.getSelectedCbzChapters()
+        libraryCoordinator.exitSelectionMode()
+        mangaEnhancementManager.openCenter(preselectedChapters = selected)
+    }
+
+    fun openEnhancementCenter() {
+        mangaEnhancementManager.openCenter()
     }
 
     private val _longPressTarget = MutableStateFlow<WebLongPressTarget?>(null)
@@ -549,6 +586,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 autoCollapseOnComplete = initialSettings.processCenterAutoCollapseOnComplete,
                 logRetentionDays = initialSettings.processCenterLogRetentionDays,
             )
+            mangaEnhancementManager.applyConfigFromPreferences(initialSettings.enhancerConfigJson)
+            if (initialSettings.enhancerModelsMetadataJson.isNotBlank()) {
+                mangaEnhancementManager.restoreMetadataFromBackup(initialSettings.enhancerModelsMetadataJson)
+            }
             processCenter.initializeAndRecoverOnStartup()
             viewModelScope.launch {
                 repository.settings.collect { latest ->
@@ -1590,6 +1631,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 popupRedirectGuard.enabled = latestSettings.popupBlockerEnabled
                 adBlockEngine.updateSiteOverrides(repository.getSiteOverridesOnce())
                 adBlockEngine.updateCustomBlockRules(repository.getCustomBlockRulesOnce())
+                mangaEnhancementManager.applyConfigFromPreferences(latestSettings.enhancerConfigJson)
+                if (latestSettings.enhancerModelsMetadataJson.isNotBlank()) {
+                    mangaEnhancementManager.restoreMetadataFromBackup(latestSettings.enhancerModelsMetadataJson)
+                }
                 quickConverterCoordinator.refreshOutputFolderDisplay()
                 if (libraryState.value.isLibraryOpen) {
                     libraryCoordinator.refreshLibrary(selectDefaultOnOpen = (mode == ImportMode.REPLACE))

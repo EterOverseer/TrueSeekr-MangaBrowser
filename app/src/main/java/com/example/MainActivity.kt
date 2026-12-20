@@ -160,6 +160,7 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
     val compareAndDeleteState by viewModel.compareAndDeleteState.collectAsStateWithLifecycle()
     val quickMoveFailedState by viewModel.quickMoveFailedState.collectAsStateWithLifecycle()
     val seriesMoveCasState by viewModel.seriesMoveCasState.collectAsStateWithLifecycle()
+    val enhancerState by viewModel.enhancerState.collectAsStateWithLifecycle()
     val adFilterState by viewModel.adFilterState.collectAsStateWithLifecycle()
     val customBlockRules by viewModel.customBlockRules.collectAsStateWithLifecycle()
     val processCenterState by viewModel.processCenterState.collectAsStateWithLifecycle()
@@ -720,6 +721,7 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
             onToggleProcessCenterCompletedCount = { viewModel.setProcessCenterShowCompletedInCapsule(it) },
             onToggleProcessCenterAnimations = { viewModel.setProcessCenterAnimationsEnabled(it) },
             onSetProcessCenterRetentionDays = { viewModel.setProcessCenterLogRetentionDays(it) },
+            onOpenEnhancementCenter = { viewModel.openEnhancementCenter() },
         )
 
         BrowserSheet.CUSTOM_LAYOUT -> CustomLayoutScreen(
@@ -791,7 +793,10 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
             cbzReformatState = cbzReformatState,
             reFixState = reFixState,
             directoryDialogState = directoryDialogState,
-            isBackEnabled = !readerState.isOpen && !excluderViewerState.isOpen && !compareAndDeleteState.isOpen,
+            isBackEnabled = !readerState.isOpen &&
+                !excluderViewerState.isOpen &&
+                !compareAndDeleteState.isOpen &&
+                !enhancerState.isCenterOpen,
             onClose = { viewModel.libraryCoordinator.closeLibrary() },
             onSearchQueryChange = { q -> viewModel.libraryCoordinator.updateSearchQuery(q) },
             onToggleSeriesExpanded = { folderKey ->
@@ -833,6 +838,15 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
             onToggleSelectAllCbz = { viewModel.libraryCoordinator.toggleSelectAllCbzChapters() },
             onMoveSelectedClick = { viewModel.openMoveSelectedCbz() },
             onCasSelectedClick = { viewModel.openCasSelectedCbz() },
+            onEnhanceSelectedClick = { viewModel.openEnhanceSelectedCbz() },
+            compareAndDeleteActiveInBackground = compareAndDeleteState.isJobActiveInBackground,
+            onReopenCompareAndDelete = { viewModel.compareAndDeleteCoordinator.reopen() },
+            quickMoveFailedActiveInBackground = quickMoveFailedState.isJobActiveInBackground,
+            onReopenQuickMoveFailed = { viewModel.quickMoveFailedCoordinator.reopen() },
+            enhancerActiveInBackground = enhancerState.isEnhancing,
+            enhancerStatusText = enhancerState.activeStageText,
+            enhancerAwaitingApprovalCount = enhancerState.awaitingApprovalCount,
+            onOpenEnhancementCenter = { viewModel.openEnhancementCenter() },
             onReopenSeriesEdit = { viewModel.seriesEditCoordinator.reopenSheet() },
             onEditSeries = { group -> viewModel.openEditSeries(group) },
             onOpenChapter = { chapter, seriesChapters ->
@@ -859,6 +873,13 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
             onConfirmDelete = { viewModel.compareAndDeleteCoordinator.confirmDeleteSelectedVerifiedSources() },
             onDismissDeleteConfirm = { viewModel.compareAndDeleteCoordinator.dismissDeleteConfirm() },
             onDismissDeleteSummary = { viewModel.compareAndDeleteCoordinator.dismissDeleteSummary() },
+            onCancelActive = {
+                if (compareAndDeleteState.isDeleting) {
+                    viewModel.compareAndDeleteCoordinator.cancelActiveDelete()
+                } else {
+                    viewModel.compareAndDeleteCoordinator.cancelActiveScan()
+                }
+            },
         )
     }
 
@@ -866,7 +887,42 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
         state = quickMoveFailedState,
         onConfirmMove = { viewModel.quickMoveFailedCoordinator.confirmMoveFailedFiles() },
         onDismiss = { viewModel.quickMoveFailedCoordinator.close() },
+        onCancelActive = {
+            if (quickMoveFailedState.isMoving) {
+                viewModel.quickMoveFailedCoordinator.cancelActiveMove()
+            } else {
+                viewModel.quickMoveFailedCoordinator.cancelActiveScan()
+            }
+        },
     )
+
+    if (enhancerState.isCenterOpen) {
+        com.example.ui.components.EnhancementCenterScreen(
+            state = enhancerState,
+            onClose = { viewModel.mangaEnhancementManager.closeCenter() },
+            onRefreshCapabilities = { viewModel.mangaEnhancementManager.refreshCapabilities() },
+            onSelectPreset = { preset -> viewModel.mangaEnhancementManager.selectPreset(preset) },
+            onSelectEngine = { engine -> viewModel.mangaEnhancementManager.selectEngine(engine) },
+            onSelectModel = { modelId -> viewModel.mangaEnhancementManager.selectModel(modelId) },
+            onUpdateConfig = { transform -> viewModel.mangaEnhancementManager.updateConfig(transform) },
+            onDownloadModel = { modelId -> viewModel.mangaEnhancementManager.downloadModel(modelId) },
+            onPauseModelDownload = { modelId -> viewModel.mangaEnhancementManager.pauseModelDownload(modelId) },
+            onCancelModelDownload = { modelId -> viewModel.mangaEnhancementManager.cancelModelDownload(modelId) },
+            onDeleteModel = { modelId -> viewModel.mangaEnhancementManager.deleteModel(modelId) },
+            onStartEnhancement = { viewModel.mangaEnhancementManager.enqueueSelectedChapters() },
+            onCancelCandidateJob = { id -> viewModel.mangaEnhancementManager.cancelJobForCandidate(id) },
+            onOpenPreview = { cand -> viewModel.mangaEnhancementManager.openPreview(cand) },
+            onDismissPreview = { viewModel.mangaEnhancementManager.dismissPreview() },
+            onApproveReplace = { cand -> viewModel.mangaEnhancementManager.approveReplaceOriginal(cand) },
+            onKeepOriginal = { cand -> viewModel.mangaEnhancementManager.keepOriginal(cand) },
+            onDismissCandidate = { id -> viewModel.mangaEnhancementManager.dismissCandidate(id) },
+            onOpenProcessCenter = {
+                viewModel.mangaEnhancementManager.closeCenter()
+                viewModel.openProcessCenter()
+            },
+            onDismissStatusMessage = { viewModel.mangaEnhancementManager.clearStatusMessage() },
+        )
+    }
 
     SeriesMoveCasDialogs(
         state = seriesMoveCasState,
@@ -1131,6 +1187,7 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
             onNotificationPermissionResult = { viewModel.refreshDirectoryHealth() },
             onContinueAllReady = { viewModel.completeInitialSetup() },
             onContinueLimited = { viewModel.dismissInitialSetupAllowLimited() },
+            onImportBackup = { viewModel.requestImportBackup() },
         )
     }
 }
