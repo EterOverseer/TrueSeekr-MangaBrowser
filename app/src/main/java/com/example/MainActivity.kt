@@ -405,6 +405,13 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
                 viewModel.openMangaCapture()
             }
             BrowserActionId.TABS -> viewModel.openSheet(BrowserSheet.TABS)
+            BrowserActionId.TAB_GROUPS -> {
+                if (wasMenuOpen) viewModel.closeSheet()
+                viewModel.openGroupOrganizerSheet()
+            }
+            BrowserActionId.PROCESS_CENTER -> viewModel.openProcessCenter()
+            BrowserActionId.PROCESS_LOGS -> viewModel.openProcessCenter(com.example.process.ProcessPanelTab.LOGS)
+            BrowserActionId.RECENT_PAGES -> viewModel.openSheet(BrowserSheet.HISTORY)
             BrowserActionId.MENU -> viewModel.openSheet(BrowserSheet.MENU)
             BrowserActionId.LIBRARY -> viewModel.openMangaLibrary()
             BrowserActionId.BOOKMARKS -> viewModel.openSheet(BrowserSheet.BOOKMARKS)
@@ -424,7 +431,9 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
                 viewModel.reloadOrStop()
             }
             BrowserActionId.SETTINGS -> viewModel.openSheet(BrowserSheet.SETTINGS)
-            null -> Unit
+            BrowserActionId.NONE,
+            null,
+            -> Unit
         }
     }
 
@@ -471,6 +480,7 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
                         onShieldClick = { viewModel.openSheet(BrowserSheet.SHIELD) },
                         onBookmarkToggle = { viewModel.toggleBookmarkForCurrentPage() },
                         onReloadOrStop = { viewModel.reloadOrStop() },
+                        onOpenMenu = { viewModel.openSheet(BrowserSheet.MENU) },
                     )
                 }
 
@@ -488,6 +498,11 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
                     }
                     BrowserBottomBar(
                         buttonIds = customLayout.bottomBarIds,
+                        shortPressActions = customLayout.shortPressActions,
+                        longPressActions = customLayout.longPressActions,
+                        hapticsEnabled = state.settings.smartNavHapticsEnabled,
+                        showHoldProgressIndicator = state.settings.smartNavShowHoldIndicator,
+                        processButtonIndicator = com.example.browser.computeProcessButtonIndicator(processCenterState),
                         isHome = isHomePage,
                         isLoading = state.activeLiveState.isLoading,
                         canGoBack = state.activeLiveState.canGoBack && !isHomePage,
@@ -678,7 +693,7 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
             onClearCookies = { viewModel.clearCookies() },
             onClearAllData = { viewModel.clearAllBrowsingData() },
             onDismiss = { viewModel.closeSheet() },
-            onOpenProcessCenter = { viewModel.processCenter.expandPanel() },
+            onOpenProcessCenter = { viewModel.openProcessCenter() },
             onToggleProcessCenterEnabled = { viewModel.setProcessCenterEnabled(it) },
             onToggleProcessCenterIdleCapsule = { viewModel.setProcessCenterShowCapsuleWhenIdle(it) },
             onToggleProcessCenterGlassStyle = { viewModel.setProcessCenterGlassStyle(it) },
@@ -691,6 +706,14 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
 
         BrowserSheet.CUSTOM_LAYOUT -> CustomLayoutScreen(
             config = state.settings.customLayoutConfig,
+            activeProfileId = state.settings.activeNavProfileId,
+            profilesConfig = state.settings.navProfilesConfig,
+            hapticsEnabled = state.settings.smartNavHapticsEnabled,
+            showHoldProgressIndicator = state.settings.smartNavShowHoldIndicator,
+            onSelectProfile = { profileId -> viewModel.selectNavProfile(profileId) },
+            onRestoreProfileDefault = { profileId -> viewModel.restoreNavProfileDefault(profileId) },
+            onToggleHaptics = { enabled -> viewModel.setSmartNavHapticsEnabled(enabled) },
+            onToggleHoldIndicator = { enabled -> viewModel.setSmartNavShowHoldIndicator(enabled) },
             onUpdateConfig = { next -> viewModel.saveCustomLayoutConfig(next) },
             onResetDefault = { viewModel.resetCustomLayoutConfig() },
             onBack = { viewModel.openSheet(BrowserSheet.SETTINGS) },
@@ -703,6 +726,16 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
                 viewModel.openSheet(BrowserSheet.SETTINGS)
             },
             onCancel = { viewModel.openSheet(BrowserSheet.SETTINGS) },
+        )
+
+        BrowserSheet.PROCESS_CENTER -> com.example.ui.components.ProcessCenterScreen(
+            processCenter = viewModel.processCenter,
+            state = processCenterState,
+            settings = state.settings,
+            onClose = { viewModel.closeSheet() },
+            onRequestExportLogs = { viewModel.requestExportProcessLogs() },
+            onClearFinishedLogs = { viewModel.clearFinishedProcessLogs() },
+            onClearFinishedHistory = { viewModel.clearFinishedProcessHistory() },
         )
     }
 
@@ -1080,14 +1113,4 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
             onContinueLimited = { viewModel.dismissInitialSetupAllowLimited() },
         )
     }
-
-    com.example.ui.components.GlobalProcessCenterOverlay(
-        processCenter = viewModel.processCenter,
-        state = processCenterState,
-        settings = state.settings,
-        suppressCapsuleInReader = readerState.isOpen,
-        onRequestExportLogs = { viewModel.requestExportProcessLogs() },
-        onClearFinishedLogs = { viewModel.clearFinishedProcessLogs() },
-        onClearFinishedHistory = { viewModel.clearFinishedProcessHistory() },
-    )
 }

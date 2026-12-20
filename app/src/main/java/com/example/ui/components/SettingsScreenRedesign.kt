@@ -1247,8 +1247,8 @@ private fun SettingsAppearanceSection(
         )
         SettingsStyledSwitchRow(
             palette = palette,
-            title = stringResource(R.string.pc_settings_enabled),
-            subtitle = stringResource(R.string.pc_settings_enabled_desc),
+            title = stringResource(R.string.pc_settings_integrated_enabled),
+            subtitle = stringResource(R.string.pc_settings_integrated_desc),
             checked = settings.processCenterEnabled,
             onCheckedChange = onToggleProcessCenterEnabled,
             testTag = "settings_pc_enabled_switch",

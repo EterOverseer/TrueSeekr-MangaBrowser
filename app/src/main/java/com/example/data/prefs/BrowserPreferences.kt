@@ -15,6 +15,8 @@ import com.example.browser.BrowserBarDesignConfig
 import com.example.browser.BrowserCustomLayoutConfig
 import com.example.browser.MenuAnimationSpeed
 import com.example.browser.MenuStyle
+import com.example.browser.NavigationProfileId
+import com.example.browser.NavigationProfilesConfig
 import com.example.browser.SearchEngine
 import com.example.manga.LibraryDirectoryConfig
 import kotlinx.coroutines.flow.Flow
@@ -54,6 +56,10 @@ data class BrowserSettingsState(
     val processCenterShowCompletedInCapsule: Boolean = true,
     val processCenterAnimationsEnabled: Boolean = true,
     val processCenterLogRetentionDays: Int = 90,
+    val smartNavHapticsEnabled: Boolean = true,
+    val smartNavShowHoldIndicator: Boolean = true,
+    val activeNavProfileId: NavigationProfileId = NavigationProfileId.DEFAULT,
+    val navProfilesConfig: NavigationProfilesConfig = NavigationProfilesConfig.defaultConfig(),
 ) {
     fun barHeightFor(block: BrowserBarBlock): Int =
         BarHeightRegistry.clamp(
@@ -98,6 +104,10 @@ class BrowserPreferences(private val context: Context) {
         val PROCESS_CENTER_SHOW_COMPLETED_IN_CAPSULE = booleanPreferencesKey("process_center_show_completed_in_capsule")
         val PROCESS_CENTER_ANIMATIONS_ENABLED = booleanPreferencesKey("process_center_animations_enabled")
         val PROCESS_CENTER_LOG_RETENTION_DAYS = intPreferencesKey("process_center_log_retention_days")
+        val SMART_NAV_HAPTICS_ENABLED = booleanPreferencesKey("smart_nav_haptics_enabled")
+        val SMART_NAV_SHOW_HOLD_INDICATOR = booleanPreferencesKey("smart_nav_show_hold_indicator")
+        val ACTIVE_NAV_PROFILE_ID = stringPreferencesKey("active_nav_profile_id")
+        val NAV_PROFILES_CONFIG = stringPreferencesKey("nav_profiles_config")
 
         val ALL_DECLARED_KEY_NAMES: Set<String> = setOf(
             ACTIVE_TAB_ID.name,
@@ -129,6 +139,10 @@ class BrowserPreferences(private val context: Context) {
             PROCESS_CENTER_SHOW_COMPLETED_IN_CAPSULE.name,
             PROCESS_CENTER_ANIMATIONS_ENABLED.name,
             PROCESS_CENTER_LOG_RETENTION_DAYS.name,
+            SMART_NAV_HAPTICS_ENABLED.name,
+            SMART_NAV_SHOW_HOLD_INDICATOR.name,
+            ACTIVE_NAV_PROFILE_ID.name,
+            NAV_PROFILES_CONFIG.name,
         ) + BAR_HEIGHT_KEYS.values.map { it.name }
     }
 
@@ -176,6 +190,10 @@ class BrowserPreferences(private val context: Context) {
             processCenterShowCompletedInCapsule = prefs[Keys.PROCESS_CENTER_SHOW_COMPLETED_IN_CAPSULE] ?: true,
             processCenterAnimationsEnabled = prefs[Keys.PROCESS_CENTER_ANIMATIONS_ENABLED] ?: true,
             processCenterLogRetentionDays = (prefs[Keys.PROCESS_CENTER_LOG_RETENTION_DAYS] ?: 90).coerceIn(7, 365),
+            smartNavHapticsEnabled = prefs[Keys.SMART_NAV_HAPTICS_ENABLED] ?: true,
+            smartNavShowHoldIndicator = prefs[Keys.SMART_NAV_SHOW_HOLD_INDICATOR] ?: true,
+            activeNavProfileId = NavigationProfileId.fromId(prefs[Keys.ACTIVE_NAV_PROFILE_ID]),
+            navProfilesConfig = NavigationProfilesConfig.decode(prefs[Keys.NAV_PROFILES_CONFIG]),
         )
     }
 
@@ -308,6 +326,22 @@ class BrowserPreferences(private val context: Context) {
 
     suspend fun setProcessCenterLogRetentionDays(days: Int) {
         context.browserDataStore.edit { it[Keys.PROCESS_CENTER_LOG_RETENTION_DAYS] = days.coerceIn(7, 365) }
+    }
+
+    suspend fun setSmartNavHapticsEnabled(enabled: Boolean) {
+        context.browserDataStore.edit { it[Keys.SMART_NAV_HAPTICS_ENABLED] = enabled }
+    }
+
+    suspend fun setSmartNavShowHoldIndicator(enabled: Boolean) {
+        context.browserDataStore.edit { it[Keys.SMART_NAV_SHOW_HOLD_INDICATOR] = enabled }
+    }
+
+    suspend fun setActiveNavProfileId(profileId: NavigationProfileId) {
+        context.browserDataStore.edit { it[Keys.ACTIVE_NAV_PROFILE_ID] = profileId.id }
+    }
+
+    suspend fun setNavProfilesConfig(config: NavigationProfilesConfig) {
+        context.browserDataStore.edit { it[Keys.NAV_PROFILES_CONFIG] = config.encode() }
     }
 
     companion object {

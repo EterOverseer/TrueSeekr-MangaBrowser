@@ -5,6 +5,8 @@ import com.example.browser.BrowserBarDesignConfig
 import com.example.browser.BrowserCustomLayoutConfig
 import com.example.browser.MenuAnimationSpeed
 import com.example.browser.MenuStyle
+import com.example.browser.NavigationProfileId
+import com.example.browser.NavigationProfilesConfig
 import com.example.browser.SearchEngine
 import com.example.data.prefs.BrowserSettingsState
 import com.example.manga.LibraryDirectoryConfig
@@ -105,6 +107,10 @@ object BackupSettingsRegistry {
         "processCenterShowCompletedInCapsule",
         "processCenterAnimationsEnabled",
         "processCenterLogRetentionDays",
+        "smartNavHapticsEnabled",
+        "smartNavShowHoldIndicator",
+        "activeNavProfileId",
+        "navProfilesConfigEncoded",
     )
 
     private val barHeightDescriptors: List<BackupSettingDescriptor> =
@@ -382,6 +388,42 @@ object BackupSettingsRegistry {
                 state.copy(processCenterLogRetentionDays = v.coerceIn(7, 365))
             },
         ),
+        BackupSettingDescriptor(
+            backupKey = "smartNavHapticsEnabled",
+            prefKeyName = "smart_nav_haptics_enabled",
+            extract = { it.smartNavHapticsEnabled },
+            apply = { state, raw ->
+                val v = asBooleanOrNull(raw) ?: return@BackupSettingDescriptor state
+                state.copy(smartNavHapticsEnabled = v)
+            },
+        ),
+        BackupSettingDescriptor(
+            backupKey = "smartNavShowHoldIndicator",
+            prefKeyName = "smart_nav_show_hold_indicator",
+            extract = { it.smartNavShowHoldIndicator },
+            apply = { state, raw ->
+                val v = asBooleanOrNull(raw) ?: return@BackupSettingDescriptor state
+                state.copy(smartNavShowHoldIndicator = v)
+            },
+        ),
+        BackupSettingDescriptor(
+            backupKey = "activeNavProfileId",
+            prefKeyName = "active_nav_profile_id",
+            extract = { it.activeNavProfileId.id },
+            apply = { state, raw ->
+                val id = raw as? String ?: return@BackupSettingDescriptor state
+                state.copy(activeNavProfileId = NavigationProfileId.fromId(id))
+            },
+        ),
+        BackupSettingDescriptor(
+            backupKey = "navProfilesConfigEncoded",
+            prefKeyName = "nav_profiles_config",
+            extract = { it.navProfilesConfig.encode() },
+            apply = { state, raw ->
+                val encoded = raw as? String ?: return@BackupSettingDescriptor state
+                state.copy(navProfilesConfig = NavigationProfilesConfig.decode(encoded))
+            },
+        ),
     ) + barHeightDescriptors
 
     fun registeredPrefKeyNames(): Set<String> = descriptors.map { it.prefKeyName }.toSet()
@@ -435,6 +477,10 @@ object BackupSettingsRegistry {
         record.processCenterShowCompletedInCapsule?.let { raw["processCenterShowCompletedInCapsule"] = it }
         record.processCenterAnimationsEnabled?.let { raw["processCenterAnimationsEnabled"] = it }
         record.processCenterLogRetentionDays?.let { raw["processCenterLogRetentionDays"] = it.coerceIn(7, 365) }
+        record.smartNavHapticsEnabled?.let { raw["smartNavHapticsEnabled"] = it }
+        record.smartNavShowHoldIndicator?.let { raw["smartNavShowHoldIndicator"] = it }
+        record.activeNavProfileId?.let { raw["activeNavProfileId"] = it }
+        record.navProfilesConfigEncoded?.let { raw["navProfilesConfigEncoded"] = it }
         record.extraValues.forEach { (k, v) ->
             if (k !in raw && v != null) {
                 val barSpec = BarHeightRegistry.specs.firstOrNull { it.backupKey == k }
@@ -490,6 +536,10 @@ object BackupSettingsRegistry {
             processCenterShowCompletedInCapsule = asBooleanOrNull(clean["processCenterShowCompletedInCapsule"]),
             processCenterAnimationsEnabled = asBooleanOrNull(clean["processCenterAnimationsEnabled"]),
             processCenterLogRetentionDays = asIntOrNull(clean["processCenterLogRetentionDays"])?.coerceIn(7, 365),
+            smartNavHapticsEnabled = asBooleanOrNull(clean["smartNavHapticsEnabled"]),
+            smartNavShowHoldIndicator = asBooleanOrNull(clean["smartNavShowHoldIndicator"]),
+            activeNavProfileId = clean["activeNavProfileId"] as? String,
+            navProfilesConfigEncoded = clean["navProfilesConfigEncoded"] as? String,
             extraValues = extras,
         )
     }

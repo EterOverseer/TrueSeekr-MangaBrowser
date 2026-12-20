@@ -20,7 +20,8 @@ import com.example.process.ProcessLogSeverity
 import com.example.process.ProcessPersistenceStore
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import com.example.ui.components.GlobalProcessCenterOverlay
+import com.example.process.ProcessPanelTab
+import com.example.ui.components.ProcessCenterScreen
 import com.example.ui.theme.TrueSeekrBrowserTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -163,8 +164,9 @@ class GlobalProcessCenterRobolectricTest {
     }
 
     @Test
-    fun `capsule expands panel and hide button does not cancel running job`() = runBlocking {
+    fun `dedicated process center screen shows tabs and back button does not cancel running job`() = runBlocking {
         var cancelled = false
+        var closed = false
         val center = GlobalProcessCenter(
             store = store,
             scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
@@ -182,11 +184,11 @@ class GlobalProcessCenterRobolectricTest {
         composeRule.setContent {
             val uiState by center.uiState.collectAsState()
             TrueSeekrBrowserTheme(darkTheme = true) {
-                GlobalProcessCenterOverlay(
+                ProcessCenterScreen(
                     processCenter = center,
                     state = uiState,
                     settings = BrowserSettingsState(),
-                    suppressCapsuleInReader = false,
+                    onClose = { closed = true },
                     onRequestExportLogs = {},
                     onClearFinishedLogs = {},
                     onClearFinishedHistory = {},
@@ -194,14 +196,22 @@ class GlobalProcessCenterRobolectricTest {
             }
         }
 
-        composeRule.onNodeWithTag("process_center_capsule").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("process_center_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("process_center_capsule").assertDoesNotExist()
+        composeRule.onNodeWithTag("pc_tab_active").assertIsDisplayed()
+        composeRule.onNodeWithTag("pc_tab_queue").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("process_center_panel").assertIsDisplayed()
-        assertTrue(center.uiState.value.isExpanded)
+        assertEquals(ProcessPanelTab.QUEUE, center.uiState.value.selectedTab)
+        composeRule.onNodeWithTag("pc_tab_logs").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertEquals(ProcessPanelTab.LOGS, center.uiState.value.selectedTab)
+        composeRule.onNodeWithTag("pc_tab_history").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertEquals(ProcessPanelTab.HISTORY, center.uiState.value.selectedTab)
 
-        composeRule.onNodeWithTag("pc_panel_hide_button").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("pc_screen_back_button").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
-        assertTrue(center.uiState.value.isHidden)
+        assertTrue(closed)
         assertFalse(cancelled)
         assertFalse(center.isCancelRequested(job.jobId))
         assertEquals(ProcessJobStatus.RUNNING, center.uiState.value.jobs.first().status)

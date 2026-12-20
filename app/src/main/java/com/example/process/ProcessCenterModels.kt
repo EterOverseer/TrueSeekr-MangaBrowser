@@ -113,6 +113,7 @@ enum class ProcessLogFilter(val id: String, val label: String) {
 
 enum class ProcessPanelTab {
     ACTIVE,
+    QUEUE,
     LOGS,
     HISTORY,
 }
@@ -325,6 +326,13 @@ data class ProcessCenterUiState(
                     .thenByDescending { it.status == ProcessJobStatus.NEEDS_ATTENTION }
                     .thenByDescending { it.createdAtUtcMs },
             )
+
+    val runningJobs: List<ProcessJobRecord>
+        get() = activeJobs.filter { it.status != ProcessJobStatus.QUEUED }
+
+    val queuedJobs: List<ProcessJobRecord>
+        get() = jobs.filter { it.status == ProcessJobStatus.QUEUED }
+            .sortedBy { it.createdAtUtcMs }
 
     val runningOrQueuedCount: Int
         get() = jobs.count { it.status.isActive }

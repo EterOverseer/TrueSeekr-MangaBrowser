@@ -108,6 +108,7 @@ fun BrowserTopBar(
     onShieldClick: () -> Unit,
     onBookmarkToggle: () -> Unit,
     onReloadOrStop: () -> Unit,
+    onOpenMenu: (() -> Unit)? = null,
 ) {
     val clampedHeightDp = com.example.browser.BarHeightRegistry.clamp(
         com.example.browser.BrowserBarBlock.ADDRESS_BAR,
@@ -254,6 +255,21 @@ fun BrowserTopBar(
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
+                    }
+                }
+                if (onOpenMenu != null) {
+                    IconButton(
+                        onClick = onOpenMenu,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("top_bar_menu_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.MoreVert,
+                            contentDescription = stringResource(R.string.cd_menu),
+                            tint = MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier.size(20.dp),
+                        )
                     }
                 }
             }
@@ -514,8 +530,23 @@ fun BrowserTopBar(
                             modifier = Modifier.size(20.dp),
                         )
                     }
-                } else {
+                } else if (onOpenMenu == null) {
                     Spacer(modifier = Modifier.width(6.dp))
+                }
+                if (onOpenMenu != null) {
+                    IconButton(
+                        onClick = onOpenMenu,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("top_bar_menu_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.MoreVert,
+                            contentDescription = stringResource(R.string.cd_menu),
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
                 }
             }
 
@@ -630,6 +661,12 @@ fun PopupBlockedBanner(
 @Composable
 fun BrowserBottomBar(
     buttonIds: List<String>,
+    shortPressActions: Map<String, String> = emptyMap(),
+    longPressActions: Map<String, String> = emptyMap(),
+    hapticsEnabled: Boolean = true,
+    showHoldProgressIndicator: Boolean = true,
+    processButtonIndicator: com.example.browser.ProcessButtonIndicator =
+        com.example.browser.ProcessButtonIndicator.Idle,
     isHome: Boolean,
     isLoading: Boolean,
     canGoBack: Boolean,
@@ -650,15 +687,16 @@ fun BrowserBottomBar(
         com.example.browser.BrowserBarBlock.BUTTON_BAR,
         heightDp,
     )
-    val sanitizedIds = remember(buttonIds) {
+    val sanitizedConfig = remember(buttonIds, shortPressActions, longPressActions) {
         com.example.browser.BrowserCustomLayoutManager()
             .sanitize(
                 com.example.browser.BrowserCustomLayoutConfig(
                     bottomBarIds = buttonIds,
                     menuIds = emptyList(),
+                    shortPressActions = shortPressActions,
+                    longPressActions = longPressActions,
                 ),
             )
-            .bottomBarIds
     }
 
     Surface(
@@ -682,78 +720,93 @@ fun BrowserBottomBar(
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                sanitizedIds.forEach { actionId ->
-                    val spec = com.example.browser.BrowserActionRegistry.find(actionId) ?: return@forEach
-                    when (com.example.browser.BrowserActionId.fromId(actionId)) {
-                        com.example.browser.BrowserActionId.BACK -> {
-                            IconButton(
-                                onClick = { onExecuteAction(actionId) },
-                                enabled = canGoBack,
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("back_button"),
-                            ) {
-                                Icon(
-                                    imageVector = spec.icon,
-                                    contentDescription = stringResource(spec.labelRes),
-                                    tint = if (canGoBack) {
-                                        MaterialTheme.colorScheme.onSurface
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
-                                    },
-                                )
-                            }
-                        }
+                sanitizedConfig.bottomBarIds.forEach { buttonId ->
+                    val spec = com.example.browser.BrowserActionRegistry.find(buttonId) ?: return@forEach
+                    val shortId = sanitizedConfig.shortPressActionFor(buttonId)
+                    val longId = sanitizedConfig.longPressActionFor(buttonId)
+                    val shortSpec = com.example.browser.BrowserActionRegistry.find(shortId) ?: spec
+                    val longSpec = if (longId != com.example.browser.BrowserActionId.NONE.id) {
+                        com.example.browser.BrowserActionRegistry.find(longId)
+                    } else {
+                        null
+                    }
+                    val hasLongPress = longSpec != null
+                    val shortEnabled = when (com.example.browser.BrowserActionId.fromId(shortId)) {
+                        com.example.browser.BrowserActionId.BACK -> canGoBack
+                        com.example.browser.BrowserActionId.FORWARD -> canGoForward
+                        com.example.browser.BrowserActionId.RELOAD -> !isHome
+                        com.example.browser.BrowserActionId.SAVE_MANGA -> canSaveManga || mangaJobActive
+                        else -> true
+                    }
+                    val buttonTag = when (com.example.browser.BrowserActionId.fromId(buttonId)) {
+                        com.example.browser.BrowserActionId.BACK -> "back_button"
+                        com.example.browser.BrowserActionId.FORWARD -> "forward_button"
+                        com.example.browser.BrowserActionId.HOME -> "home_button"
+                        com.example.browser.BrowserActionId.SAVE_MANGA -> "save_manga_button"
+                        com.example.browser.BrowserActionId.TABS -> "tabs_button"
+                        com.example.browser.BrowserActionId.PROCESS_CENTER -> "process_center_button"
+                        com.example.browser.BrowserActionId.MENU -> "menu_button"
+                        com.example.browser.BrowserActionId.RELOAD -> "bottom_action_reload"
+                        com.example.browser.BrowserActionId.DESKTOP_MODE -> "bottom_action_desktop_mode"
+                        com.example.browser.BrowserActionId.ADBLOCK -> "bottom_action_adblock"
+                        else -> "bottom_action_${spec.id}"
+                    }
+                    val badgeSuffix = if (com.example.browser.BrowserActionId.fromId(buttonId) ==
+                        com.example.browser.BrowserActionId.PROCESS_CENTER
+                    ) {
+                        processBadgeSemanticsSuffix(processButtonIndicator)
+                    } else {
+                        ""
+                    }
+                    val shortLabel = stringResource(shortSpec.labelRes)
+                    val longLabel = longSpec?.let { stringResource(it.labelRes) }
+                    val cdText = stringResource(spec.labelRes) + badgeSuffix
 
-                        com.example.browser.BrowserActionId.FORWARD -> {
-                            IconButton(
-                                onClick = { onExecuteAction(actionId) },
-                                enabled = canGoForward,
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("forward_button"),
-                            ) {
-                                Icon(
-                                    imageVector = spec.icon,
-                                    contentDescription = stringResource(spec.labelRes),
-                                    tint = if (canGoForward) {
-                                        MaterialTheme.colorScheme.onSurface
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
-                                    },
-                                )
+                    SmartNavigationButton(
+                        contentDescription = cdText,
+                        shortPressLabel = shortLabel,
+                        longPressLabel = longLabel,
+                        hasLongPress = hasLongPress,
+                        shortPressEnabled = shortEnabled,
+                        longPressEnabled = hasLongPress,
+                        hapticsEnabled = hapticsEnabled,
+                        showHoldProgressIndicator = showHoldProgressIndicator,
+                        testTag = buttonTag,
+                        onShortPress = { onExecuteAction(shortId) },
+                        onLongPress = {
+                            if (longSpec != null) {
+                                onExecuteAction(longSpec.id)
                             }
-                        }
+                        },
+                    ) {
+                        when (com.example.browser.BrowserActionId.fromId(buttonId)) {
+                            com.example.browser.BrowserActionId.BACK -> Icon(
+                                imageVector = spec.icon,
+                                contentDescription = null,
+                                tint = if (shortEnabled) {
+                                    MaterialTheme.colorScheme.onSurface
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                                },
+                            )
 
-                        com.example.browser.BrowserActionId.HOME -> {
-                            IconButton(
-                                onClick = { onExecuteAction(actionId) },
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("home_button"),
-                            ) {
-                                Icon(
-                                    imageVector = spec.icon,
-                                    contentDescription = stringResource(spec.labelRes),
-                                    tint = MaterialTheme.colorScheme.onSurface,
-                                )
-                            }
-                        }
+                            com.example.browser.BrowserActionId.FORWARD -> Icon(
+                                imageVector = spec.icon,
+                                contentDescription = null,
+                                tint = if (shortEnabled) {
+                                    MaterialTheme.colorScheme.onSurface
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                                },
+                            )
 
-                        com.example.browser.BrowserActionId.SAVE_MANGA -> {
-                            Surface(
+                            com.example.browser.BrowserActionId.SAVE_MANGA -> Surface(
                                 shape = RoundedCornerShape(999.dp),
                                 color = when {
                                     mangaJobActive -> MaterialTheme.colorScheme.secondaryContainer
                                     canSaveManga -> MaterialTheme.colorScheme.primaryContainer
                                     else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
                                 },
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .clickable(enabled = canSaveManga || mangaJobActive) {
-                                        onExecuteAction(actionId)
-                                    }
-                                    .testTag("save_manga_button"),
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -774,140 +827,77 @@ fun BrowserBottomBar(
                                             } else {
                                                 MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
                                             },
-                                            modifier = Modifier.size(16.dp),
+                                            modifier = Modifier.size(18.dp),
                                         )
                                     }
-                                    Spacer(modifier = Modifier.width(5.dp))
+                                    if (!mangaJobProgressText.isNullOrBlank()) {
+                                        Spacer(modifier = Modifier.width(5.dp))
+                                        Text(
+                                            text = mangaJobProgressText,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
+
+                            com.example.browser.BrowserActionId.TABS -> Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.onSurface),
+                                modifier = Modifier.size(22.dp),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
                                     Text(
-                                        text = mangaJobProgressText
-                                            ?: stringResource(R.string.manga_save_button),
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = when {
-                                            mangaJobActive -> MaterialTheme.colorScheme.onSecondaryContainer
-                                            canSaveManga -> MaterialTheme.colorScheme.onPrimaryContainer
-                                            else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-                                        },
-                                        maxLines = 1,
+                                        text = if (tabCount > 99) "99+" else tabCount.toString(),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
                                     )
                                 }
                             }
-                        }
 
-                        com.example.browser.BrowserActionId.TABS -> {
-                            IconButton(
-                                onClick = { onExecuteAction(actionId) },
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("tabs_button"),
-                            ) {
-                                Surface(
-                                    shape = RoundedCornerShape(6.dp),
-                                    color = MaterialTheme.colorScheme.surfaceVariant,
-                                    border = BorderStroke(
-                                        1.5.dp,
-                                        MaterialTheme.colorScheme.onSurface,
-                                    ),
-                                    modifier = Modifier.size(22.dp),
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Text(
-                                            text = if (tabCount > 99) "99+" else tabCount.toString(),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        com.example.browser.BrowserActionId.MENU -> {
-                            IconButton(
-                                onClick = { onExecuteAction(actionId) },
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("menu_button"),
-                            ) {
-                                Icon(
-                                    imageVector = spec.icon,
-                                    contentDescription = stringResource(spec.labelRes),
-                                    tint = MaterialTheme.colorScheme.onSurface,
+                            com.example.browser.BrowserActionId.PROCESS_CENTER ->
+                                ProcessCenterNavIcon(
+                                    spec = spec,
+                                    indicator = processButtonIndicator,
                                 )
-                            }
-                        }
 
-                        com.example.browser.BrowserActionId.RELOAD -> {
-                            IconButton(
-                                onClick = { onExecuteAction(actionId) },
-                                enabled = !isHome,
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("bottom_action_reload"),
-                            ) {
-                                Icon(
-                                    imageVector = if (isLoading) Icons.Rounded.Close else spec.icon,
-                                    contentDescription = stringResource(
-                                        if (isLoading) R.string.cd_stop else R.string.cd_reload,
-                                    ),
-                                    tint = if (!isHome) {
-                                        MaterialTheme.colorScheme.onSurface
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
-                                    },
-                                )
-                            }
-                        }
+                            com.example.browser.BrowserActionId.RELOAD -> Icon(
+                                imageVector = if (isLoading) Icons.Rounded.Close else spec.icon,
+                                contentDescription = null,
+                                tint = if (shortEnabled) {
+                                    MaterialTheme.colorScheme.onSurface
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                                },
+                            )
 
-                        com.example.browser.BrowserActionId.DESKTOP_MODE -> {
-                            IconButton(
-                                onClick = { onExecuteAction(actionId) },
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("bottom_action_desktop_mode"),
-                            ) {
-                                Icon(
-                                    imageVector = spec.icon,
-                                    contentDescription = stringResource(spec.labelRes),
-                                    tint = if (isDesktopMode) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurface
-                                    },
-                                )
-                            }
-                        }
+                            com.example.browser.BrowserActionId.DESKTOP_MODE -> Icon(
+                                imageVector = spec.icon,
+                                contentDescription = null,
+                                tint = if (isDesktopMode) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                            )
 
-                        com.example.browser.BrowserActionId.ADBLOCK -> {
-                            IconButton(
-                                onClick = { onExecuteAction(actionId) },
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("bottom_action_adblock"),
-                            ) {
-                                Icon(
-                                    imageVector = if (isAdBlockActive) Icons.Rounded.Shield else Icons.Outlined.Shield,
-                                    contentDescription = stringResource(spec.labelRes),
-                                    tint = if (isAdBlockActive) {
-                                        MaterialTheme.colorScheme.secondary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                )
-                            }
-                        }
+                            com.example.browser.BrowserActionId.ADBLOCK -> Icon(
+                                imageVector = if (isAdBlockActive) Icons.Rounded.Shield else Icons.Outlined.Shield,
+                                contentDescription = null,
+                                tint = if (isAdBlockActive) {
+                                    MaterialTheme.colorScheme.secondary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
 
-                        else -> {
-                            IconButton(
-                                onClick = { onExecuteAction(actionId) },
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("bottom_action_${spec.id}"),
-                            ) {
-                                Icon(
-                                    imageVector = spec.icon,
-                                    contentDescription = stringResource(spec.labelRes),
-                                    tint = MaterialTheme.colorScheme.onSurface,
-                                )
-                            }
+                            else -> Icon(
+                                imageVector = spec.icon,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurface,
+                            )
                         }
                     }
                 }

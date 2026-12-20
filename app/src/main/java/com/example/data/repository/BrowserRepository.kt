@@ -811,6 +811,10 @@ class BrowserRepository(
                 preferences.setProcessCenterShowCompletedInCapsule(baseNext.processCenterShowCompletedInCapsule)
                 preferences.setProcessCenterAnimationsEnabled(baseNext.processCenterAnimationsEnabled)
                 preferences.setProcessCenterLogRetentionDays(baseNext.processCenterLogRetentionDays)
+                preferences.setSmartNavHapticsEnabled(baseNext.smartNavHapticsEnabled)
+                preferences.setSmartNavShowHoldIndicator(baseNext.smartNavShowHoldIndicator)
+                preferences.setActiveNavProfileId(baseNext.activeNavProfileId)
+                preferences.setNavProfilesConfig(baseNext.navProfilesConfig)
             } else {
                 val mergedDirs = if (snapshot.directories.isNotEmpty()) {
                     BrowserDataBackupCodec.mergeDirectories(currentDirs, snapshot.directories)
@@ -888,4 +892,16 @@ class BrowserRepository(
     }
 
     suspend fun removeCustomBlockRule(id: Long) = customBlockRuleDao.deleteById(id)
+
+    suspend fun setSmartNavHapticsEnabled(enabled: Boolean) =
+        preferences.setSmartNavHapticsEnabled(enabled)
+
+    suspend fun setSmartNavShowHoldIndicator(enabled: Boolean) =
+        preferences.setSmartNavShowHoldIndicator(enabled)
+
+    suspend fun setActiveNavProfileId(profileId: com.example.browser.NavigationProfileId) =
+        preferences.setActiveNavProfileId(profileId)
+
+    suspend fun setNavProfilesConfig(config: com.example.browser.NavigationProfilesConfig) =
+        preferences.setNavProfilesConfig(config)
 }

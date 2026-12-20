@@ -33,33 +33,50 @@ class BrowserLayoutAndTabsUnitTest {
         val manager = BrowserCustomLayoutManager()
         val defaults = manager.resetToDefaults()
 
-        // Default bottom bar has 6 buttons including locked MENU
-        assertEquals(6, defaults.bottomBarIds.size)
-        assertTrue(BrowserActionId.MENU.id in defaults.bottomBarIds)
+        // Default bottom bar has 5 Smart Navigation buttons: Back, Forward, Home, Tabs, Process Center
+        assertEquals(
+            listOf(
+                BrowserActionId.BACK.id,
+                BrowserActionId.FORWARD.id,
+                BrowserActionId.HOME.id,
+                BrowserActionId.TABS.id,
+                BrowserActionId.PROCESS_CENTER.id,
+            ),
+            defaults.bottomBarIds,
+        )
+        assertFalse(BrowserActionId.MENU.id in defaults.bottomBarIds)
         assertTrue(BrowserActionId.SETTINGS.id in defaults.menuIds)
 
-        // Removing MENU from bottom bar or SETTINGS from menu is ignored
-        val afterMenuRemoveAttempt = manager.removeFromBottomBar(defaults, BrowserActionId.MENU.id)
-        assertTrue(BrowserActionId.MENU.id in afterMenuRemoveAttempt.bottomBarIds)
-
+        // Removing SETTINGS from menu is ignored (locked)
         val afterSettingsRemoveAttempt = manager.removeFromMenu(defaults, BrowserActionId.SETTINGS.id)
         assertTrue(BrowserActionId.SETTINGS.id in afterSettingsRemoveAttempt.menuIds)
 
+        // Adding MENU as the 6th button succeeds (limit is 6)
+        assertTrue(manager.canAddToBottomBar(defaults, BrowserActionId.MENU.id))
+        val withMenu = manager.addToBottomBar(defaults, BrowserActionId.MENU.id)
+        assertEquals(BrowserActionRegistry.MAX_BOTTOM_BAR_BUTTONS, withMenu.bottomBarIds.size)
+        assertTrue(BrowserActionId.MENU.id in withMenu.bottomBarIds)
+
         // Adding a 7th button when bottom bar is full (6) is rejected
-        assertFalse(manager.canAddToBottomBar(defaults, BrowserActionId.RELOAD.id))
-        val rejectedAdd = manager.addToBottomBar(defaults, BrowserActionId.RELOAD.id)
-        assertEquals(defaults.bottomBarIds, rejectedAdd.bottomBarIds)
+        assertFalse(manager.canAddToBottomBar(withMenu, BrowserActionId.RELOAD.id))
+        val rejectedAdd = manager.addToBottomBar(withMenu, BrowserActionId.RELOAD.id)
+        assertEquals(withMenu.bottomBarIds, rejectedAdd.bottomBarIds)
         assertFalse(BrowserActionId.RELOAD.id in rejectedAdd.bottomBarIds)
 
-        // Removing an unlocked button drops count to 5, allowing RELOAD to be added up to 6
+        // MENU is no longer locked in bottom bar and can be removed back to 5
+        val afterRemoveMenu = manager.removeFromBottomBar(withMenu, BrowserActionId.MENU.id)
+        assertEquals(5, afterRemoveMenu.bottomBarIds.size)
+        assertFalse(BrowserActionId.MENU.id in afterRemoveMenu.bottomBarIds)
+
+        // Removing an unlocked button drops count to 4, allowing RELOAD to be added
         val afterRemoveBack = manager.removeFromBottomBar(defaults, BrowserActionId.BACK.id)
-        assertEquals(5, afterRemoveBack.bottomBarIds.size)
+        assertEquals(4, afterRemoveBack.bottomBarIds.size)
         assertTrue(manager.canAddToBottomBar(afterRemoveBack, BrowserActionId.RELOAD.id))
         val afterAddReload = manager.addToBottomBar(afterRemoveBack, BrowserActionId.RELOAD.id)
-        assertEquals(6, afterAddReload.bottomBarIds.size)
+        assertEquals(5, afterAddReload.bottomBarIds.size)
         assertTrue(BrowserActionId.RELOAD.id in afterAddReload.bottomBarIds)
 
-        // Sanitize also drops excess unlocked buttons while keeping locked MENU
+        // Sanitize caps excess buttons at MAX_BOTTOM_BAR_BUTTONS and keeps locked SETTINGS in menu
         val oversized = BrowserCustomLayoutConfig(
             bottomBarIds = listOf(
                 BrowserActionId.BACK.id,
@@ -74,7 +91,6 @@ class BrowserLayoutAndTabsUnitTest {
         )
         val sanitized = manager.sanitize(oversized)
         assertEquals(BrowserActionRegistry.MAX_BOTTOM_BAR_BUTTONS, sanitized.bottomBarIds.size)
-        assertTrue(BrowserActionId.MENU.id in sanitized.bottomBarIds)
         assertTrue(BrowserActionId.SETTINGS.id in sanitized.menuIds)
     }
 

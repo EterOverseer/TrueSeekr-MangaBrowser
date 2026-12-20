@@ -76,6 +76,9 @@ import com.example.browser.BrowserBarBlock
 import com.example.browser.BrowserBarDesignConfig
 import com.example.browser.BrowserCustomLayoutConfig
 import com.example.browser.BrowserCustomLayoutManager
+import androidx.compose.foundation.clickable
+import com.example.browser.NavigationProfileId
+import com.example.browser.NavigationProfilesConfig
 import androidx.compose.ui.draw.clipToBounds
 import kotlin.math.roundToInt
 
@@ -85,11 +88,24 @@ fun CustomLayoutScreen(
     onUpdateConfig: (BrowserCustomLayoutConfig) -> Unit,
     onResetDefault: () -> Unit,
     onBack: () -> Unit,
+    activeProfileId: NavigationProfileId = NavigationProfileId.DEFAULT,
+    profilesConfig: NavigationProfilesConfig = NavigationProfilesConfig.defaultConfig(),
+    hapticsEnabled: Boolean = true,
+    showHoldProgressIndicator: Boolean = true,
+    onSelectProfile: (NavigationProfileId) -> Unit = {},
+    onRestoreProfileDefault: (NavigationProfileId) -> Unit = {},
+    onToggleHaptics: (Boolean) -> Unit = {},
+    onToggleHoldIndicator: (Boolean) -> Unit = {},
 ) {
     BackHandler(onBack = onBack)
 
     val manager = remember { BrowserCustomLayoutManager() }
     val sanitized = remember(config) { manager.sanitize(config) }
+    var selectedButtonId by remember { mutableStateOf(sanitized.bottomBarIds.firstOrNull()) }
+    val effectiveSelectedId = selectedButtonId?.takeIf { it in sanitized.bottomBarIds }
+        ?: sanitized.bottomBarIds.firstOrNull()
+    val shortPressCandidates = remember(manager) { manager.availableShortPressActions() }
+    val longPressCandidates = remember(manager) { manager.availableLongPressActions() }
     val bottomActiveSpecs = remember(sanitized) {
         sanitized.bottomBarIds.mapNotNull { BrowserActionRegistry.find(it) }
     }
@@ -162,6 +178,66 @@ fun CustomLayoutScreen(
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                NavigationProfilesCard(
+                    activeProfileId = activeProfileId,
+                    onSelectProfile = onSelectProfile,
+                    onRestoreProfileDefault = onRestoreProfileDefault,
+                )
+
+                SmartNavigationLivePreviewBar(
+                    config = sanitized,
+                    selectedButtonId = effectiveSelectedId,
+                    onSelectButton = { selectedButtonId = it },
+                )
+
+                if (effectiveSelectedId != null) {
+                    val selectedIndex = sanitized.bottomBarIds.indexOf(effectiveSelectedId)
+                    SelectedButtonConfigCard(
+                        buttonId = effectiveSelectedId,
+                        config = sanitized,
+                        shortPressCandidates = shortPressCandidates,
+                        longPressCandidates = longPressCandidates,
+                        hapticsEnabled = hapticsEnabled,
+                        showHoldProgressIndicator = showHoldProgressIndicator,
+                        onMoveLeft = {
+                            if (selectedIndex > 0) {
+                                onUpdateConfig(
+                                    manager.reorderBottomBar(
+                                        sanitized,
+                                        selectedIndex,
+                                        selectedIndex - 1,
+                                    ),
+                                )
+                            }
+                        },
+                        onMoveRight = {
+                            if (selectedIndex in 0 until sanitized.bottomBarIds.lastIndex) {
+                                onUpdateConfig(
+                                    manager.reorderBottomBar(
+                                        sanitized,
+                                        selectedIndex,
+                                        selectedIndex + 1,
+                                    ),
+                                )
+                            }
+                        },
+                        onSelectShortPress = { actionId ->
+                            onUpdateConfig(
+                                manager.setShortPressAction(sanitized, effectiveSelectedId, actionId),
+                            )
+                        },
+                        onSelectLongPress = { actionId ->
+                            onUpdateConfig(
+                                manager.setLongPressAction(sanitized, effectiveSelectedId, actionId),
+                            )
+                        },
+                        onToggleHaptics = onToggleHaptics,
+                        onToggleHoldIndicator = onToggleHoldIndicator,
+                    )
+                }
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+
                 // Bottom Bar section
                 Text(
                     text = stringResource(
@@ -189,6 +265,8 @@ fun CustomLayoutScreen(
                         onUpdateConfig(manager.removeFromBottomBar(sanitized, spec.id))
                     },
                     sectionPrefix = "bottom",
+                    selectedId = effectiveSelectedId,
+                    onSelect = { spec -> selectedButtonId = spec.id },
                 )
 
                 if (bottomAvailableSpecs.isNotEmpty()) {
@@ -268,6 +346,8 @@ private fun DraggableActionList(
     onReorder: (fromIdx: Int, toIdx: Int) -> Unit,
     onRemove: (BrowserActionSpec) -> Unit,
     sectionPrefix: String,
+    selectedId: String? = null,
+    onSelect: ((BrowserActionSpec) -> Unit)? = null,
 ) {
     var draggedId by remember { mutableStateOf<String?>(null) }
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
@@ -276,19 +356,20 @@ private fun DraggableActionList(
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         specs.forEachIndexed { index, spec ->
             val isDragging = draggedId == spec.id
+            val isSelected = selectedId != null && spec.id == selectedId
             val locked = isLockedPredicate(spec)
 
             Surface(
                 shape = RoundedCornerShape(12.dp),
-                color = if (isDragging) {
-                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
-                } else {
-                    MaterialTheme.colorScheme.surfaceVariant
+                color = when {
+                    isDragging -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+                    isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                    else -> MaterialTheme.colorScheme.surfaceVariant
                 },
-                border = if (isDragging) {
-                    BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
-                } else {
-                    BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+                border = when {
+                    isDragging -> BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+                    isSelected -> BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.8f))
+                    else -> BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
                 },
                 modifier = Modifier
                     .fillMaxWidth()
@@ -301,6 +382,13 @@ private fun DraggableActionList(
                             rowHeightPx = size.height.toFloat() + 14f
                         }
                     }
+                    .then(
+                        if (onSelect != null) {
+                            Modifier.clickable { onSelect(spec) }
+                        } else {
+                            Modifier
+                        },
+                    )
                     .testTag("layout_active_${sectionPrefix}_${spec.id}"),
             ) {
                 Row(

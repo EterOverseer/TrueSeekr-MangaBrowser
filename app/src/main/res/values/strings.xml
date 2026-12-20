@@ -874,4 +874,37 @@
     <string name="pc_settings_animations_desc">Animate capsule and panel transitions</string>
     <string name="pc_settings_retention">Log retention: %1$d days</string>
     <string name="pc_settings_open_now">Open Process Center</string>
+    <string name="pc_settings_integrated_enabled">Enable Process Center</string>
+    <string name="pc_settings_integrated_desc">Manage background jobs, queue, logs, and history from bottom navigation</string>
+    <string name="pc_tab_queue">Queue</string>
+    <string name="pc_queue_empty">No queued jobs waiting</string>
+    <string name="pc_badge_active_one">1 active job</string>
+    <string name="pc_badge_active_multi">%1$d active jobs</string>
+    <string name="pc_badge_warning">Needs attention or warnings</string>
+    <string name="pc_badge_error">Unread process errors</string>
+    <string name="nav_action_tab_groups">Tab Groups</string>
+    <string name="nav_action_process_center">Process Center</string>
+    <string name="nav_action_process_logs">Process Logs</string>
+    <string name="nav_action_recent_pages">Recent Pages</string>
+    <string name="nav_action_none">None</string>
+    <string name="nav_profile_section">Navigation Profiles</string>
+    <string name="nav_profile_default">Default</string>
+    <string name="nav_profile_reading">Reading</string>
+    <string name="nav_profile_custom">Custom</string>
+    <string name="nav_profile_restore_default">Restore Default</string>
+    <string name="nav_profile_hint">Profiles save independently — switching never overwrites your Custom layout.</string>
+    <string name="nav_preview_title">Live Bar Preview</string>
+    <string name="nav_preview_hint">Tap a button to configure its Short Press and Long Press actions. Long Press is disabled in Edit Mode.</string>
+    <string name="nav_editor_selected">Selected: %1$s</string>
+    <string name="nav_editor_position">Position %1$d of %2$d</string>
+    <string name="nav_editor_move_left">Move left</string>
+    <string name="nav_editor_move_right">Move right</string>
+    <string name="nav_editor_short_press">Short Press Action</string>
+    <string name="nav_editor_long_press">Long Press Action</string>
+    <string name="nav_editor_preview_tap">Tap = %1$s</string>
+    <string name="nav_editor_preview_hold">Hold = %1$s</string>
+    <string name="nav_editor_haptics">Haptic feedback on Long Press</string>
+    <string name="nav_editor_haptics_desc">Subtle vibration when a secondary hold action triggers</string>
+    <string name="nav_editor_hold_indicator">Hold progress indicator</string>
+    <string name="nav_editor_hold_indicator_desc">Show a circular ring while holding a button</string>
 </resources>

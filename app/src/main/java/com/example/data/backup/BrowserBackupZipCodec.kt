@@ -178,6 +178,17 @@ object BrowserBackupZipCodec {
         val directories = BrowserDataBackupCodec.parseDirectories(settingsRootObj)
         val adFilterLists = BrowserDataBackupCodec.parseAdFilterLists(settingsRootObj)
 
+        val compatibilityWarnings = buildList {
+            if (schemaVersion < BrowserBackupSnapshot.CURRENT_VERSION) {
+                add("Backup schema v$schemaVersion migrated safely to v${BrowserBackupSnapshot.CURRENT_VERSION} defaults.")
+            }
+            val rawLayout = settingsRecord?.customLayoutConfigEncoded
+            if (!rawLayout.isNullOrBlank()) {
+                val report = com.example.browser.BrowserCustomLayoutConfig.decodeWithReport(rawLayout)
+                addAll(report.warnings)
+            }
+        }
+
         return BackupParseResult.Success(
             BrowserBackupSnapshot(
                 format = BrowserBackupSnapshot.ZIP_MANIFEST_FORMAT,
@@ -198,6 +209,7 @@ object BrowserBackupZipCodec {
                 readingProgress = readingProgress,
                 directories = directories,
                 adFilterLists = adFilterLists,
+                compatibilityWarnings = compatibilityWarnings,
             ),
         )
     }

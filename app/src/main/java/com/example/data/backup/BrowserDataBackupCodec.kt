@@ -176,6 +176,10 @@ data class BackupSettingsRecord(
     val processCenterShowCompletedInCapsule: Boolean? = null,
     val processCenterAnimationsEnabled: Boolean? = null,
     val processCenterLogRetentionDays: Int? = null,
+    val smartNavHapticsEnabled: Boolean? = null,
+    val smartNavShowHoldIndicator: Boolean? = null,
+    val activeNavProfileId: String? = null,
+    val navProfilesConfigEncoded: String? = null,
     val extraValues: Map<String, Any?> = emptyMap(),
 ) {
     companion object {
@@ -212,6 +216,10 @@ data class BackupSettingsRecord(
                 processCenterShowCompletedInCapsule = state.processCenterShowCompletedInCapsule,
                 processCenterAnimationsEnabled = state.processCenterAnimationsEnabled,
                 processCenterLogRetentionDays = state.processCenterLogRetentionDays,
+                smartNavHapticsEnabled = state.smartNavHapticsEnabled,
+                smartNavShowHoldIndicator = state.smartNavShowHoldIndicator,
+                activeNavProfileId = state.activeNavProfileId.id,
+                navProfilesConfigEncoded = state.navProfilesConfig.encode(),
                 extraValues = dynamicBarHeights,
             )
         }
@@ -240,6 +248,7 @@ data class BrowserBackupSnapshot(
     val readingProgress: List<BackupReadingProgressRecord> = emptyList(),
     val directories: List<BackupDirectoryRecord> = emptyList(),
     val adFilterLists: List<BackupAdFilterRecord> = emptyList(),
+    val compatibilityWarnings: List<String> = emptyList(),
 ) {
     fun countsSummary(): BackupCountsSummary {
         val settingsItemCount = BackupSettingsRegistry.countPresentSettings(settings)
@@ -264,7 +273,7 @@ data class BrowserBackupSnapshot(
         const val CURRENT_FORMAT = "trueseekr_browser_backup"
         const val LEGACY_FORMAT = "trueseekr_backup"
         const val ZIP_MANIFEST_FORMAT = "trueseekr_manga_browser_backup"
-        const val CURRENT_VERSION = 3
+        const val CURRENT_VERSION = 4
     }
 }
 
@@ -602,6 +611,30 @@ object BrowserDataBackupCodec {
         val directories = parseDirectories(parsedRoot)
         val adFilterLists = parseAdFilterLists(parsedRoot)
 
+        val compatibilityWarnings = buildList {
+            if (version < BrowserBackupSnapshot.CURRENT_VERSION) {
+                add("Backup schema v$version migrated safely to v${BrowserBackupSnapshot.CURRENT_VERSION} defaults.")
+            }
+            val rawLayout = settings?.customLayoutConfigEncoded
+                ?: settingsObj?.stringOrNull("customLayoutConfig")
+            if (!rawLayout.isNullOrBlank()) {
+                val report = com.example.browser.BrowserCustomLayoutConfig.decodeWithReport(rawLayout)
+                addAll(report.warnings)
+            }
+        }
+        val normalizedSettings = settings?.let { rec ->
+            if (rec.customLayoutConfigEncoded == null) {
+                val legacyLayout = settingsObj?.stringOrNull("customLayoutConfig")
+                if (!legacyLayout.isNullOrBlank()) {
+                    rec.copy(customLayoutConfigEncoded = legacyLayout)
+                } else {
+                    rec
+                }
+            } else {
+                rec
+            }
+        }
+
         return BackupParseResult.Success(
             BrowserBackupSnapshot(
                 format = format ?: BrowserBackupSnapshot.CURRENT_FORMAT,
@@ -610,7 +643,7 @@ object BrowserDataBackupCodec {
                 appVersionName = appVersionName,
                 appVersionCode = appVersionCode,
                 activeTabId = activeTabId,
-                settings = settings,
+                settings = normalizedSettings,
                 bookmarks = bookmarks,
                 history = history,
                 tabGroups = tabGroups,
@@ -622,6 +655,7 @@ object BrowserDataBackupCodec {
                 readingProgress = readingProgress,
                 directories = directories,
                 adFilterLists = adFilterLists,
+                compatibilityWarnings = compatibilityWarnings,
             ),
         )
     }

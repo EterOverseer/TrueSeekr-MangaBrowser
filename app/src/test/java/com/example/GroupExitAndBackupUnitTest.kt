@@ -481,7 +481,7 @@ class GroupExitAndBackupUnitTest {
         assertEquals(snapshot.adFilterLists, restored.adFilterLists)
 
         val appliedSettings = restored.settings!!.applyOnto(BrowserSettingsState())
-        assertEquals(3, restored.version)
+        assertEquals(BrowserBackupSnapshot.CURRENT_VERSION, restored.version)
         assertEquals(38, appliedSettings.barHeightFor(BrowserBarBlock.TAB_STRIP))
         assertEquals(66, appliedSettings.barHeightFor(BrowserBarBlock.ADDRESS_BAR))
         assertEquals(46, appliedSettings.barHeightFor(BrowserBarBlock.BUTTON_BAR))

@@ -130,6 +130,7 @@ enum class BrowserSheet {
     SETTINGS,
     CUSTOM_LAYOUT,
     CUSTOM_DESIGN,
+    PROCESS_CENTER,
 }
 
 data class TabLiveState(
@@ -1165,14 +1166,95 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     fun saveCustomLayoutConfig(config: BrowserCustomLayoutConfig) {
         viewModelScope.launch {
-            repository.setCustomLayoutConfig(BrowserCustomLayoutManager().sanitize(config))
+            val sanitized = BrowserCustomLayoutManager().sanitize(config)
+            repository.setCustomLayoutConfig(sanitized)
+            val current = repository.settings.first()
+            val activeProfile = current.navProfilesConfig.profileFor(current.activeNavProfileId)
+            val updatedProfiles = current.navProfilesConfig.withUpdatedProfile(
+                activeProfile.copy(layoutConfig = sanitized),
+            )
+            repository.setNavProfilesConfig(updatedProfiles)
         }
     }
 
     fun resetCustomLayoutConfig() {
         viewModelScope.launch {
-            repository.setCustomLayoutConfig(BrowserCustomLayoutManager().resetToDefaults())
+            val current = repository.settings.first()
+            val defaults = com.example.browser.NavigationProfileDefaults.builtIn(current.activeNavProfileId)
+            repository.setCustomLayoutConfig(defaults.layoutConfig)
+            repository.setNavProfilesConfig(
+                current.navProfilesConfig.withUpdatedProfile(defaults),
+            )
         }
+    }
+
+    fun selectNavProfile(profileId: com.example.browser.NavigationProfileId) {
+        viewModelScope.launch {
+            val current = repository.settings.first()
+            val target = current.navProfilesConfig.profileFor(profileId)
+            repository.setActiveNavProfileId(profileId)
+            repository.setCustomLayoutConfig(
+                BrowserCustomLayoutManager().sanitize(target.layoutConfig),
+            )
+            repository.setSmartNavHapticsEnabled(target.hapticsEnabled)
+            repository.setSmartNavShowHoldIndicator(target.showHoldProgressIndicator)
+        }
+    }
+
+    fun restoreNavProfileDefault(profileId: com.example.browser.NavigationProfileId) {
+        viewModelScope.launch {
+            val current = repository.settings.first()
+            val updatedProfiles = current.navProfilesConfig.restoreDefault(profileId)
+            repository.setNavProfilesConfig(updatedProfiles)
+            if (current.activeNavProfileId == profileId) {
+                val restored = updatedProfiles.profileFor(profileId)
+                repository.setCustomLayoutConfig(restored.layoutConfig)
+                repository.setSmartNavHapticsEnabled(restored.hapticsEnabled)
+                repository.setSmartNavShowHoldIndicator(restored.showHoldProgressIndicator)
+            }
+        }
+    }
+
+    fun setSmartNavHapticsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setSmartNavHapticsEnabled(enabled)
+            val current = repository.settings.first()
+            val activeProfile = current.navProfilesConfig.profileFor(current.activeNavProfileId)
+            repository.setNavProfilesConfig(
+                current.navProfilesConfig.withUpdatedProfile(
+                    activeProfile.copy(hapticsEnabled = enabled),
+                ),
+            )
+        }
+    }
+
+    fun setSmartNavShowHoldIndicator(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setSmartNavShowHoldIndicator(enabled)
+            val current = repository.settings.first()
+            val activeProfile = current.navProfilesConfig.profileFor(current.activeNavProfileId)
+            repository.setNavProfilesConfig(
+                current.navProfilesConfig.withUpdatedProfile(
+                    activeProfile.copy(showHoldProgressIndicator = enabled),
+                ),
+            )
+        }
+    }
+
+    fun openProcessCenter(tab: com.example.process.ProcessPanelTab? = null) {
+        if (tab != null) {
+            processCenter.selectTab(tab)
+        } else {
+            val s = processCenter.uiState.value
+            val target = when {
+                s.runningJobs.isNotEmpty() || s.needsAttentionCount > 0 -> com.example.process.ProcessPanelTab.ACTIVE
+                s.queuedJobs.isNotEmpty() -> com.example.process.ProcessPanelTab.QUEUE
+                s.hasUnreadIssues -> com.example.process.ProcessPanelTab.LOGS
+                else -> s.selectedTab
+            }
+            processCenter.selectTab(target)
+        }
+        activeSheetFlow.value = BrowserSheet.PROCESS_CENTER
     }
 
     fun saveBarDesignConfig(config: BrowserBarDesignConfig) {
