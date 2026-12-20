@@ -25,18 +25,37 @@ enum class NavigationProfileId(
 }
 
 /**
+ * Display density modes for the integrated Mini Process Widget in Bottom Navigation.
+ */
+enum class ProcessWidgetDisplayMode(
+    val id: String,
+    @StringRes val labelRes: Int,
+) {
+    COMPACT("compact", R.string.pc_widget_mode_compact),
+    STANDARD("standard", R.string.pc_widget_mode_standard),
+    EXPANDED("expanded", R.string.pc_widget_mode_expanded),
+    ;
+
+    companion object {
+        fun fromId(raw: String?): ProcessWidgetDisplayMode =
+            entries.firstOrNull { it.id == raw?.trim()?.lowercase() } ?: STANDARD
+    }
+}
+
+/**
  * Single Navigation Profile storing independent layout order, button visibility,
- * short/long press action mappings, and smart-press interaction preferences.
+ * short/long press action mappings, widget display mode, and smart-press preferences.
  */
 data class NavigationProfile(
     val id: NavigationProfileId,
     val layoutConfig: BrowserCustomLayoutConfig,
     val hapticsEnabled: Boolean = true,
     val showHoldProgressIndicator: Boolean = true,
+    val processWidgetDisplayMode: ProcessWidgetDisplayMode = ProcessWidgetDisplayMode.STANDARD,
 ) {
     fun encode(): String {
         val encodedLayout = SmartNavCodec.escape(layoutConfig.encode())
-        return "${id.id}~$encodedLayout~${if (hapticsEnabled) 1 else 0}~${if (showHoldProgressIndicator) 1 else 0}"
+        return "${id.id}~$encodedLayout~${if (hapticsEnabled) 1 else 0}~${if (showHoldProgressIndicator) 1 else 0}~${processWidgetDisplayMode.id}"
     }
 
     companion object {
@@ -51,11 +70,13 @@ data class NavigationProfile(
             val decodedLayout = BrowserCustomLayoutConfig.decode(layoutRaw, actions)
             val haptics = parts.getOrNull(2)?.let { it != "0" } ?: true
             val holdIndicator = parts.getOrNull(3)?.let { it != "0" } ?: true
+            val widgetMode = ProcessWidgetDisplayMode.fromId(parts.getOrNull(4))
             return NavigationProfile(
                 id = profileId,
                 layoutConfig = decodedLayout,
                 hapticsEnabled = haptics,
                 showHoldProgressIndicator = holdIndicator,
+                processWidgetDisplayMode = widgetMode,
             )
         }
     }
@@ -124,33 +145,43 @@ object NavigationProfileDefaults {
                         BrowserActionId.BACK.id,
                         BrowserActionId.HOME.id,
                         BrowserActionId.LIBRARY.id,
-                        BrowserActionId.SAVE_MANGA.id,
                         BrowserActionId.TABS.id,
+                        BrowserActionId.PROCESS_CENTER.id,
+                        BrowserActionId.MENU.id,
                     ),
                     menuIds = manager.resetToDefaults().menuIds,
                     shortPressActions = mapOf(
                         BrowserActionId.BACK.id to BrowserActionId.BACK.id,
                         BrowserActionId.HOME.id to BrowserActionId.HOME.id,
                         BrowserActionId.LIBRARY.id to BrowserActionId.LIBRARY.id,
-                        BrowserActionId.SAVE_MANGA.id to BrowserActionId.SAVE_MANGA.id,
                         BrowserActionId.TABS.id to BrowserActionId.TABS.id,
+                        BrowserActionId.PROCESS_CENTER.id to BrowserActionId.PROCESS_CENTER.id,
+                        BrowserActionId.MENU.id to BrowserActionId.MENU.id,
                     ),
                     longPressActions = mapOf(
-                        BrowserActionId.BACK.id to BrowserActionId.HISTORY.id,
-                        BrowserActionId.HOME.id to BrowserActionId.PROCESS_CENTER.id,
-                        BrowserActionId.LIBRARY.id to BrowserActionId.PROCESS_LOGS.id,
-                        BrowserActionId.SAVE_MANGA.id to BrowserActionId.BOOKMARKS.id,
-                        BrowserActionId.TABS.id to BrowserActionId.TAB_GROUPS.id,
+                        BrowserActionId.BACK.id to BrowserActionId.NONE.id,
+                        BrowserActionId.HOME.id to BrowserActionId.NONE.id,
+                        BrowserActionId.LIBRARY.id to BrowserActionId.NONE.id,
+                        BrowserActionId.TABS.id to BrowserActionId.NONE.id,
+                        BrowserActionId.PROCESS_CENTER.id to BrowserActionId.NONE.id,
+                        BrowserActionId.MENU.id to BrowserActionId.NONE.id,
                     ),
                 ),
             )
             NavigationProfileId.CUSTOM -> manager.resetToDefaults()
+        }
+        val widgetMode = when (id) {
+            NavigationProfileId.READING -> ProcessWidgetDisplayMode.COMPACT
+            NavigationProfileId.DEFAULT,
+            NavigationProfileId.CUSTOM,
+            -> ProcessWidgetDisplayMode.STANDARD
         }
         return NavigationProfile(
             id = id,
             layoutConfig = layout,
             hapticsEnabled = true,
             showHoldProgressIndicator = true,
+            processWidgetDisplayMode = widgetMode,
         )
     }
 }
@@ -177,6 +208,81 @@ object SmartNavCodec {
 }
 
 /**
+ * Integrated Mini Process Widget UI states synchronized directly from GlobalProcessCenter.
+ * Never merges unrelated job progress into a misleading percentage.
+ */
+sealed interface MiniProcessWidgetState {
+    data object Idle : MiniProcessWidgetState
+
+    data class Running(
+        val jobName: String,
+        val progressPercent: Int?,
+        val completedItems: Int,
+        val totalItems: Int,
+        val activeCount: Int,
+    ) : MiniProcessWidgetState {
+        val isIndeterminate: Boolean get() = progressPercent == null
+    }
+
+    data class Completed(
+        val jobName: String,
+    ) : MiniProcessWidgetState
+
+    data class Warning(
+        val activeCount: Int,
+        val isError: Boolean,
+    ) : MiniProcessWidgetState
+}
+
+fun computeMiniProcessWidgetState(
+    state: ProcessCenterUiState,
+    showCompletedFeedback: Boolean = false,
+): MiniProcessWidgetState {
+    val activeCount = state.runningOrQueuedCount
+    if (activeCount > 0) {
+        val primary = state.jobs
+            .filter { it.status == ProcessJobStatus.RUNNING }
+            .maxByOrNull { it.createdAtUtcMs }
+            ?: state.jobs
+                .filter { it.status.isActive }
+                .minByOrNull { it.createdAtUtcMs }
+        if (primary != null) {
+            val pct = when {
+                primary.progressPercent != null -> primary.progressPercent.coerceIn(0, 100)
+                primary.totalItems > 0 ->
+                    ((primary.processedCount.toFloat() / primary.totalItems.toFloat()) * 100f)
+                        .toInt()
+                        .coerceIn(0, 100)
+                else -> null
+            }
+            return MiniProcessWidgetState.Running(
+                jobName = primary.displayName.ifBlank { primary.type.label },
+                progressPercent = pct,
+                completedItems = primary.processedCount,
+                totalItems = primary.totalItems,
+                activeCount = activeCount,
+            )
+        }
+    }
+    if (state.unreadErrorCount > 0) {
+        return MiniProcessWidgetState.Warning(
+            activeCount = state.needsAttentionCount.coerceAtLeast(state.unreadErrorCount),
+            isError = true,
+        )
+    }
+    if (state.needsAttentionCount > 0 || state.unreadWarningCount > 0) {
+        return MiniProcessWidgetState.Warning(
+            activeCount = (state.needsAttentionCount + state.unreadWarningCount).coerceAtLeast(1),
+            isError = false,
+        )
+    }
+    if (showCompletedFeedback && state.lastCompletedBannerJobName.isNotBlank()) {
+        return MiniProcessWidgetState.Completed(jobName = state.lastCompletedBannerJobName)
+    }
+    return MiniProcessWidgetState.Idle
+}
+
+/**
  * Subtle, non-flashing badge state for the integrated Process Center bottom-bar button.
  */
 sealed interface ProcessButtonIndicator {
@@ -195,5 +301,21 @@ fun computeProcessButtonIndicator(state: ProcessCenterUiState): ProcessButtonInd
         state.unreadErrorCount > 0 -> ProcessButtonIndicator.Error
         state.needsAttentionCount > 0 || state.unreadWarningCount > 0 -> ProcessButtonIndicator.Warning
         else -> ProcessButtonIndicator.Idle
+    }
+}
+
+fun miniProcessStateToIndicator(state: MiniProcessWidgetState): ProcessButtonIndicator = when (state) {
+    MiniProcessWidgetState.Idle,
+    is MiniProcessWidgetState.Completed,
+    -> ProcessButtonIndicator.Idle
+    is MiniProcessWidgetState.Running -> if (state.activeCount > 1) {
+        ProcessButtonIndicator.MultiActive(state.activeCount)
+    } else {
+        ProcessButtonIndicator.SingleActive
+    }
+    is MiniProcessWidgetState.Warning -> if (state.isError) {
+        ProcessButtonIndicator.Error
+    } else {
+        ProcessButtonIndicator.Warning
     }
 }

@@ -77,8 +77,10 @@ import com.example.browser.BrowserBarDesignConfig
 import com.example.browser.BrowserCustomLayoutConfig
 import com.example.browser.BrowserCustomLayoutManager
 import androidx.compose.foundation.clickable
+import com.example.browser.BrowserActionId
 import com.example.browser.NavigationProfileId
 import com.example.browser.NavigationProfilesConfig
+import com.example.browser.ProcessWidgetDisplayMode
 import androidx.compose.ui.draw.clipToBounds
 import kotlin.math.roundToInt
 
@@ -92,10 +94,12 @@ fun CustomLayoutScreen(
     profilesConfig: NavigationProfilesConfig = NavigationProfilesConfig.defaultConfig(),
     hapticsEnabled: Boolean = true,
     showHoldProgressIndicator: Boolean = true,
+    processWidgetDisplayMode: ProcessWidgetDisplayMode = ProcessWidgetDisplayMode.STANDARD,
     onSelectProfile: (NavigationProfileId) -> Unit = {},
     onRestoreProfileDefault: (NavigationProfileId) -> Unit = {},
     onToggleHaptics: (Boolean) -> Unit = {},
     onToggleHoldIndicator: (Boolean) -> Unit = {},
+    onSelectProcessWidgetMode: (ProcessWidgetDisplayMode) -> Unit = {},
 ) {
     BackHandler(onBack = onBack)
 
@@ -187,6 +191,7 @@ fun CustomLayoutScreen(
                 SmartNavigationLivePreviewBar(
                     config = sanitized,
                     selectedButtonId = effectiveSelectedId,
+                    processWidgetDisplayMode = processWidgetDisplayMode,
                     onSelectButton = { selectedButtonId = it },
                 )
 
@@ -199,6 +204,7 @@ fun CustomLayoutScreen(
                         longPressCandidates = longPressCandidates,
                         hapticsEnabled = hapticsEnabled,
                         showHoldProgressIndicator = showHoldProgressIndicator,
+                        processWidgetDisplayMode = processWidgetDisplayMode,
                         onMoveLeft = {
                             if (selectedIndex > 0) {
                                 onUpdateConfig(
@@ -233,6 +239,7 @@ fun CustomLayoutScreen(
                         },
                         onToggleHaptics = onToggleHaptics,
                         onToggleHoldIndicator = onToggleHoldIndicator,
+                        onSelectProcessWidgetMode = onSelectProcessWidgetMode,
                     )
                 }
 
@@ -442,12 +449,16 @@ private fun DraggableActionList(
                         )
                     }
 
-                    Icon(
-                        imageVector = spec.icon,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp),
-                    )
+                    if (spec.id == BrowserActionId.MENU.id) {
+                        TrueSeekrAppIconNavBadge(size = 20.dp)
+                    } else {
+                        Icon(
+                            imageVector = spec.icon,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
                     Spacer(modifier = Modifier.width(10.dp))
                     Text(
                         text = stringResource(spec.labelRes),

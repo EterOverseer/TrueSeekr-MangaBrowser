@@ -480,7 +480,7 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
                         onShieldClick = { viewModel.openSheet(BrowserSheet.SHIELD) },
                         onBookmarkToggle = { viewModel.toggleBookmarkForCurrentPage() },
                         onReloadOrStop = { viewModel.reloadOrStop() },
-                        onOpenMenu = { viewModel.openSheet(BrowserSheet.MENU) },
+                        onOpenMenu = null,
                     )
                 }
 
@@ -496,6 +496,21 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
                     } else {
                         null
                     }
+                    var showCompletedFeedback by remember { mutableStateOf(false) }
+                    val completedBannerName = processCenterState.lastCompletedBannerJobName
+                    LaunchedEffect(completedBannerName) {
+                        if (completedBannerName.isNotBlank()) {
+                            showCompletedFeedback = true
+                            kotlinx.coroutines.delay(2800L)
+                            showCompletedFeedback = false
+                        } else {
+                            showCompletedFeedback = false
+                        }
+                    }
+                    val miniProcessWidgetState = com.example.browser.computeMiniProcessWidgetState(
+                        state = processCenterState,
+                        showCompletedFeedback = showCompletedFeedback,
+                    )
                     BrowserBottomBar(
                         buttonIds = customLayout.bottomBarIds,
                         shortPressActions = customLayout.shortPressActions,
@@ -503,6 +518,9 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
                         hapticsEnabled = state.settings.smartNavHapticsEnabled,
                         showHoldProgressIndicator = state.settings.smartNavShowHoldIndicator,
                         processButtonIndicator = com.example.browser.computeProcessButtonIndicator(processCenterState),
+                        processWidgetState = miniProcessWidgetState,
+                        processWidgetDisplayMode = state.settings.processWidgetDisplayMode,
+                        processWidgetAnimationsEnabled = state.settings.processCenterAnimationsEnabled,
                         isHome = isHomePage,
                         isLoading = state.activeLiveState.isLoading,
                         canGoBack = state.activeLiveState.canGoBack && !isHomePage,
@@ -710,10 +728,12 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
             profilesConfig = state.settings.navProfilesConfig,
             hapticsEnabled = state.settings.smartNavHapticsEnabled,
             showHoldProgressIndicator = state.settings.smartNavShowHoldIndicator,
+            processWidgetDisplayMode = state.settings.processWidgetDisplayMode,
             onSelectProfile = { profileId -> viewModel.selectNavProfile(profileId) },
             onRestoreProfileDefault = { profileId -> viewModel.restoreNavProfileDefault(profileId) },
             onToggleHaptics = { enabled -> viewModel.setSmartNavHapticsEnabled(enabled) },
             onToggleHoldIndicator = { enabled -> viewModel.setSmartNavShowHoldIndicator(enabled) },
+            onSelectProcessWidgetMode = { mode -> viewModel.setProcessWidgetDisplayMode(mode) },
             onUpdateConfig = { next -> viewModel.saveCustomLayoutConfig(next) },
             onResetDefault = { viewModel.resetCustomLayoutConfig() },
             onBack = { viewModel.openSheet(BrowserSheet.SETTINGS) },

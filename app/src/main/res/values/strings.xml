@@ -870,12 +870,24 @@
     <string name="pc_settings_auto_collapse_desc">Collapse panel to capsule when all jobs finish cleanly</string>
     <string name="pc_settings_completed_count">Show completed count in capsule</string>
     <string name="pc_settings_completed_count_desc">Display finished job count when idle</string>
-    <string name="pc_settings_animations">Smooth panel animations</string>
-    <string name="pc_settings_animations_desc">Animate capsule and panel transitions</string>
+    <string name="pc_settings_animations">Smooth widget animations</string>
+    <string name="pc_settings_animations_desc">Animate Mini Process Widget and Process Center transitions</string>
     <string name="pc_settings_retention">Log retention: %1$d days</string>
     <string name="pc_settings_open_now">Open Process Center</string>
     <string name="pc_settings_integrated_enabled">Enable Process Center</string>
     <string name="pc_settings_integrated_desc">Manage background jobs, queue, logs, and history from bottom navigation</string>
+    <string name="pc_widget_mode_label">Mini Process Widget Size</string>
+    <string name="pc_widget_mode_compact">Compact</string>
+    <string name="pc_widget_mode_standard">Standard</string>
+    <string name="pc_widget_mode_expanded">Expanded</string>
+    <string name="pc_widget_mode_hint">Preview how the integrated widget fits inside its navigation slot.</string>
+    <string name="pc_widget_status_idle">No active jobs</string>
+    <string name="pc_widget_status_running">%1$s, %2$d%%</string>
+    <string name="pc_widget_status_indeterminate">%1$s, running</string>
+    <string name="pc_widget_status_completed">%1$s completed</string>
+    <string name="pc_widget_status_warning">Needs attention</string>
+    <string name="pc_widget_status_error">Job error</string>
+    <string name="pc_widget_sample_job">Convert</string>
     <string name="pc_tab_queue">Queue</string>
     <string name="pc_queue_empty">No queued jobs waiting</string>
     <string name="pc_badge_active_one">1 active job</string>
@@ -907,4 +919,5 @@
     <string name="nav_editor_haptics_desc">Subtle vibration when a secondary hold action triggers</string>
     <string name="nav_editor_hold_indicator">Hold progress indicator</string>
     <string name="nav_editor_hold_indicator_desc">Show a circular ring while holding a button</string>
+    <string name="nav_app_icon_menu_cd">TrueSeekr menu</string>
 </resources>

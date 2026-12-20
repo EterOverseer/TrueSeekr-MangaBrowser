@@ -667,6 +667,10 @@ fun BrowserBottomBar(
     showHoldProgressIndicator: Boolean = true,
     processButtonIndicator: com.example.browser.ProcessButtonIndicator =
         com.example.browser.ProcessButtonIndicator.Idle,
+    processWidgetState: com.example.browser.MiniProcessWidgetState? = null,
+    processWidgetDisplayMode: com.example.browser.ProcessWidgetDisplayMode =
+        com.example.browser.ProcessWidgetDisplayMode.STANDARD,
+    processWidgetAnimationsEnabled: Boolean = true,
     isHome: Boolean,
     isLoading: Boolean,
     canGoBack: Boolean,
@@ -698,6 +702,30 @@ fun BrowserBottomBar(
                 ),
             )
     }
+    val resolvedWidgetState = processWidgetState ?: when (processButtonIndicator) {
+        com.example.browser.ProcessButtonIndicator.Idle ->
+            com.example.browser.MiniProcessWidgetState.Idle
+        com.example.browser.ProcessButtonIndicator.SingleActive ->
+            com.example.browser.MiniProcessWidgetState.Running(
+                jobName = stringResource(R.string.nav_action_process_center),
+                progressPercent = null,
+                completedItems = 0,
+                totalItems = 0,
+                activeCount = 1,
+            )
+        is com.example.browser.ProcessButtonIndicator.MultiActive ->
+            com.example.browser.MiniProcessWidgetState.Running(
+                jobName = stringResource(R.string.nav_action_process_center),
+                progressPercent = null,
+                completedItems = 0,
+                totalItems = 0,
+                activeCount = processButtonIndicator.count,
+            )
+        com.example.browser.ProcessButtonIndicator.Warning ->
+            com.example.browser.MiniProcessWidgetState.Warning(activeCount = 1, isError = false)
+        com.example.browser.ProcessButtonIndicator.Error ->
+            com.example.browser.MiniProcessWidgetState.Warning(activeCount = 1, isError = true)
+    }
 
     Surface(
         color = MaterialTheme.colorScheme.background,
@@ -716,12 +744,12 @@ fun BrowserBottomBar(
                     .fillMaxWidth()
                     .height(clampedHeightDp.dp)
                     .clipToBounds()
-                    .padding(horizontal = 4.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
+                    .padding(horizontal = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 sanitizedConfig.bottomBarIds.forEach { buttonId ->
                     val spec = com.example.browser.BrowserActionRegistry.find(buttonId) ?: return@forEach
+                    val actionEnum = com.example.browser.BrowserActionId.fromId(buttonId)
                     val shortId = sanitizedConfig.shortPressActionFor(buttonId)
                     val longId = sanitizedConfig.longPressActionFor(buttonId)
                     val shortSpec = com.example.browser.BrowserActionRegistry.find(shortId) ?: spec
@@ -738,7 +766,7 @@ fun BrowserBottomBar(
                         com.example.browser.BrowserActionId.SAVE_MANGA -> canSaveManga || mangaJobActive
                         else -> true
                     }
-                    val buttonTag = when (com.example.browser.BrowserActionId.fromId(buttonId)) {
+                    val buttonTag = when (actionEnum) {
                         com.example.browser.BrowserActionId.BACK -> "back_button"
                         com.example.browser.BrowserActionId.FORWARD -> "forward_button"
                         com.example.browser.BrowserActionId.HOME -> "home_button"
@@ -751,16 +779,19 @@ fun BrowserBottomBar(
                         com.example.browser.BrowserActionId.ADBLOCK -> "bottom_action_adblock"
                         else -> "bottom_action_${spec.id}"
                     }
-                    val badgeSuffix = if (com.example.browser.BrowserActionId.fromId(buttonId) ==
-                        com.example.browser.BrowserActionId.PROCESS_CENTER
-                    ) {
-                        processBadgeSemanticsSuffix(processButtonIndicator)
+                    val badgeSuffix = if (actionEnum == com.example.browser.BrowserActionId.PROCESS_CENTER) {
+                        miniProcessWidgetSemanticsSuffix(resolvedWidgetState)
                     } else {
                         ""
                     }
+                    val baseCd = if (actionEnum == com.example.browser.BrowserActionId.MENU) {
+                        stringResource(R.string.nav_app_icon_menu_cd)
+                    } else {
+                        stringResource(spec.labelRes)
+                    }
                     val shortLabel = stringResource(shortSpec.labelRes)
                     val longLabel = longSpec?.let { stringResource(it.labelRes) }
-                    val cdText = stringResource(spec.labelRes) + badgeSuffix
+                    val cdText = baseCd + badgeSuffix
 
                     SmartNavigationButton(
                         contentDescription = cdText,
@@ -778,8 +809,11 @@ fun BrowserBottomBar(
                                 onExecuteAction(longSpec.id)
                             }
                         },
+                        modifier = Modifier
+                            .weight(1f)
+                            .clipToBounds(),
                     ) {
-                        when (com.example.browser.BrowserActionId.fromId(buttonId)) {
+                        when (actionEnum) {
                             com.example.browser.BrowserActionId.BACK -> Icon(
                                 imageVector = spec.icon,
                                 contentDescription = null,
@@ -809,7 +843,7 @@ fun BrowserBottomBar(
                                 },
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     if (mangaJobActive) {
@@ -831,12 +865,13 @@ fun BrowserBottomBar(
                                         )
                                     }
                                     if (!mangaJobProgressText.isNullOrBlank()) {
-                                        Spacer(modifier = Modifier.width(5.dp))
+                                        Spacer(modifier = Modifier.width(3.dp))
                                         Text(
                                             text = mangaJobProgressText,
-                                            style = MaterialTheme.typography.labelLarge,
+                                            style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                                             maxLines = 1,
+                                            overflow = TextOverflow.Clip,
                                         )
                                     }
                                 }
@@ -858,10 +893,14 @@ fun BrowserBottomBar(
                             }
 
                             com.example.browser.BrowserActionId.PROCESS_CENTER ->
-                                ProcessCenterNavIcon(
-                                    spec = spec,
-                                    indicator = processButtonIndicator,
+                                MiniProcessWidget(
+                                    state = resolvedWidgetState,
+                                    displayMode = processWidgetDisplayMode,
+                                    animationsEnabled = processWidgetAnimationsEnabled,
                                 )
+
+                            com.example.browser.BrowserActionId.MENU ->
+                                TrueSeekrAppIconNavBadge(size = 25.dp)
 
                             com.example.browser.BrowserActionId.RELOAD -> Icon(
                                 imageVector = if (isLoading) Icons.Rounded.Close else spec.icon,

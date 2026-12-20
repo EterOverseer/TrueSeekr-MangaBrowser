@@ -46,10 +46,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.browser.BrowserActionId
 import com.example.browser.BrowserActionRegistry
 import com.example.browser.BrowserActionSpec
 import com.example.browser.BrowserCustomLayoutConfig
+import com.example.browser.MiniProcessWidgetState
 import com.example.browser.NavigationProfileId
+import com.example.browser.ProcessWidgetDisplayMode
 
 /**
  * Navigation Profiles selector (Default, Reading, Custom) with restore-profile-default action.
@@ -150,8 +153,20 @@ fun NavigationProfilesCard(
 fun SmartNavigationLivePreviewBar(
     config: BrowserCustomLayoutConfig,
     selectedButtonId: String?,
+    processWidgetDisplayMode: ProcessWidgetDisplayMode = ProcessWidgetDisplayMode.STANDARD,
     onSelectButton: (String) -> Unit,
 ) {
+    val sampleJobName = stringResource(R.string.pc_widget_sample_job)
+    val previewWidgetState = remember(sampleJobName) {
+        MiniProcessWidgetState.Running(
+            jobName = sampleJobName,
+            progressPercent = 64,
+            completedItems = 16,
+            totalItems = 25,
+            activeCount = 1,
+        )
+    }
+
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surface,
@@ -187,11 +202,11 @@ fun SmartNavigationLivePreviewBar(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 4.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     config.bottomBarIds.forEach { buttonId ->
                         val spec = BrowserActionRegistry.find(buttonId) ?: return@forEach
+                        val actionEnum = BrowserActionId.fromId(buttonId)
                         val isSelected = buttonId == selectedButtonId
                         Surface(
                             shape = RoundedCornerShape(12.dp),
@@ -206,24 +221,35 @@ fun SmartNavigationLivePreviewBar(
                                 null
                             },
                             modifier = Modifier
+                                .weight(1f)
                                 .minimumInteractiveComponentSize()
                                 .clickable { onSelectButton(buttonId) }
                                 .testTag("nav_preview_btn_$buttonId"),
                         ) {
                             Box(
                                 contentAlignment = Alignment.Center,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 2.dp, vertical = 8.dp),
                             ) {
-                                Icon(
-                                    imageVector = spec.icon,
-                                    contentDescription = stringResource(spec.labelRes),
-                                    tint = if (isSelected) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    modifier = Modifier.size(22.dp),
-                                )
+                                when (actionEnum) {
+                                    BrowserActionId.PROCESS_CENTER -> MiniProcessWidget(
+                                        state = previewWidgetState,
+                                        displayMode = processWidgetDisplayMode,
+                                        animationsEnabled = false,
+                                    )
+                                    BrowserActionId.MENU -> TrueSeekrAppIconNavBadge(size = 22.dp)
+                                    else -> Icon(
+                                        imageVector = spec.icon,
+                                        contentDescription = stringResource(spec.labelRes),
+                                        tint = if (isSelected) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        modifier = Modifier.size(21.dp),
+                                    )
+                                }
                             }
                         }
                     }
@@ -249,12 +275,14 @@ fun SelectedButtonConfigCard(
     longPressCandidates: List<BrowserActionSpec>,
     hapticsEnabled: Boolean,
     showHoldProgressIndicator: Boolean,
+    processWidgetDisplayMode: ProcessWidgetDisplayMode = ProcessWidgetDisplayMode.STANDARD,
     onMoveLeft: () -> Unit,
     onMoveRight: () -> Unit,
     onSelectShortPress: (String) -> Unit,
     onSelectLongPress: (String) -> Unit,
     onToggleHaptics: (Boolean) -> Unit,
     onToggleHoldIndicator: (Boolean) -> Unit,
+    onSelectProcessWidgetMode: (ProcessWidgetDisplayMode) -> Unit = {},
 ) {
     val spec = BrowserActionRegistry.find(buttonId) ?: return
     val index = config.bottomBarIds.indexOf(buttonId)
@@ -293,12 +321,16 @@ fun SelectedButtonConfigCard(
                     color = MaterialTheme.colorScheme.primaryContainer,
                 ) {
                     Box(modifier = Modifier.padding(10.dp), contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = spec.icon,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(22.dp),
-                        )
+                        if (buttonId == BrowserActionId.MENU.id) {
+                            TrueSeekrAppIconNavBadge(size = 24.dp)
+                        } else {
+                            Icon(
+                                imageVector = spec.icon,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
                     }
                 }
                 Column(modifier = Modifier.weight(1f)) {
@@ -366,6 +398,90 @@ fun SelectedButtonConfigCard(
                 optionTagPrefix = "nav_long_opt_",
                 onSelect = onSelectLongPress,
             )
+
+            if (buttonId == BrowserActionId.PROCESS_CENTER.id) {
+                val sampleJobName = stringResource(R.string.pc_widget_sample_job)
+                val previewState = remember(sampleJobName) {
+                    MiniProcessWidgetState.Running(
+                        jobName = sampleJobName,
+                        progressPercent = 64,
+                        completedItems = 16,
+                        totalItems = 25,
+                        activeCount = 2,
+                    )
+                }
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.testTag("pc_widget_mode_section"),
+                ) {
+                    Text(
+                        text = stringResource(R.string.pc_widget_mode_label),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = stringResource(R.string.pc_widget_mode_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        ProcessWidgetDisplayMode.entries.forEach { mode ->
+                            val selected = mode == processWidgetDisplayMode
+                            FilterChip(
+                                selected = selected,
+                                onClick = { onSelectProcessWidgetMode(mode) },
+                                label = {
+                                    Text(
+                                        text = stringResource(mode.labelRes),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f),
+                                    selectedLabelColor = MaterialTheme.colorScheme.primary,
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("pc_widget_mode_chip_${mode.id}"),
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.background,
+                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            ProcessWidgetDisplayMode.entries.forEach { mode ->
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(horizontal = 4.dp),
+                                ) {
+                                    MiniProcessWidget(
+                                        state = previewState,
+                                        displayMode = mode,
+                                        animationsEnabled = false,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
 
             Surface(
                 shape = RoundedCornerShape(12.dp),

@@ -244,12 +244,21 @@ object BrowserActionRegistry {
         BrowserActionId.MENU.id,
     )
 
+    private val legacyFiveButtonDefaultIds: List<String> = listOf(
+        BrowserActionId.BACK.id,
+        BrowserActionId.FORWARD.id,
+        BrowserActionId.HOME.id,
+        BrowserActionId.TABS.id,
+        BrowserActionId.PROCESS_CENTER.id,
+    )
+
     val defaultBottomBarIds: List<String> = listOf(
         BrowserActionId.BACK.id,
         BrowserActionId.FORWARD.id,
         BrowserActionId.HOME.id,
         BrowserActionId.TABS.id,
         BrowserActionId.PROCESS_CENTER.id,
+        BrowserActionId.MENU.id,
     )
 
     val defaultMenuIds: List<String> = listOf(
@@ -270,16 +279,16 @@ object BrowserActionRegistry {
         BrowserActionId.HOME.id to BrowserActionId.HOME.id,
         BrowserActionId.TABS.id to BrowserActionId.TABS.id,
         BrowserActionId.PROCESS_CENTER.id to BrowserActionId.PROCESS_CENTER.id,
+        BrowserActionId.MENU.id to BrowserActionId.MENU.id,
     )
 
     val defaultLongPressActions: Map<String, String> = mapOf(
-        BrowserActionId.BACK.id to BrowserActionId.HISTORY.id,
-        BrowserActionId.FORWARD.id to BrowserActionId.RECENT_PAGES.id,
-        BrowserActionId.HOME.id to BrowserActionId.LIBRARY.id,
-        BrowserActionId.TABS.id to BrowserActionId.TAB_GROUPS.id,
-        BrowserActionId.PROCESS_CENTER.id to BrowserActionId.PROCESS_LOGS.id,
-        BrowserActionId.LIBRARY.id to BrowserActionId.BOOKMARKS.id,
-        BrowserActionId.SAVE_MANGA.id to BrowserActionId.LIBRARY.id,
+        BrowserActionId.BACK.id to BrowserActionId.NONE.id,
+        BrowserActionId.FORWARD.id to BrowserActionId.NONE.id,
+        BrowserActionId.HOME.id to BrowserActionId.NONE.id,
+        BrowserActionId.TABS.id to BrowserActionId.NONE.id,
+        BrowserActionId.PROCESS_CENTER.id to BrowserActionId.NONE.id,
+        BrowserActionId.MENU.id to BrowserActionId.NONE.id,
     )
 
     fun find(id: String): BrowserActionSpec? = byId[id]
@@ -297,7 +306,7 @@ object BrowserActionRegistry {
         actions.filter { it.isAvailable && it.supportsLongPress }
 
     fun isLegacyDefaultBottomBar(bottomBarIds: List<String>): Boolean =
-        bottomBarIds == legacyDefaultBottomBarIds
+        bottomBarIds == legacyDefaultBottomBarIds || bottomBarIds == legacyFiveButtonDefaultIds
 
     fun defaultConfig(): BrowserCustomLayoutConfig = BrowserCustomLayoutConfig(
         bottomBarIds = defaultBottomBarIds,
@@ -405,7 +414,7 @@ data class BrowserCustomLayoutConfig(
             val resolvedBottom = when {
                 bottom == null -> base.bottomBarIds
                 migratedFromLegacy && BrowserActionRegistry.isLegacyDefaultBottomBar(bottom) -> {
-                    warnings += "Legacy default bottom bar migrated to 5-button Smart Navigation layout."
+                    warnings += "Legacy default bottom bar migrated to 6-button Smart Navigation layout."
                     base.bottomBarIds
                 }
                 else -> bottom

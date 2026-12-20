@@ -33,7 +33,8 @@ class BrowserLayoutAndTabsUnitTest {
         val manager = BrowserCustomLayoutManager()
         val defaults = manager.resetToDefaults()
 
-        // Default bottom bar has 5 Smart Navigation buttons: Back, Forward, Home, Tabs, Process Center
+        // Default bottom bar has exactly 6 Smart Navigation positions:
+        // Back, Forward, Home, Tabs, Mini Process Widget, TrueSeekr App Icon (Menu)
         assertEquals(
             listOf(
                 BrowserActionId.BACK.id,
@@ -41,39 +42,33 @@ class BrowserLayoutAndTabsUnitTest {
                 BrowserActionId.HOME.id,
                 BrowserActionId.TABS.id,
                 BrowserActionId.PROCESS_CENTER.id,
+                BrowserActionId.MENU.id,
             ),
             defaults.bottomBarIds,
         )
-        assertFalse(BrowserActionId.MENU.id in defaults.bottomBarIds)
+        assertEquals(BrowserActionRegistry.MAX_BOTTOM_BAR_BUTTONS, defaults.bottomBarIds.size)
+        assertTrue(BrowserActionId.MENU.id in defaults.bottomBarIds)
         assertTrue(BrowserActionId.SETTINGS.id in defaults.menuIds)
 
         // Removing SETTINGS from menu is ignored (locked)
         val afterSettingsRemoveAttempt = manager.removeFromMenu(defaults, BrowserActionId.SETTINGS.id)
         assertTrue(BrowserActionId.SETTINGS.id in afterSettingsRemoveAttempt.menuIds)
 
-        // Adding MENU as the 6th button succeeds (limit is 6)
-        assertTrue(manager.canAddToBottomBar(defaults, BrowserActionId.MENU.id))
-        val withMenu = manager.addToBottomBar(defaults, BrowserActionId.MENU.id)
-        assertEquals(BrowserActionRegistry.MAX_BOTTOM_BAR_BUTTONS, withMenu.bottomBarIds.size)
-        assertTrue(BrowserActionId.MENU.id in withMenu.bottomBarIds)
-
         // Adding a 7th button when bottom bar is full (6) is rejected
-        assertFalse(manager.canAddToBottomBar(withMenu, BrowserActionId.RELOAD.id))
-        val rejectedAdd = manager.addToBottomBar(withMenu, BrowserActionId.RELOAD.id)
-        assertEquals(withMenu.bottomBarIds, rejectedAdd.bottomBarIds)
+        assertFalse(manager.canAddToBottomBar(defaults, BrowserActionId.RELOAD.id))
+        val rejectedAdd = manager.addToBottomBar(defaults, BrowserActionId.RELOAD.id)
+        assertEquals(defaults.bottomBarIds, rejectedAdd.bottomBarIds)
         assertFalse(BrowserActionId.RELOAD.id in rejectedAdd.bottomBarIds)
 
-        // MENU is no longer locked in bottom bar and can be removed back to 5
-        val afterRemoveMenu = manager.removeFromBottomBar(withMenu, BrowserActionId.MENU.id)
+        // MENU is unlocked in bottom bar and can be removed to free a slot
+        val afterRemoveMenu = manager.removeFromBottomBar(defaults, BrowserActionId.MENU.id)
         assertEquals(5, afterRemoveMenu.bottomBarIds.size)
         assertFalse(BrowserActionId.MENU.id in afterRemoveMenu.bottomBarIds)
 
-        // Removing an unlocked button drops count to 4, allowing RELOAD to be added
-        val afterRemoveBack = manager.removeFromBottomBar(defaults, BrowserActionId.BACK.id)
-        assertEquals(4, afterRemoveBack.bottomBarIds.size)
-        assertTrue(manager.canAddToBottomBar(afterRemoveBack, BrowserActionId.RELOAD.id))
-        val afterAddReload = manager.addToBottomBar(afterRemoveBack, BrowserActionId.RELOAD.id)
-        assertEquals(5, afterAddReload.bottomBarIds.size)
+        // With 5 items, adding RELOAD succeeds and caps back at 6
+        assertTrue(manager.canAddToBottomBar(afterRemoveMenu, BrowserActionId.RELOAD.id))
+        val afterAddReload = manager.addToBottomBar(afterRemoveMenu, BrowserActionId.RELOAD.id)
+        assertEquals(6, afterAddReload.bottomBarIds.size)
         assertTrue(BrowserActionId.RELOAD.id in afterAddReload.bottomBarIds)
 
         // Sanitize caps excess buttons at MAX_BOTTOM_BAR_BUTTONS and keeps locked SETTINGS in menu

@@ -180,6 +180,7 @@ data class BackupSettingsRecord(
     val smartNavShowHoldIndicator: Boolean? = null,
     val activeNavProfileId: String? = null,
     val navProfilesConfigEncoded: String? = null,
+    val processWidgetDisplayModeId: String? = null,
     val extraValues: Map<String, Any?> = emptyMap(),
 ) {
     companion object {
@@ -220,6 +221,7 @@ data class BackupSettingsRecord(
                 smartNavShowHoldIndicator = state.smartNavShowHoldIndicator,
                 activeNavProfileId = state.activeNavProfileId.id,
                 navProfilesConfigEncoded = state.navProfilesConfig.encode(),
+                processWidgetDisplayModeId = state.processWidgetDisplayMode.id,
                 extraValues = dynamicBarHeights,
             )
         }
@@ -273,7 +275,7 @@ data class BrowserBackupSnapshot(
         const val CURRENT_FORMAT = "trueseekr_browser_backup"
         const val LEGACY_FORMAT = "trueseekr_backup"
         const val ZIP_MANIFEST_FORMAT = "trueseekr_manga_browser_backup"
-        const val CURRENT_VERSION = 4
+        const val CURRENT_VERSION = 5
     }
 }
 

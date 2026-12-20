@@ -1198,6 +1198,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             )
             repository.setSmartNavHapticsEnabled(target.hapticsEnabled)
             repository.setSmartNavShowHoldIndicator(target.showHoldProgressIndicator)
+            repository.setProcessWidgetDisplayMode(target.processWidgetDisplayMode)
         }
     }
 
@@ -1211,6 +1212,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 repository.setCustomLayoutConfig(restored.layoutConfig)
                 repository.setSmartNavHapticsEnabled(restored.hapticsEnabled)
                 repository.setSmartNavShowHoldIndicator(restored.showHoldProgressIndicator)
+                repository.setProcessWidgetDisplayMode(restored.processWidgetDisplayMode)
             }
         }
     }
@@ -1236,6 +1238,19 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             repository.setNavProfilesConfig(
                 current.navProfilesConfig.withUpdatedProfile(
                     activeProfile.copy(showHoldProgressIndicator = enabled),
+                ),
+            )
+        }
+    }
+
+    fun setProcessWidgetDisplayMode(mode: com.example.browser.ProcessWidgetDisplayMode) {
+        viewModelScope.launch {
+            repository.setProcessWidgetDisplayMode(mode)
+            val current = repository.settings.first()
+            val activeProfile = current.navProfilesConfig.profileFor(current.activeNavProfileId)
+            repository.setNavProfilesConfig(
+                current.navProfilesConfig.withUpdatedProfile(
+                    activeProfile.copy(processWidgetDisplayMode = mode),
                 ),
             )
         }

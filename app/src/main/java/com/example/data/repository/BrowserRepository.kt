@@ -815,6 +815,7 @@ class BrowserRepository(
                 preferences.setSmartNavShowHoldIndicator(baseNext.smartNavShowHoldIndicator)
                 preferences.setActiveNavProfileId(baseNext.activeNavProfileId)
                 preferences.setNavProfilesConfig(baseNext.navProfilesConfig)
+                preferences.setProcessWidgetDisplayMode(baseNext.processWidgetDisplayMode)
             } else {
                 val mergedDirs = if (snapshot.directories.isNotEmpty()) {
                     BrowserDataBackupCodec.mergeDirectories(currentDirs, snapshot.directories)
@@ -904,4 +905,7 @@ class BrowserRepository(
 
     suspend fun setNavProfilesConfig(config: com.example.browser.NavigationProfilesConfig) =
         preferences.setNavProfilesConfig(config)
+
+    suspend fun setProcessWidgetDisplayMode(mode: com.example.browser.ProcessWidgetDisplayMode) =
+        preferences.setProcessWidgetDisplayMode(mode)
 }

@@ -1255,43 +1255,11 @@ private fun SettingsAppearanceSection(
         )
         SettingsStyledSwitchRow(
             palette = palette,
-            title = stringResource(R.string.pc_settings_idle_capsule),
-            subtitle = stringResource(R.string.pc_settings_idle_capsule_desc),
-            checked = settings.processCenterShowCapsuleWhenIdle,
-            onCheckedChange = onToggleProcessCenterIdleCapsule,
-            testTag = "settings_pc_idle_capsule_switch",
-        )
-        SettingsStyledSwitchRow(
-            palette = palette,
-            title = stringResource(R.string.pc_settings_glass),
-            subtitle = stringResource(R.string.pc_settings_glass_desc),
-            checked = settings.processCenterGlassStyle,
-            onCheckedChange = onToggleProcessCenterGlassStyle,
-            testTag = "settings_pc_glass_switch",
-        )
-        SettingsStyledSwitchRow(
-            palette = palette,
             title = stringResource(R.string.pc_settings_compact),
             subtitle = stringResource(R.string.pc_settings_compact_desc),
             checked = settings.processCenterCompactRows,
             onCheckedChange = onToggleProcessCenterCompactRows,
             testTag = "settings_pc_compact_switch",
-        )
-        SettingsStyledSwitchRow(
-            palette = palette,
-            title = stringResource(R.string.pc_settings_auto_collapse),
-            subtitle = stringResource(R.string.pc_settings_auto_collapse_desc),
-            checked = settings.processCenterAutoCollapseOnComplete,
-            onCheckedChange = onToggleProcessCenterAutoCollapse,
-            testTag = "settings_pc_auto_collapse_switch",
-        )
-        SettingsStyledSwitchRow(
-            palette = palette,
-            title = stringResource(R.string.pc_settings_completed_count),
-            subtitle = stringResource(R.string.pc_settings_completed_count_desc),
-            checked = settings.processCenterShowCompletedInCapsule,
-            onCheckedChange = onToggleProcessCenterCompletedCount,
-            testTag = "settings_pc_completed_count_switch",
         )
         SettingsStyledSwitchRow(
             palette = palette,

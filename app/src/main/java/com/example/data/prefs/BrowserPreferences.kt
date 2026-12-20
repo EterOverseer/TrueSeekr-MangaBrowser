@@ -17,6 +17,7 @@ import com.example.browser.MenuAnimationSpeed
 import com.example.browser.MenuStyle
 import com.example.browser.NavigationProfileId
 import com.example.browser.NavigationProfilesConfig
+import com.example.browser.ProcessWidgetDisplayMode
 import com.example.browser.SearchEngine
 import com.example.manga.LibraryDirectoryConfig
 import kotlinx.coroutines.flow.Flow
@@ -60,6 +61,7 @@ data class BrowserSettingsState(
     val smartNavShowHoldIndicator: Boolean = true,
     val activeNavProfileId: NavigationProfileId = NavigationProfileId.DEFAULT,
     val navProfilesConfig: NavigationProfilesConfig = NavigationProfilesConfig.defaultConfig(),
+    val processWidgetDisplayMode: ProcessWidgetDisplayMode = ProcessWidgetDisplayMode.STANDARD,
 ) {
     fun barHeightFor(block: BrowserBarBlock): Int =
         BarHeightRegistry.clamp(
@@ -108,6 +110,7 @@ class BrowserPreferences(private val context: Context) {
         val SMART_NAV_SHOW_HOLD_INDICATOR = booleanPreferencesKey("smart_nav_show_hold_indicator")
         val ACTIVE_NAV_PROFILE_ID = stringPreferencesKey("active_nav_profile_id")
         val NAV_PROFILES_CONFIG = stringPreferencesKey("nav_profiles_config")
+        val PROCESS_WIDGET_DISPLAY_MODE = stringPreferencesKey("process_widget_display_mode")
 
         val ALL_DECLARED_KEY_NAMES: Set<String> = setOf(
             ACTIVE_TAB_ID.name,
@@ -143,6 +146,7 @@ class BrowserPreferences(private val context: Context) {
             SMART_NAV_SHOW_HOLD_INDICATOR.name,
             ACTIVE_NAV_PROFILE_ID.name,
             NAV_PROFILES_CONFIG.name,
+            PROCESS_WIDGET_DISPLAY_MODE.name,
         ) + BAR_HEIGHT_KEYS.values.map { it.name }
     }
 
@@ -194,6 +198,7 @@ class BrowserPreferences(private val context: Context) {
             smartNavShowHoldIndicator = prefs[Keys.SMART_NAV_SHOW_HOLD_INDICATOR] ?: true,
             activeNavProfileId = NavigationProfileId.fromId(prefs[Keys.ACTIVE_NAV_PROFILE_ID]),
             navProfilesConfig = NavigationProfilesConfig.decode(prefs[Keys.NAV_PROFILES_CONFIG]),
+            processWidgetDisplayMode = ProcessWidgetDisplayMode.fromId(prefs[Keys.PROCESS_WIDGET_DISPLAY_MODE]),
         )
     }
 
@@ -342,6 +347,10 @@ class BrowserPreferences(private val context: Context) {
 
     suspend fun setNavProfilesConfig(config: NavigationProfilesConfig) {
         context.browserDataStore.edit { it[Keys.NAV_PROFILES_CONFIG] = config.encode() }
+    }
+
+    suspend fun setProcessWidgetDisplayMode(mode: ProcessWidgetDisplayMode) {
+        context.browserDataStore.edit { it[Keys.PROCESS_WIDGET_DISPLAY_MODE] = mode.id }
     }
 
     companion object {

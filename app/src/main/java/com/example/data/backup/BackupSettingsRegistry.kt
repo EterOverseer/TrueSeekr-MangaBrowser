@@ -7,6 +7,7 @@ import com.example.browser.MenuAnimationSpeed
 import com.example.browser.MenuStyle
 import com.example.browser.NavigationProfileId
 import com.example.browser.NavigationProfilesConfig
+import com.example.browser.ProcessWidgetDisplayMode
 import com.example.browser.SearchEngine
 import com.example.data.prefs.BrowserSettingsState
 import com.example.manga.LibraryDirectoryConfig
@@ -111,6 +112,7 @@ object BackupSettingsRegistry {
         "smartNavShowHoldIndicator",
         "activeNavProfileId",
         "navProfilesConfigEncoded",
+        "processWidgetDisplayModeId",
     )
 
     private val barHeightDescriptors: List<BackupSettingDescriptor> =
@@ -424,6 +426,15 @@ object BackupSettingsRegistry {
                 state.copy(navProfilesConfig = NavigationProfilesConfig.decode(encoded))
             },
         ),
+        BackupSettingDescriptor(
+            backupKey = "processWidgetDisplayModeId",
+            prefKeyName = "process_widget_display_mode",
+            extract = { it.processWidgetDisplayMode.id },
+            apply = { state, raw ->
+                val id = raw as? String ?: return@BackupSettingDescriptor state
+                state.copy(processWidgetDisplayMode = ProcessWidgetDisplayMode.fromId(id))
+            },
+        ),
     ) + barHeightDescriptors
 
     fun registeredPrefKeyNames(): Set<String> = descriptors.map { it.prefKeyName }.toSet()
@@ -481,6 +492,7 @@ object BackupSettingsRegistry {
         record.smartNavShowHoldIndicator?.let { raw["smartNavShowHoldIndicator"] = it }
         record.activeNavProfileId?.let { raw["activeNavProfileId"] = it }
         record.navProfilesConfigEncoded?.let { raw["navProfilesConfigEncoded"] = it }
+        record.processWidgetDisplayModeId?.let { raw["processWidgetDisplayModeId"] = it }
         record.extraValues.forEach { (k, v) ->
             if (k !in raw && v != null) {
                 val barSpec = BarHeightRegistry.specs.firstOrNull { it.backupKey == k }
@@ -540,6 +552,7 @@ object BackupSettingsRegistry {
             smartNavShowHoldIndicator = asBooleanOrNull(clean["smartNavShowHoldIndicator"]),
             activeNavProfileId = clean["activeNavProfileId"] as? String,
             navProfilesConfigEncoded = clean["navProfilesConfigEncoded"] as? String,
+            processWidgetDisplayModeId = clean["processWidgetDisplayModeId"] as? String,
             extraValues = extras,
         )
     }
