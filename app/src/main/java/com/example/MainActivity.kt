@@ -1299,12 +1299,17 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
         )
     }
     // Keep transient feedback above all full-screen sheets and dialogs.
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
         SnackbarHost(
             hostState = snackbarHostState,
             modifier = Modifier
-                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
                 .navigationBarsPadding()
                 .padding(bottom = 64.dp),
         )
+    }
 
 }
