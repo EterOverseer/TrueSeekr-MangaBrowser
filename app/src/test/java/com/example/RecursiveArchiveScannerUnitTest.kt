@@ -96,6 +96,45 @@ class RecursiveArchiveScannerUnitTest {
     }
 
     @Test
+    fun `02b entry method mismatch falls back to Reader compatible streaming ZIP path`() {
+        val source = tempFolder.newFolder("zip_stream_fallback")
+        val bytes = buildZipBytes(
+            listOf(
+                "001.png" to fakePngBytes(7),
+                "002.png" to fakePngBytes(11),
+            ),
+        )
+        val centralDirectoryOffsets = bytes.indices.filter { index ->
+            index + 12 < bytes.size &&
+                bytes[index] == 0x50.toByte() &&
+                bytes[index + 1] == 0x4B.toByte() &&
+                bytes[index + 2] == 0x01.toByte() &&
+                bytes[index + 3] == 0x02.toByte()
+        }
+        assertEquals("Both ZIP central directory entries must be present", 2, centralDirectoryOffsets.size)
+
+        // Keep the first page readable from ZipFile, but advertise an unsupported
+        // method for the second. ZipInputStream can still read both local headers.
+        val centralOffset = centralDirectoryOffsets.last()
+        bytes[centralOffset + 10] = 99.toByte()
+        bytes[centralOffset + 11] = 0
+        File(source, "chapter.cbz").writeBytes(bytes)
+
+        val result = RecursiveArchiveScanner.scanDirectory(
+            source,
+            tempFolder.newFolder("stage_zip_stream_fallback"),
+        )
+
+        assertEquals(2, result.mediaEntries.count { it.kind == DiscoveredMediaKind.IMAGE })
+        assertEquals(2, result.mediaEntries.map { it.sha256 }.distinct().size)
+        assertTrue(
+            result.diagnostics.archiveErrors.any {
+                it.contains("ZipInputStream fallback", ignoreCase = true)
+            },
+        )
+    }
+
+    @Test
     fun `03 folder containing ZIP with nested folder and images (ExcluderManga repro)`() {
         val src = tempFolder.newFolder("001")
         writeZip(

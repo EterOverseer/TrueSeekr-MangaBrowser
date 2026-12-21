@@ -2,10 +2,11 @@ package com.example.process
 
 import com.example.data.db.ProcessActivityLogEntity
 import com.example.data.db.ProcessJobEntity
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
+import com.example.data.db.ProcessWorkflowStepEntity
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 
 enum class ProcessJobType(
     val id: String,
@@ -45,6 +46,7 @@ enum class ProcessJobStatus(val id: String, val label: String) {
     WAITING_FOR_RESOURCE("WAITING_FOR_RESOURCE", "Waiting for Resource"),
     RUNNING("RUNNING", "Running"),
     VERIFYING("VERIFYING", "Verifying"),
+    WAITING_FOR_USER("WAITING_FOR_USER", "Waiting for you"),
     PAUSE_REQUESTED("PAUSE_REQUESTED", "Pausing"),
     PAUSED("PAUSED", "Paused"),
     CANCEL_REQUESTED("CANCEL_REQUESTED", "Cancel Requested"),
@@ -60,7 +62,7 @@ enum class ProcessJobStatus(val id: String, val label: String) {
     val isActive: Boolean
         get() = when (this) {
             PENDING, QUEUED, WAITING_FOR_RESOURCE, RUNNING, VERIFYING,
-            PAUSE_REQUESTED, PAUSED, CANCEL_REQUESTED, CANCELLING -> true
+            PAUSE_REQUESTED, PAUSED, WAITING_FOR_USER, CANCEL_REQUESTED, CANCELLING -> true
             COMPLETED, COMPLETED_WITH_WARNINGS, FAILED, CANCELLED, INTERRUPTED, NEEDS_ATTENTION -> false
         }
 
@@ -73,6 +75,66 @@ enum class ProcessJobStatus(val id: String, val label: String) {
     companion object {
         fun fromId(raw: String?): ProcessJobStatus =
             entries.firstOrNull { it.id == raw } ?: NEEDS_ATTENTION
+    }
+}
+
+enum class ProcessWorkflowStepStatus(val id: String, val label: String) {
+    PENDING("PENDING", "Pending"),
+    CURRENT("CURRENT", "In progress"),
+    WAITING_FOR_USER("WAITING_FOR_USER", "Waiting for you"),
+    COMPLETED("COMPLETED", "Completed"),
+    SKIPPED("SKIPPED", "Skipped"),
+    FAILED("FAILED", "Failed");
+
+    companion object {
+        fun fromId(raw: String?): ProcessWorkflowStepStatus =
+            entries.firstOrNull { it.id == raw } ?: PENDING
+    }
+}
+
+data class ProcessWorkflowStepSpec(
+    val key: String,
+    val title: String,
+    val description: String = "",
+    val requiresUserAction: Boolean = false,
+)
+
+data class ProcessWorkflowStepRecord(
+    val jobId: String,
+    val key: String,
+    val orderIndex: Int,
+    val title: String,
+    val description: String = "",
+    val status: ProcessWorkflowStepStatus = ProcessWorkflowStepStatus.PENDING,
+    val requiresUserAction: Boolean = false,
+    val updatedAtUtcMs: Long,
+    val checkpointJson: String = "",
+) {
+    fun toEntity(): ProcessWorkflowStepEntity = ProcessWorkflowStepEntity(
+        jobId = jobId,
+        stepKey = key,
+        orderIndex = orderIndex,
+        title = title,
+        description = description,
+        status = status.id,
+        requiresUserAction = requiresUserAction,
+        updatedAtUtcMs = updatedAtUtcMs,
+        checkpointJson = checkpointJson,
+    )
+
+    companion object {
+        fun fromEntity(entity: ProcessWorkflowStepEntity): ProcessWorkflowStepRecord =
+            ProcessWorkflowStepRecord(
+                jobId = entity.jobId,
+                key = entity.stepKey,
+                orderIndex = entity.orderIndex,
+                title = entity.title,
+                description = entity.description,
+                status = ProcessWorkflowStepStatus.fromId(entity.status),
+                requiresUserAction = entity.requiresUserAction,
+                updatedAtUtcMs = entity.updatedAtUtcMs,
+                checkpointJson = entity.checkpointJson,
+            )
     }
 }
 
@@ -328,6 +390,7 @@ data class ProcessCenterNotificationSummary(
 data class ProcessCenterUiState(
     val jobs: List<ProcessJobRecord> = emptyList(),
     val logs: List<ProcessActivityLogRecord> = emptyList(),
+    val workflowStepsByJobId: Map<String, List<ProcessWorkflowStepRecord>> = emptyMap(),
     val isExpanded: Boolean = false,
     val isHidden: Boolean = false,
     val selectedTab: ProcessPanelTab = ProcessPanelTab.ACTIVE,
@@ -472,30 +535,27 @@ object LogSanitizer {
 }
 
 object ProcessTimestampFormatter {
-    private val displayFormatter: DateTimeFormatter =
-        DateTimeFormatter.ofPattern("dd MMM yyyy, HH:mm:ss", Locale.ENGLISH)
-
-    private val shortTimeFormatter: DateTimeFormatter =
-        DateTimeFormatter.ofPattern("HH:mm:ss", Locale.ENGLISH)
+    private const val DISPLAY_PATTERN = "dd MMM yyyy, HH:mm:ss"
+    private const val SHORT_PATTERN = "HH:mm:ss"
 
     fun formatLocalFull(
         utcEpochMs: Long,
-        zoneId: ZoneId = ZoneId.systemDefault(),
+        timeZone: TimeZone = TimeZone.getDefault(),
     ): String {
         if (utcEpochMs <= 0L) return "—"
-        return Instant.ofEpochMilli(utcEpochMs)
-            .atZone(zoneId)
-            .format(displayFormatter)
+        return SimpleDateFormat(DISPLAY_PATTERN, Locale.ENGLISH).apply {
+            this.timeZone = timeZone
+        }.format(Date(utcEpochMs))
     }
 
     fun formatLocalTime(
         utcEpochMs: Long,
-        zoneId: ZoneId = ZoneId.systemDefault(),
+        timeZone: TimeZone = TimeZone.getDefault(),
     ): String {
         if (utcEpochMs <= 0L) return "—"
-        return Instant.ofEpochMilli(utcEpochMs)
-            .atZone(zoneId)
-            .format(shortTimeFormatter)
+        return SimpleDateFormat(SHORT_PATTERN, Locale.ENGLISH).apply {
+            this.timeZone = timeZone
+        }.format(Date(utcEpochMs))
     }
 
     fun formatDuration(durationMs: Long): String {
@@ -523,4 +583,9 @@ interface ProcessPersistenceStore {
     suspend fun getRecentLogsOnce(limit: Int): List<ProcessActivityLogEntity>
     suspend fun pruneLogsOlderThanPreservingUnfinished(cutoffUtcMs: Long): Int
     suspend fun clearFinishedLogs(): Int
+    suspend fun upsertWorkflowStep(step: ProcessWorkflowStepEntity) {}
+    suspend fun upsertWorkflowSteps(steps: List<ProcessWorkflowStepEntity>) {}
+    suspend fun getAllWorkflowStepsOnce(): List<ProcessWorkflowStepEntity> = emptyList()
+    suspend fun getWorkflowStepsForJobOnce(jobId: String): List<ProcessWorkflowStepEntity> = emptyList()
+    suspend fun clearWorkflowStepsForJob(jobId: String) {}
 }

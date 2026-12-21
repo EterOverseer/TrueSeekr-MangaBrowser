@@ -245,7 +245,7 @@ interface ProcessJobDao {
     @Query(
         """
         SELECT * FROM process_jobs
-        WHERE status IN ('QUEUED', 'RUNNING', 'PAUSE_REQUESTED', 'PAUSED', 'CANCEL_REQUESTED', 'CANCELLING')
+        WHERE status IN ('QUEUED', 'RUNNING', 'PAUSE_REQUESTED', 'PAUSED', 'WAITING_FOR_USER', 'CANCEL_REQUESTED', 'CANCELLING')
         ORDER BY createdAtUtcMs ASC
         """,
     )
@@ -280,6 +280,33 @@ interface ProcessJobDao {
 }
 
 @Dao
+interface ProcessWorkflowStepDao {
+    @Query("SELECT * FROM process_workflow_steps WHERE jobId = :jobId ORDER BY orderIndex ASC")
+    fun observeForJob(jobId: String): Flow<List<ProcessWorkflowStepEntity>>
+
+    @Query("SELECT * FROM process_workflow_steps ORDER BY jobId ASC, orderIndex ASC")
+    suspend fun getAllOnce(): List<ProcessWorkflowStepEntity>
+
+    @Query("SELECT * FROM process_workflow_steps WHERE jobId = :jobId ORDER BY orderIndex ASC")
+    suspend fun getForJobOnce(jobId: String): List<ProcessWorkflowStepEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(step: ProcessWorkflowStepEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(steps: List<ProcessWorkflowStepEntity>)
+
+    @Query("DELETE FROM process_workflow_steps WHERE jobId = :jobId")
+    suspend fun deleteForJob(jobId: String)
+
+    @Query("DELETE FROM process_workflow_steps")
+    suspend fun clearAll()
+
+    @Query("DELETE FROM process_workflow_steps WHERE jobId NOT IN (SELECT jobId FROM process_jobs)")
+    suspend fun deleteOrphaned(): Int
+}
+
+@Dao
 interface ProcessActivityLogDao {
     @Query("SELECT * FROM process_activity_logs ORDER BY timestampUtcMs DESC, id DESC LIMIT 1000")
     fun observeRecent(): Flow<List<ProcessActivityLogEntity>>
@@ -305,7 +332,7 @@ interface ProcessActivityLogDao {
         WHERE timestampUtcMs < :cutoffUtcMs
           AND jobId NOT IN (
               SELECT jobId FROM process_jobs
-              WHERE status IN ('QUEUED', 'RUNNING', 'PAUSE_REQUESTED', 'PAUSED', 'CANCEL_REQUESTED', 'CANCELLING', 'NEEDS_ATTENTION')
+              WHERE status IN ('QUEUED', 'RUNNING', 'PAUSE_REQUESTED', 'PAUSED', 'CANCEL_REQUESTED', 'CANCELLING', 'WAITING_FOR_USER', 'NEEDS_ATTENTION')
           )
         """,
     )

@@ -187,6 +187,7 @@ object JobStateMachine {
             ProcessJobStatus.FAILED,
         ),
         ProcessJobStatus.RUNNING to setOf(
+            ProcessJobStatus.WAITING_FOR_USER,
             ProcessJobStatus.PAUSE_REQUESTED,
             ProcessJobStatus.PAUSED,
             ProcessJobStatus.WAITING_FOR_RESOURCE,
@@ -201,6 +202,7 @@ object JobStateMachine {
             ProcessJobStatus.NEEDS_ATTENTION,
         ),
         ProcessJobStatus.VERIFYING to setOf(
+            ProcessJobStatus.WAITING_FOR_USER,
             ProcessJobStatus.RUNNING,
             ProcessJobStatus.CANCEL_REQUESTED,
             ProcessJobStatus.CANCELLING,
@@ -221,6 +223,12 @@ object JobStateMachine {
             ProcessJobStatus.COMPLETED_WITH_WARNINGS,
             ProcessJobStatus.FAILED,
             ProcessJobStatus.INTERRUPTED,
+            ProcessJobStatus.NEEDS_ATTENTION,
+        ),
+        ProcessJobStatus.WAITING_FOR_USER to setOf(
+            ProcessJobStatus.RUNNING,
+            ProcessJobStatus.CANCEL_REQUESTED,
+            ProcessJobStatus.CANCELLED,
             ProcessJobStatus.NEEDS_ATTENTION,
         ),
         ProcessJobStatus.PAUSED to setOf(

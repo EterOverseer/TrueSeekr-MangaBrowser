@@ -834,6 +834,7 @@
     <string name="pc_action_hide">Hide floating capsule</string>
     <string name="pc_action_pause">Pause</string>
     <string name="pc_action_resume">Resume</string>
+    <string name="pc_action_continue">Continue</string>
     <string name="pc_action_cancel_job">Cancel Job</string>
     <string name="pc_action_keep_running">Keep Running</string>
     <string name="pc_action_view_logs">View Logs</string>

@@ -38,6 +38,7 @@ import com.example.data.db.HistoryEntity
 import com.example.data.db.MangaTagEntity
 import com.example.data.db.ProcessActivityLogEntity
 import com.example.data.db.ProcessJobEntity
+import com.example.data.db.ProcessWorkflowStepEntity
 import com.example.data.db.ReadingProgressEntity
 import com.example.data.db.SeriesPresetEntity
 import com.example.data.db.SiteSettingEntity
@@ -65,6 +66,7 @@ class BrowserRepository(
     private val customBlockRuleDao = database.customBlockRuleDao()
     private val processJobDao = database.processJobDao()
     private val processActivityLogDao = database.processActivityLogDao()
+    private val processWorkflowStepDao = database.processWorkflowStepDao()
 
     val tabs: Flow<List<TabEntity>> = tabDao.observeAll()
     val tabGroups: Flow<List<TabGroupEntity>> = tabGroupDao.observeAll()
@@ -328,10 +330,17 @@ class BrowserRepository(
 
     suspend fun getAllProcessJobsOnce(): List<ProcessJobEntity> = processJobDao.getAllOnce()
 
-    suspend fun pruneFinishedProcessJobsOlderThan(cutoffUtcMs: Long): Int =
-        processJobDao.pruneFinishedOlderThan(cutoffUtcMs)
+    suspend fun pruneFinishedProcessJobsOlderThan(cutoffUtcMs: Long): Int {
+        val removed = processJobDao.pruneFinishedOlderThan(cutoffUtcMs)
+        processWorkflowStepDao.deleteOrphaned()
+        return removed
+    }
 
-    suspend fun clearFinishedProcessJobs(): Int = processJobDao.clearFinished()
+    suspend fun clearFinishedProcessJobs(): Int {
+        val removed = processJobDao.clearFinished()
+        processWorkflowStepDao.deleteOrphaned()
+        return removed
+    }
 
     suspend fun insertProcessActivityLog(log: ProcessActivityLogEntity): Long =
         processActivityLogDao.insert(log)
@@ -347,6 +356,31 @@ class BrowserRepository(
 
     suspend fun clearFinishedProcessActivityLogs(): Int =
         processActivityLogDao.clearFinishedLogs()
+
+    suspend fun upsertProcessWorkflowStep(step: ProcessWorkflowStepEntity) =
+        processWorkflowStepDao.upsert(step)
+
+    suspend fun upsertProcessWorkflowSteps(steps: List<ProcessWorkflowStepEntity>) =
+        processWorkflowStepDao.upsertAll(steps)
+
+    suspend fun getAllProcessWorkflowStepsOnce(): List<ProcessWorkflowStepEntity> =
+        processWorkflowStepDao.getAllOnce()
+
+    suspend fun getProcessWorkflowStepsForJobOnce(jobId: String): List<ProcessWorkflowStepEntity> =
+        processWorkflowStepDao.getForJobOnce(jobId)
+
+    suspend fun clearProcessWorkflowStepsForJob(jobId: String) =
+        processWorkflowStepDao.deleteForJob(jobId)
+
+    suspend fun recordMangaTags(tagsList: List<String>) {
+        val now = System.currentTimeMillis()
+        val existing = mangaTagDao.getAllOnce().map { it.tag.lowercase(java.util.Locale.ROOT) }.toSet()
+        val newTags = tagsList.map { it.trim() }
+            .filter { it.isNotEmpty() && it.lowercase(java.util.Locale.ROOT) !in existing }
+            .distinctBy { it.lowercase(java.util.Locale.ROOT) }
+            .map { MangaTagEntity(tag = it, lastUsedAt = now) }
+        if (newTags.isNotEmpty()) mangaTagDao.upsertAll(newTags)
+    }
 
     suspend fun exportBackupSnapshot(
         appVersionName: String = "",

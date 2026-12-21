@@ -9,6 +9,7 @@ import com.example.manga.LibraryDirectoryConfig
 import com.example.manga.LibraryDirectoryEntry
 import com.example.manga.LibraryDirectoryManager
 import com.example.manga.LibraryFileType
+import com.example.manga.MangaRepairTagger
 import com.example.manga.classifyExcluderStatus
 import com.example.manga.parseFailureInfoTxt
 import org.junit.Assert.assertEquals
@@ -123,6 +124,22 @@ class WorkflowRefinementUnitTest {
         assertEquals(2, sources.size)
         assertEquals(DefaultDirectoryKind.MANGA_LIBRARY, sources[0].defaultKind)
         assertEquals("custom_1", sources[1].id)
+    }
+
+    @Test
+    fun `Re-Fix provenance tag is added once while preserving existing ComicInfo tags`() {
+        assertEquals(
+            "Action, Fantasy, RE-Fix",
+            MangaRepairTagger.addTag("Action, Fantasy"),
+        )
+        assertEquals(
+            "Action, RE-Fix",
+            MangaRepairTagger.addTag("Action; re-fix"),
+        )
+        assertEquals(
+            "RE-Fix",
+            MangaRepairTagger.addTag(""),
+        )
     }
 
     @Test

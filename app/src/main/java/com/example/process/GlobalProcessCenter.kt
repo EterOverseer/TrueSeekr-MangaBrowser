@@ -2,6 +2,7 @@ package com.example.process
 
 import com.example.data.db.ProcessActivityLogEntity
 import com.example.data.db.ProcessJobEntity
+import com.example.data.db.ProcessWorkflowStepEntity
 import com.example.data.repository.BrowserRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -37,6 +38,16 @@ class RepositoryProcessPersistenceStore(
         repository.pruneProcessActivityLogsOlderThan(cutoffUtcMs)
 
     override suspend fun clearFinishedLogs(): Int = repository.clearFinishedProcessActivityLogs()
+    override suspend fun upsertWorkflowStep(step: ProcessWorkflowStepEntity) =
+        repository.upsertProcessWorkflowStep(step)
+    override suspend fun upsertWorkflowSteps(steps: List<ProcessWorkflowStepEntity>) =
+        repository.upsertProcessWorkflowSteps(steps)
+    override suspend fun getAllWorkflowStepsOnce(): List<ProcessWorkflowStepEntity> =
+        repository.getAllProcessWorkflowStepsOnce()
+    override suspend fun getWorkflowStepsForJobOnce(jobId: String): List<ProcessWorkflowStepEntity> =
+        repository.getProcessWorkflowStepsForJobOnce(jobId)
+    override suspend fun clearWorkflowStepsForJob(jobId: String) =
+        repository.clearProcessWorkflowStepsForJob(jobId)
 }
 
 data class JobSubmissionRequest(
@@ -93,6 +104,7 @@ class GlobalProcessCenter(
     val lockManager = JobResourceLockManager()
     private val cancelCallbacks = ConcurrentHashMap<String, () -> Unit>()
     private val retryCallbacks = ConcurrentHashMap<String, () -> Unit>()
+    private val workflowContinueCallbacks = ConcurrentHashMap<String, () -> Unit>()
     private val queuedSubmissions = ConcurrentHashMap<String, JobSubmissionRequest>()
     private val jobPrioritiesMap = ConcurrentHashMap<String, JobPriority>()
     private val cancelFlags = ConcurrentHashMap<String, AtomicBoolean>()
@@ -142,6 +154,8 @@ class GlobalProcessCenter(
         lockManager.clearAll()
         val unfinished = runCatching { store.getUnfinishedJobsOnce() }.getOrDefault(emptyList())
         for (entity in unfinished) {
+            // A user checkpoint is deliberately durable and must not be recovered as an interrupted worker.
+            if (entity.status == ProcessJobStatus.WAITING_FOR_USER.id) continue
             val recoveredStatus = if (entity.isDestructive) {
                 ProcessJobStatus.NEEDS_ATTENTION
             } else {
@@ -185,12 +199,16 @@ class GlobalProcessCenter(
     suspend fun refreshSnapshotFromStore() {
         val jobs = runCatching { store.getAllJobsOnce().map(ProcessJobRecord::fromEntity) }.getOrDefault(emptyList())
         val logs = runCatching { store.getRecentLogsOnce(1000).map(ProcessActivityLogRecord::fromEntity) }.getOrDefault(emptyList())
+        val workflowSteps = runCatching { store.getAllWorkflowStepsOnce().map(ProcessWorkflowStepRecord::fromEntity) }
+            .getOrDefault(emptyList())
+            .groupBy { it.jobId }
         val activeIds = jobs.filter { it.status.isActive }.map { it.jobId }.toSet()
         lockManager.pruneStaleLocks(activeIds)
         _uiState.update { state ->
             state.copy(
                 jobs = jobs,
                 logs = logs,
+                workflowStepsByJobId = workflowSteps,
                 activeLocks = lockManager.allLocks(),
                 retryableJobIds = retryCallbacks.keys.toSet(),
                 jobPriorities = jobPrioritiesMap.toMap(),
@@ -215,7 +233,8 @@ class GlobalProcessCenter(
         val runningJobs = activeJobs.filter {
             it.status != ProcessJobStatus.PENDING &&
                 it.status != ProcessJobStatus.QUEUED &&
-                it.status != ProcessJobStatus.WAITING_FOR_RESOURCE
+                it.status != ProcessJobStatus.WAITING_FOR_RESOURCE &&
+                it.status != ProcessJobStatus.WAITING_FOR_USER
         }
         val activeIds = runningJobs.map { it.jobId }.toSet()
         lockManager.pruneStaleLocks(activeIds)
@@ -457,7 +476,8 @@ class GlobalProcessCenter(
             it.status.isActive &&
                 it.status != ProcessJobStatus.PENDING &&
                 it.status != ProcessJobStatus.QUEUED &&
-                it.status != ProcessJobStatus.WAITING_FOR_RESOURCE
+                it.status != ProcessJobStatus.WAITING_FOR_RESOURCE &&
+                it.status != ProcessJobStatus.WAITING_FOR_USER
         }.map { it.jobId }.toSet()
         val res = lockManager.upgradeOrAddLocks(
             jobId = jobId,
@@ -470,6 +490,182 @@ class GlobalProcessCenter(
             _uiState.update { it.copy(activeLocks = lockManager.allLocks()) }
         }
         res
+    }
+
+    suspend fun defineWorkflow(
+        jobId: String,
+        steps: List<ProcessWorkflowStepSpec>,
+        currentStepKey: String? = steps.firstOrNull()?.key,
+    ): Boolean {
+        if (_uiState.value.jobs.none { it.jobId == jobId }) return false
+        require(steps.map { it.key }.distinct().size == steps.size) { "Workflow step keys must be unique" }
+        val now = clockUtcMs()
+        val records = steps.mapIndexed { index, spec ->
+            ProcessWorkflowStepRecord(
+                jobId = jobId,
+                key = spec.key,
+                orderIndex = index,
+                title = spec.title,
+                description = spec.description,
+                status = if (spec.key == currentStepKey) {
+                    ProcessWorkflowStepStatus.CURRENT
+                } else {
+                    ProcessWorkflowStepStatus.PENDING
+                },
+                requiresUserAction = spec.requiresUserAction,
+                updatedAtUtcMs = now,
+            )
+        }
+        store.clearWorkflowStepsForJob(jobId)
+        if (records.isNotEmpty()) store.upsertWorkflowSteps(records.map { it.toEntity() })
+        _uiState.update { state ->
+            state.copy(workflowStepsByJobId = state.workflowStepsByJobId + (jobId to records))
+        }
+        return true
+    }
+
+    suspend fun updateWorkflowStep(
+        jobId: String,
+        stepKey: String,
+        status: ProcessWorkflowStepStatus,
+        description: String? = null,
+        checkpointJson: String? = null,
+    ): Boolean {
+        val existing = _uiState.value.workflowStepsByJobId[jobId].orEmpty()
+            .firstOrNull { it.key == stepKey } ?: return false
+        val updated = existing.copy(
+            status = status,
+            description = description ?: existing.description,
+            checkpointJson = checkpointJson ?: existing.checkpointJson,
+            updatedAtUtcMs = clockUtcMs(),
+        )
+        store.upsertWorkflowStep(updated.toEntity())
+        _uiState.update { state ->
+            val current = state.workflowStepsByJobId[jobId].orEmpty()
+            state.copy(workflowStepsByJobId = state.workflowStepsByJobId + (jobId to current.map {
+                if (it.key == stepKey) updated else it
+            }))
+        }
+        return true
+    }
+
+    suspend fun waitForUser(
+        jobId: String,
+        completedStepKey: String,
+        waitingStepKey: String,
+        stageLabel: String,
+        checkpointJson: String = "",
+    ): Boolean {
+        val steps = _uiState.value.workflowStepsByJobId[jobId].orEmpty()
+        if (steps.none { it.key == completedStepKey } || steps.none { it.key == waitingStepKey }) return false
+        val currentJob = _uiState.value.jobs.firstOrNull { it.jobId == jobId } ?: return false
+        if (!currentJob.status.isActive || currentJob.status == ProcessJobStatus.WAITING_FOR_USER) return false
+
+        updateWorkflowStep(jobId, completedStepKey, ProcessWorkflowStepStatus.COMPLETED)
+        updateWorkflowStep(
+            jobId,
+            waitingStepKey,
+            ProcessWorkflowStepStatus.WAITING_FOR_USER,
+            description = stageLabel,
+            checkpointJson = checkpointJson,
+        )
+
+        // Drop all held file/folder locks while awaiting a user decision, but keep the job
+        // and its continuation callback in Process Center.
+        pauseFlags[jobId]?.set(false)
+        lockManager.releaseForJob(jobId)
+        _uiState.update { it.copy(activeLocks = lockManager.allLocks()) }
+        updateJob(jobId) {
+            it.copy(
+                status = ProcessJobStatus.WAITING_FOR_USER,
+                currentStage = stageLabel,
+                currentFile = "",
+                checkpointJson = checkpointJson.ifBlank { it.checkpointJson },
+                cancelRequested = false,
+                completedAtUtcMs = 0L,
+            )
+        }
+        logEvent(
+            jobId = jobId,
+            severity = ProcessLogSeverity.INFO,
+            description = "${currentJob.displayName} is waiting for user action: $stageLabel",
+            result = ProcessJobStatus.WAITING_FOR_USER.label,
+        )
+        return true
+    }
+
+    suspend fun resumeWorkflowStep(
+        jobId: String,
+        stepKey: String,
+        stageLabel: String,
+        resourceKeys: Set<String> = emptySet(),
+        lockMode: JobLockMode = JobLockMode.WRITE,
+        supportsPause: Boolean? = null,
+        isDestructive: Boolean? = null,
+    ): Boolean {
+        val job = _uiState.value.jobs.firstOrNull { it.jobId == jobId } ?: return false
+        if (job.status != ProcessJobStatus.WAITING_FOR_USER) return false
+        val workflowSteps = _uiState.value.workflowStepsByJobId[jobId].orEmpty()
+        if (workflowSteps.none { it.key == stepKey }) return false
+        if (resourceKeys.isNotEmpty()) {
+            val lock = acquireAdditionalLocks(jobId, resourceKeys, lockMode)
+            if (!lock.acquired) {
+                showFeedback("Cannot continue: selected files or folders are locked by another job.")
+                return false
+            }
+        }
+        workflowSteps.firstOrNull {
+            it.status == ProcessWorkflowStepStatus.WAITING_FOR_USER && it.key != stepKey
+        }?.let { waitingStep ->
+            updateWorkflowStep(
+                jobId,
+                waitingStep.key,
+                ProcessWorkflowStepStatus.COMPLETED,
+                description = waitingStep.description,
+            )
+        }
+        if (!updateWorkflowStep(jobId, stepKey, ProcessWorkflowStepStatus.CURRENT)) return false
+        updateJob(jobId) {
+            it.copy(
+                status = ProcessJobStatus.RUNNING,
+                currentStage = stageLabel,
+                startedAtUtcMs = if (it.startedAtUtcMs > 0L) it.startedAtUtcMs else clockUtcMs(),
+                completedAtUtcMs = 0L,
+                cancelRequested = false,
+                errorMessage = "",
+                supportsPause = supportsPause ?: it.supportsPause,
+                isDestructive = isDestructive ?: it.isDestructive,
+            )
+        }
+        logEvent(
+            jobId = jobId,
+            severity = ProcessLogSeverity.INFO,
+            description = "Workflow resumed by user: $stageLabel",
+            result = ProcessJobStatus.RUNNING.label,
+        )
+        emitNotificationSummary()
+        return true
+    }
+
+    suspend fun finishWorkflowStep(
+        jobId: String,
+        stepKey: String,
+        finalStatus: ProcessWorkflowStepStatus = ProcessWorkflowStepStatus.COMPLETED,
+        description: String? = null,
+    ) {
+        updateWorkflowStep(jobId, stepKey, finalStatus, description)
+    }
+
+    fun registerWorkflowContinueHandler(jobId: String, handler: () -> Unit) {
+        workflowContinueCallbacks[jobId] = handler
+    }
+
+    fun requestWorkflowContinue(jobId: String): Boolean {
+        val job = _uiState.value.jobs.firstOrNull { it.jobId == jobId } ?: return false
+        if (job.status != ProcessJobStatus.WAITING_FOR_USER) return false
+        val handler = workflowContinueCallbacks[jobId] ?: return false
+        handler.invoke()
+        return true
     }
 
     /**
@@ -615,7 +811,8 @@ class GlobalProcessCenter(
         if (!job.status.isActive) return
         val wasQueuedOnly = job.status == ProcessJobStatus.PENDING ||
             job.status == ProcessJobStatus.QUEUED ||
-            job.status == ProcessJobStatus.WAITING_FOR_RESOURCE
+            job.status == ProcessJobStatus.WAITING_FOR_RESOURCE ||
+            job.status == ProcessJobStatus.WAITING_FOR_USER
         cancelFlags.getOrPut(jobId) { AtomicBoolean(false) }.set(true)
         pauseFlags[jobId]?.set(false)
         queuedSubmissions.remove(jobId)
@@ -786,7 +983,8 @@ class GlobalProcessCenter(
                 it.status.isActive &&
                     it.status != ProcessJobStatus.PENDING &&
                     it.status != ProcessJobStatus.QUEUED &&
-                    it.status != ProcessJobStatus.WAITING_FOR_RESOURCE
+                    it.status != ProcessJobStatus.WAITING_FOR_RESOURCE &&
+                    it.status != ProcessJobStatus.WAITING_FOR_USER
             }.toMutableList()
             if (runningJobs.any { it.type == ProcessJobType.IMPORT }) return@withLock
 
@@ -1111,6 +1309,7 @@ class GlobalProcessCenter(
         cancelCallbacks.remove(jobId)
         cancelFlags.remove(jobId)
         pauseFlags.remove(jobId)
+        workflowContinueCallbacks.remove(jobId)
         _uiState.update {
             it.copy(
                 activeLocks = lockManager.allLocks(),
@@ -1123,28 +1322,42 @@ class GlobalProcessCenter(
         val listener = onNotificationSummaryChanged ?: return
         val snapshot = _uiState.value
         val active = snapshot.jobs.filter { it.status.isActive }
-        val running = active.filter {
+        // WAITING_FOR_USER remains visible in Process Center, but does not require
+        // a foreground worker notification or keep the background service alive.
+        val notificationJobs = active.filter { it.status != ProcessJobStatus.WAITING_FOR_USER }
+        val running = notificationJobs.filter {
             it.status != ProcessJobStatus.PENDING &&
                 it.status != ProcessJobStatus.QUEUED &&
                 it.status != ProcessJobStatus.WAITING_FOR_RESOURCE
         }
-        val queued = active.filter {
+        val queued = notificationJobs.filter {
             it.status == ProcessJobStatus.PENDING ||
                 it.status == ProcessJobStatus.QUEUED ||
                 it.status == ProcessJobStatus.WAITING_FOR_RESOURCE
         }
         val primary = snapshot.primaryActiveJob
-        val overallPct = snapshot.overallProgressFraction?.let { (it * 100f).toInt().coerceIn(0, 100) }
+            ?.takeIf { it.status != ProcessJobStatus.WAITING_FOR_USER }
+            ?: snapshot.activeJobs.firstOrNull { it.status != ProcessJobStatus.WAITING_FOR_USER }
+        val overallPct = if (notificationJobs.size > 1) {
+            val fractions = notificationJobs.mapNotNull { it.effectiveProgressFraction }
+            if (fractions.size == notificationJobs.size) {
+                (fractions.average().toFloat() * 100f).toInt().coerceIn(0, 100)
+            } else {
+                null
+            }
+        } else {
+            primary?.progressPercent
+        }
         listener(
             ProcessCenterNotificationSummary(
-                hasActiveJobs = notificationsEnabled && active.isNotEmpty(),
-                activeCount = active.size,
+                hasActiveJobs = notificationsEnabled && notificationJobs.isNotEmpty(),
+                activeCount = notificationJobs.size,
                 primaryJobId = primary?.jobId.orEmpty(),
                 primaryTitle = primary?.displayName.orEmpty(),
                 stageOrFile = primary?.currentFile?.ifBlank { primary.currentStage }.orEmpty(),
                 completedItems = primary?.completedItems ?: 0,
                 totalItems = primary?.totalItems ?: 0,
-                progressPercent = if (active.size > 1) overallPct else primary?.progressPercent,
+                progressPercent = overallPct,
                 primaryStage = primary?.currentStage.orEmpty(),
                 primaryStatus = primary?.status ?: ProcessJobStatus.RUNNING,
                 runningCount = running.size,

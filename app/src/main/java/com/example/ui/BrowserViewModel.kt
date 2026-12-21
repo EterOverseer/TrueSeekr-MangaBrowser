@@ -633,6 +633,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 mangaEnhancementManager.restoreMetadataFromBackup(initialSettings.enhancerModelsMetadataJson)
             }
             processCenter.initializeAndRecoverOnStartup()
+            // Re-register durable user-checkpoint actions after Process Center has restored Room jobs.
+            reFixCoordinator.restoreWaitingWorkflowOnStartup()
             viewModelScope.launch {
                 repository.settings.collect { latest ->
                     val latestPolicy = com.example.process.JobConcurrencyPolicy.fromJson(latest.schedulerPolicyJson)

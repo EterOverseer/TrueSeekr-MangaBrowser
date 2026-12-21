@@ -21,8 +21,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         CustomBlockRuleEntity::class,
         ProcessJobEntity::class,
         ProcessActivityLogEntity::class,
+        ProcessWorkflowStepEntity::class,
     ],
-    version = 6,
+    version = 7,
     exportSchema = false,
 )
 abstract class BrowserDatabase : RoomDatabase() {
@@ -38,6 +39,7 @@ abstract class BrowserDatabase : RoomDatabase() {
     abstract fun customBlockRuleDao(): CustomBlockRuleDao
     abstract fun processJobDao(): ProcessJobDao
     abstract fun processActivityLogDao(): ProcessActivityLogDao
+    abstract fun processWorkflowStepDao(): ProcessWorkflowStepDao
 
     companion object {
         @Volatile
@@ -161,13 +163,36 @@ abstract class BrowserDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `process_workflow_steps` (
+                        `jobId` TEXT NOT NULL,
+                        `stepKey` TEXT NOT NULL,
+                        `orderIndex` INTEGER NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `description` TEXT NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `requiresUserAction` INTEGER NOT NULL,
+                        `updatedAtUtcMs` INTEGER NOT NULL,
+                        `checkpointJson` TEXT NOT NULL,
+                        PRIMARY KEY(`jobId`, `stepKey`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_process_workflow_steps_jobId` ON `process_workflow_steps` (`jobId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_process_workflow_steps_jobId_orderIndex` ON `process_workflow_steps` (`jobId`, `orderIndex`)")
+            }
+        }
+
         fun getInstance(context: Context): BrowserDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
                     context.applicationContext,
                     BrowserDatabase::class.java,
                     "trueseekr_browser.db",
-                ).addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                ).addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                     .fallbackToDestructiveMigration(dropAllTables = false)
                     .build()
                     .also { instance = it }

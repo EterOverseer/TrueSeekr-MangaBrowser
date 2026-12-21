@@ -85,6 +85,8 @@ import com.example.process.ProcessJobStatus
 import com.example.process.ProcessJobType
 import com.example.process.ProcessPanelTab
 import com.example.process.ProcessTimestampFormatter
+import com.example.process.ProcessWorkflowStepRecord
+import com.example.process.ProcessWorkflowStepStatus
 
 /**
  * Dedicated full-screen Process Center destination integrated into Browser Bottom Navigation.
@@ -240,6 +242,7 @@ fun ProcessCenterScreen(
                                 }
                             },
                             onOpenLogsForJob = { processCenter.openLogsForJob(it) },
+                            onWorkflowContinue = { processCenter.requestWorkflowContinue(it) },
                         )
 
                         ProcessPanelTab.QUEUE -> ProcessJobsListSection(
@@ -263,6 +266,7 @@ fun ProcessCenterScreen(
                                 }
                             },
                             onOpenLogsForJob = { processCenter.openLogsForJob(it) },
+                            onWorkflowContinue = { processCenter.requestWorkflowContinue(it) },
                         )
 
                         ProcessPanelTab.LOGS -> ProcessLogsTabContent(
@@ -362,6 +366,7 @@ private fun ProcessJobsListSection(
     onRetryJob: (String) -> Unit,
     onRequestCancelJob: (ProcessJobRecord) -> Unit,
     onOpenLogsForJob: (String) -> Unit,
+    onWorkflowContinue: (String) -> Unit = {},
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
         if (showSchedulerSummary) {
@@ -459,6 +464,8 @@ private fun ProcessJobsListSection(
                     onRetry = { onRetryJob(job.jobId) },
                     onCancel = { onRequestCancelJob(job) },
                     onViewLogs = { onOpenLogsForJob(job.jobId) },
+                    workflowSteps = state.workflowStepsByJobId[job.jobId].orEmpty(),
+                    onWorkflowContinue = { onWorkflowContinue(job.jobId) },
                 )
             }
         }
@@ -480,6 +487,8 @@ private fun ProcessJobCard(
     onRetry: () -> Unit = {},
     onCancel: () -> Unit,
     onViewLogs: () -> Unit,
+    workflowSteps: List<ProcessWorkflowStepRecord> = emptyList(),
+    onWorkflowContinue: () -> Unit = {},
 ) {
     val statusColor = jobStatusColor(job.status)
     val fraction = job.effectiveProgressFraction
@@ -569,7 +578,10 @@ private fun ProcessJobCard(
                 )
             }
 
-            if (job.status.isActive && job.status != ProcessJobStatus.QUEUED) {
+            if (job.status.isActive &&
+                job.status != ProcessJobStatus.QUEUED &&
+                job.status != ProcessJobStatus.WAITING_FOR_USER
+            ) {
                 if (fraction != null) {
                     LinearProgressIndicator(
                         progress = { fraction },
@@ -656,6 +668,54 @@ private fun ProcessJobCard(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                    if (workflowSteps.isNotEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = "Workflow",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                workflowSteps.sortedBy { it.orderIndex }.forEach { step ->
+                                    val stepColor = when (step.status) {
+                                        ProcessWorkflowStepStatus.COMPLETED -> MaterialTheme.colorScheme.tertiary
+                                        ProcessWorkflowStepStatus.CURRENT -> MaterialTheme.colorScheme.primary
+                                        ProcessWorkflowStepStatus.WAITING_FOR_USER -> MaterialTheme.colorScheme.secondary
+                                        ProcessWorkflowStepStatus.FAILED -> MaterialTheme.colorScheme.error
+                                        ProcessWorkflowStepStatus.PENDING,
+                                        ProcessWorkflowStepStatus.SKIPPED -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = "${step.orderIndex + 1}. ${step.title}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = step.status.label,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = stepColor,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                     if (job.errorMessage.isNotBlank()) {
                         Text(
                             text = job.errorMessage,
@@ -667,6 +727,16 @@ private fun ProcessJobCard(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                     ) {
+                        if (job.status == ProcessJobStatus.WAITING_FOR_USER) {
+                            OutlinedButton(
+                                onClick = onWorkflowContinue,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("pc_workflow_continue_${job.jobId}"),
+                            ) {
+                                Text(stringResource(R.string.pc_action_continue))
+                            }
+                        }
                         TextButton(
                             onClick = onViewLogs,
                             modifier = Modifier.minimumInteractiveComponentSize(),
