@@ -634,6 +634,16 @@ private fun ReFixReportContent(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                Text(
+                    text = stringResource(
+                        R.string.refix_summary_breakdown,
+                        state.supportedFilesCount,
+                        state.unsupportedFilesCount,
+                        state.corruptedFilesCount,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 if (state.deletedSourceFoldersCount > 0) {
                     Text(
                         text = stringResource(
@@ -783,6 +793,20 @@ private fun ReFixResultRow(res: ReFixFolderResult) {
                     res.unreadableFilesCount,
                 ),
                 style = MaterialTheme.typography.bodySmall,
+                color = if (res.hasZeroReadableMedia) {
+                    MaterialTheme.colorScheme.onErrorContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+            )
+            Text(
+                text = stringResource(
+                    R.string.refix_summary_breakdown,
+                    res.supportedFilesCount,
+                    res.unsupportedFilesCount,
+                    res.corruptedFilesCount,
+                ),
+                style = MaterialTheme.typography.labelSmall,
                 color = if (res.hasZeroReadableMedia) {
                     MaterialTheme.colorScheme.onErrorContainer
                 } else {

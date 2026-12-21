@@ -296,7 +296,9 @@ class CbzReformatCoordinator(
                     supportsPause = true,
                     isDestructive = true,
                     dedupeKey = "cbz_reformat_${outputUriString.hashCode()}",
-                    resourceKeys = selectedItems.map { it.safEntry.documentUri.toString() }.toSet(),
+                    resourceKeys = selectedItems.map { it.safEntry.documentUri.toString() }.toSet() + outputUriString,
+                    lockMode = com.example.process.JobLockMode.WRITE,
+                    priority = com.example.process.JobPriority.NORMAL,
                     onCancelRequested = { requestStopAfterCurrentFile() },
                 ),
             )

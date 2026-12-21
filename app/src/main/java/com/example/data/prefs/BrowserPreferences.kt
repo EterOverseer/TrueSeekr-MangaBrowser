@@ -64,6 +64,18 @@ data class BrowserSettingsState(
     val processWidgetDisplayMode: ProcessWidgetDisplayMode = ProcessWidgetDisplayMode.STANDARD,
     val enhancerConfigJson: String = "",
     val enhancerModelsMetadataJson: String = "",
+    val schedulerPolicyJson: String = "",
+    val schedulerNotificationsEnabled: Boolean = true,
+    val schedulerIncludeHistoryInBackup: Boolean = false,
+    val adBlockProtectionMode: String = "aggressive",
+    val filterUpdateFrequency: String = "weekly",
+    val adBlockCosmeticFiltering: Boolean = true,
+    val adBlockTrackingProtection: Boolean = true,
+    val adBlockRedirectBlocking: Boolean = true,
+    val adBlockExternalAppBlocking: Boolean = true,
+    val mediaAutoDetectEnabled: Boolean = true,
+    val mediaBackgroundPlaybackEnabled: Boolean = true,
+    val mediaMiniControlsEnabled: Boolean = true,
 ) {
     fun barHeightFor(block: BrowserBarBlock): Int =
         BarHeightRegistry.clamp(
@@ -115,6 +127,18 @@ class BrowserPreferences(private val context: Context) {
         val PROCESS_WIDGET_DISPLAY_MODE = stringPreferencesKey("process_widget_display_mode")
         val ENHANCER_CONFIG_JSON = stringPreferencesKey("enhancer_config_json")
         val ENHANCER_MODELS_METADATA_JSON = stringPreferencesKey("enhancer_models_metadata_json")
+        val SCHEDULER_POLICY_JSON = stringPreferencesKey("scheduler_policy_json")
+        val SCHEDULER_NOTIFICATIONS_ENABLED = booleanPreferencesKey("scheduler_notifications_enabled")
+        val SCHEDULER_INCLUDE_HISTORY_IN_BACKUP = booleanPreferencesKey("scheduler_include_history_in_backup")
+        val ADBLOCK_PROTECTION_MODE = stringPreferencesKey("adblock_protection_mode")
+        val ADBLOCK_FILTER_UPDATE_FREQUENCY = stringPreferencesKey("adblock_filter_update_frequency")
+        val ADBLOCK_COSMETIC_FILTERING = booleanPreferencesKey("adblock_cosmetic_filtering")
+        val ADBLOCK_TRACKING_PROTECTION = booleanPreferencesKey("adblock_tracking_protection")
+        val ADBLOCK_REDIRECT_BLOCKING = booleanPreferencesKey("adblock_redirect_blocking")
+        val ADBLOCK_EXTERNAL_APP_BLOCKING = booleanPreferencesKey("adblock_external_app_blocking")
+        val MEDIA_AUTO_DETECT = booleanPreferencesKey("media_auto_detect")
+        val MEDIA_BACKGROUND_PLAY = booleanPreferencesKey("media_background_play")
+        val MEDIA_MINI_CONTROLS = booleanPreferencesKey("media_mini_controls")
 
         val ALL_DECLARED_KEY_NAMES: Set<String> = setOf(
             ACTIVE_TAB_ID.name,
@@ -153,6 +177,18 @@ class BrowserPreferences(private val context: Context) {
             PROCESS_WIDGET_DISPLAY_MODE.name,
             ENHANCER_CONFIG_JSON.name,
             ENHANCER_MODELS_METADATA_JSON.name,
+            SCHEDULER_POLICY_JSON.name,
+            SCHEDULER_NOTIFICATIONS_ENABLED.name,
+            SCHEDULER_INCLUDE_HISTORY_IN_BACKUP.name,
+            ADBLOCK_PROTECTION_MODE.name,
+            ADBLOCK_FILTER_UPDATE_FREQUENCY.name,
+            ADBLOCK_COSMETIC_FILTERING.name,
+            ADBLOCK_TRACKING_PROTECTION.name,
+            ADBLOCK_REDIRECT_BLOCKING.name,
+            ADBLOCK_EXTERNAL_APP_BLOCKING.name,
+            MEDIA_AUTO_DETECT.name,
+            MEDIA_BACKGROUND_PLAY.name,
+            MEDIA_MINI_CONTROLS.name,
         ) + BAR_HEIGHT_KEYS.values.map { it.name }
     }
 
@@ -207,6 +243,18 @@ class BrowserPreferences(private val context: Context) {
             processWidgetDisplayMode = ProcessWidgetDisplayMode.fromId(prefs[Keys.PROCESS_WIDGET_DISPLAY_MODE]),
             enhancerConfigJson = prefs[Keys.ENHANCER_CONFIG_JSON].orEmpty(),
             enhancerModelsMetadataJson = prefs[Keys.ENHANCER_MODELS_METADATA_JSON].orEmpty(),
+            schedulerPolicyJson = prefs[Keys.SCHEDULER_POLICY_JSON].orEmpty(),
+            schedulerNotificationsEnabled = prefs[Keys.SCHEDULER_NOTIFICATIONS_ENABLED] ?: true,
+            schedulerIncludeHistoryInBackup = prefs[Keys.SCHEDULER_INCLUDE_HISTORY_IN_BACKUP] ?: false,
+            adBlockProtectionMode = prefs[Keys.ADBLOCK_PROTECTION_MODE] ?: "aggressive",
+            filterUpdateFrequency = prefs[Keys.ADBLOCK_FILTER_UPDATE_FREQUENCY] ?: "weekly",
+            adBlockCosmeticFiltering = prefs[Keys.ADBLOCK_COSMETIC_FILTERING] ?: true,
+            adBlockTrackingProtection = prefs[Keys.ADBLOCK_TRACKING_PROTECTION] ?: true,
+            adBlockRedirectBlocking = prefs[Keys.ADBLOCK_REDIRECT_BLOCKING] ?: true,
+            adBlockExternalAppBlocking = prefs[Keys.ADBLOCK_EXTERNAL_APP_BLOCKING] ?: true,
+            mediaAutoDetectEnabled = prefs[Keys.MEDIA_AUTO_DETECT] ?: true,
+            mediaBackgroundPlaybackEnabled = prefs[Keys.MEDIA_BACKGROUND_PLAY] ?: true,
+            mediaMiniControlsEnabled = prefs[Keys.MEDIA_MINI_CONTROLS] ?: true,
         )
     }
 
@@ -367,6 +415,54 @@ class BrowserPreferences(private val context: Context) {
 
     suspend fun setEnhancerModelsMetadataJson(json: String) {
         context.browserDataStore.edit { it[Keys.ENHANCER_MODELS_METADATA_JSON] = json }
+    }
+
+    suspend fun setSchedulerPolicyJson(json: String) {
+        context.browserDataStore.edit { it[Keys.SCHEDULER_POLICY_JSON] = json }
+    }
+
+    suspend fun setSchedulerNotificationsEnabled(enabled: Boolean) {
+        context.browserDataStore.edit { it[Keys.SCHEDULER_NOTIFICATIONS_ENABLED] = enabled }
+    }
+
+    suspend fun setSchedulerIncludeHistoryInBackup(include: Boolean) {
+        context.browserDataStore.edit { it[Keys.SCHEDULER_INCLUDE_HISTORY_IN_BACKUP] = include }
+    }
+
+    suspend fun setAdBlockProtectionMode(modeId: String) {
+        context.browserDataStore.edit { it[Keys.ADBLOCK_PROTECTION_MODE] = modeId }
+    }
+
+    suspend fun setFilterUpdateFrequency(freqId: String) {
+        context.browserDataStore.edit { it[Keys.ADBLOCK_FILTER_UPDATE_FREQUENCY] = freqId }
+    }
+
+    suspend fun setAdBlockCosmeticFiltering(enabled: Boolean) {
+        context.browserDataStore.edit { it[Keys.ADBLOCK_COSMETIC_FILTERING] = enabled }
+    }
+
+    suspend fun setAdBlockTrackingProtection(enabled: Boolean) {
+        context.browserDataStore.edit { it[Keys.ADBLOCK_TRACKING_PROTECTION] = enabled }
+    }
+
+    suspend fun setAdBlockRedirectBlocking(enabled: Boolean) {
+        context.browserDataStore.edit { it[Keys.ADBLOCK_REDIRECT_BLOCKING] = enabled }
+    }
+
+    suspend fun setAdBlockExternalAppBlocking(enabled: Boolean) {
+        context.browserDataStore.edit { it[Keys.ADBLOCK_EXTERNAL_APP_BLOCKING] = enabled }
+    }
+
+    suspend fun setMediaAutoDetectEnabled(enabled: Boolean) {
+        context.browserDataStore.edit { it[Keys.MEDIA_AUTO_DETECT] = enabled }
+    }
+
+    suspend fun setMediaBackgroundPlaybackEnabled(enabled: Boolean) {
+        context.browserDataStore.edit { it[Keys.MEDIA_BACKGROUND_PLAY] = enabled }
+    }
+
+    suspend fun setMediaMiniControlsEnabled(enabled: Boolean) {
+        context.browserDataStore.edit { it[Keys.MEDIA_MINI_CONTROLS] = enabled }
     }
 
     companion object {

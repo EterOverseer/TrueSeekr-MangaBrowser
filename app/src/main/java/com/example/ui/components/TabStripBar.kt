@@ -1,8 +1,11 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -33,7 +37,6 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -41,20 +44,25 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -69,13 +77,19 @@ import com.example.browser.TabStripEntry
 import com.example.browser.UrlUtils
 import com.example.data.db.TabEntity
 import com.example.data.db.TabGroupEntity
+import kotlinx.coroutines.delay
 import kotlin.math.min
+
+private enum class InsertionSide { LEFT, RIGHT }
 
 private data class StripDropCandidate(
     val action: TabStripDropAction,
     val highlightedEntryKey: String?,
+    val insertionEntryKey: String? = null,
+    val insertionSide: InsertionSide? = null,
 )
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun TabStripBar(
     entries: List<TabStripEntry>,
@@ -92,26 +106,38 @@ fun TabStripBar(
     onCloseGroup: (Long) -> Unit,
     onApplyDrop: (draggedTabId: Long, action: TabStripDropAction) -> Unit,
     onOpenGroupOrganizer: () -> Unit = {},
+    onRestoreClosedTab: () -> Unit = {},
     heightDp: Int = BarHeightRegistry.specFor(BrowserBarBlock.TAB_STRIP).defaultHeightDp,
     modifier: Modifier = Modifier,
 ) {
     val clampedHeightDp = BarHeightRegistry.clamp(BrowserBarBlock.TAB_STRIP, heightDp)
+    val haptics = LocalHapticFeedback.current
+    val listState = rememberLazyListState()
     val itemBounds = remember { mutableStateMapOf<String, Rect>() }
+    var rowBoundsInWindow by remember { mutableStateOf(Rect.Zero) }
     var draggedTabId by remember { mutableStateOf<Long?>(null) }
     var dragPointerInWindow by remember { mutableStateOf<Offset?>(null) }
     var activeDropCandidate by remember { mutableStateOf<StripDropCandidate?>(null) }
     var renameTargetGroup by remember { mutableStateOf<TabGroupEntity?>(null) }
     var renameDraft by remember { mutableStateOf("") }
 
+    val currentEntries by rememberUpdatedState(entries)
+    val currentAllTabs by rememberUpdatedState(allTabs)
+    val currentOnApplyDrop by rememberUpdatedState(onApplyDrop)
+
     val flatIndexByTabId = remember(allTabs) {
         allTabs.mapIndexed { index, tab -> tab.id to index }.toMap()
     }
+    val currentFlatIndexByTabId by rememberUpdatedState(flatIndexByTabId)
 
     fun resolveDropCandidate(
         pointerWindowX: Float,
         sourceTabId: Long,
     ): StripDropCandidate {
-        val rects = entries.mapNotNull { entry ->
+        val entriesSnapshot = currentEntries
+        val tabsSnapshot = currentAllTabs
+        val indexMap = currentFlatIndexByTabId
+        val rects = entriesSnapshot.mapNotNull { entry ->
             itemBounds[entry.stableKey]?.let { entry to it }
         }.sortedBy { it.second.left }
 
@@ -130,21 +156,25 @@ fun TabStripBar(
             return if (pointerWindowX < rects.first().second.left) {
                 StripDropCandidate(
                     action = TabStripDropAction.ReorderBeforeIndex(0, keepGroupId = null),
-                    highlightedEntryKey = rects.first().first.stableKey,
+                    highlightedEntryKey = null,
+                    insertionEntryKey = rects.first().first.stableKey,
+                    insertionSide = InsertionSide.LEFT,
                 )
             } else {
                 StripDropCandidate(
-                    action = TabStripDropAction.ReorderBeforeIndex(allTabs.size, keepGroupId = null),
-                    highlightedEntryKey = rects.last().first.stableKey,
+                    action = TabStripDropAction.ReorderBeforeIndex(tabsSnapshot.size, keepGroupId = null),
+                    highlightedEntryKey = null,
+                    insertionEntryKey = rects.last().first.stableKey,
+                    insertionSide = InsertionSide.RIGHT,
                 )
             }
         }
 
         val (entry, rect) = hit
-        val edgeZone = min(rect.width * 0.24f, 44f)
+        val edgeZone = min(rect.width * 0.28f, 48f)
         return when (entry) {
             is TabStripEntry.StandaloneTab -> {
-                val baseIdx = flatIndexByTabId[entry.tab.id] ?: 0
+                val baseIdx = indexMap[entry.tab.id] ?: 0
                 when {
                     entry.tab.id == sourceTabId -> StripDropCandidate(
                         action = TabStripDropAction.ReorderBeforeIndex(baseIdx, keepGroupId = null),
@@ -154,11 +184,15 @@ fun TabStripBar(
                     pointerWindowX < rect.left + edgeZone -> StripDropCandidate(
                         action = TabStripDropAction.ReorderBeforeIndex(baseIdx, keepGroupId = null),
                         highlightedEntryKey = null,
+                        insertionEntryKey = entry.stableKey,
+                        insertionSide = InsertionSide.LEFT,
                     )
 
                     pointerWindowX > rect.right - edgeZone -> StripDropCandidate(
                         action = TabStripDropAction.ReorderBeforeIndex(baseIdx + 1, keepGroupId = null),
                         highlightedEntryKey = null,
+                        insertionEntryKey = entry.stableKey,
+                        insertionSide = InsertionSide.RIGHT,
                     )
 
                     else -> StripDropCandidate(
@@ -169,17 +203,21 @@ fun TabStripBar(
             }
 
             is TabStripEntry.GroupChip -> {
-                val firstMemberIdx = entry.tabs.firstOrNull()?.let { flatIndexByTabId[it.id] } ?: 0
-                val afterGroupIdx = (entry.tabs.lastOrNull()?.let { flatIndexByTabId[it.id] } ?: firstMemberIdx) + 1
+                val firstMemberIdx = entry.tabs.firstOrNull()?.let { indexMap[it.id] } ?: 0
+                val afterGroupIdx = (entry.tabs.lastOrNull()?.let { indexMap[it.id] } ?: firstMemberIdx) + 1
                 when {
                     pointerWindowX < rect.left + edgeZone -> StripDropCandidate(
                         action = TabStripDropAction.ReorderBeforeIndex(firstMemberIdx, keepGroupId = null),
                         highlightedEntryKey = null,
+                        insertionEntryKey = entry.stableKey,
+                        insertionSide = InsertionSide.LEFT,
                     )
 
                     pointerWindowX > rect.right - edgeZone && !entry.group.isExpanded -> StripDropCandidate(
                         action = TabStripDropAction.ReorderBeforeIndex(afterGroupIdx, keepGroupId = null),
                         highlightedEntryKey = null,
+                        insertionEntryKey = entry.stableKey,
+                        insertionSide = InsertionSide.RIGHT,
                     )
 
                     else -> StripDropCandidate(
@@ -190,7 +228,7 @@ fun TabStripBar(
             }
 
             is TabStripEntry.GroupedChildTab -> {
-                val baseIdx = flatIndexByTabId[entry.tab.id] ?: 0
+                val baseIdx = indexMap[entry.tab.id] ?: 0
                 when {
                     entry.tab.id == sourceTabId -> StripDropCandidate(
                         action = TabStripDropAction.ReorderBeforeIndex(baseIdx, keepGroupId = entry.group.id),
@@ -200,11 +238,15 @@ fun TabStripBar(
                     pointerWindowX < rect.left + edgeZone -> StripDropCandidate(
                         action = TabStripDropAction.ReorderBeforeIndex(baseIdx, keepGroupId = entry.group.id),
                         highlightedEntryKey = null,
+                        insertionEntryKey = entry.stableKey,
+                        insertionSide = InsertionSide.LEFT,
                     )
 
                     pointerWindowX > rect.right - edgeZone -> StripDropCandidate(
                         action = TabStripDropAction.ReorderBeforeIndex(baseIdx + 1, keepGroupId = entry.group.id),
                         highlightedEntryKey = null,
+                        insertionEntryKey = entry.stableKey,
+                        insertionSide = InsertionSide.RIGHT,
                     )
 
                     else -> StripDropCandidate(
@@ -213,6 +255,30 @@ fun TabStripBar(
                     )
                 }
             }
+        }
+    }
+
+    // Smooth horizontal edge auto-scroll while dragging near viewport edges
+    LaunchedEffect(draggedTabId) {
+        while (draggedTabId != null) {
+            val pointer = dragPointerInWindow
+            val bounds = rowBoundsInWindow
+            val activeDragId = draggedTabId
+            if (pointer != null && bounds.width > 0f && activeDragId != null) {
+                val edgeThreshold = 72f
+                val delta = when {
+                    pointer.x < bounds.left + edgeThreshold -> -18f
+                    pointer.x > bounds.right - edgeThreshold -> 18f
+                    else -> 0f
+                }
+                if (delta != 0f) {
+                    val consumed = listState.scrollBy(delta)
+                    if (consumed != 0f) {
+                        activeDropCandidate = resolveDropCandidate(pointer.x, activeDragId)
+                    }
+                }
+            }
+            delay(16L)
         }
     }
 
@@ -252,6 +318,8 @@ fun TabStripBar(
         )
     }
 
+    val insertionBarColor = MaterialTheme.colorScheme.primary
+
     Surface(
         color = MaterialTheme.colorScheme.background,
         tonalElevation = 1.dp,
@@ -276,14 +344,23 @@ fun TabStripBar(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 LazyRow(
+                    state = listState,
                     modifier = Modifier
                         .weight(1f)
-                        .height(clampedHeightDp.dp),
+                        .height(clampedHeightDp.dp)
+                        .onGloballyPositioned { coords ->
+                            rowBoundsInWindow = coords.boundsInWindow()
+                        },
                     contentPadding = PaddingValues(horizontal = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     items(entries, key = { it.stableKey }) { entry ->
+                        val insertionSide = if (activeDropCandidate?.insertionEntryKey == entry.stableKey) {
+                            activeDropCandidate?.insertionSide
+                        } else {
+                            null
+                        }
                         when (entry) {
                             is TabStripEntry.GroupChip -> {
                                 var menuOpen by remember(entry.group.id) { mutableStateOf(false) }
@@ -294,6 +371,25 @@ fun TabStripBar(
                                     modifier = Modifier
                                         .onGloballyPositioned { coords ->
                                             itemBounds[entry.stableKey] = coords.boundsInWindow()
+                                        }
+                                        .drawWithContent {
+                                            drawContent()
+                                            if (insertionSide != null) {
+                                                val barWidth = 3.dp.toPx()
+                                                val x = if (insertionSide == InsertionSide.LEFT) {
+                                                    0f
+                                                } else {
+                                                    size.width - barWidth
+                                                }
+                                                drawRect(
+                                                    color = insertionBarColor,
+                                                    topLeft = Offset(x, 4.dp.toPx()),
+                                                    size = androidx.compose.ui.geometry.Size(
+                                                        barWidth,
+                                                        (size.height - 8.dp.toPx()).coerceAtLeast(4f),
+                                                    ),
+                                                )
+                                            }
                                         },
                                 ) {
                                     Surface(
@@ -446,6 +542,7 @@ fun TabStripBar(
 
                                 Surface(
                                     shape = RoundedCornerShape(10.dp),
+                                    shadowElevation = if (isDragged) 6.dp else 0.dp,
                                     color = when {
                                         isDropHighlighted -> MaterialTheme.colorScheme.secondaryContainer
                                         isActive -> MaterialTheme.colorScheme.primaryContainer
@@ -454,11 +551,12 @@ fun TabStripBar(
                                     },
                                     border = BorderStroke(
                                         width = when {
-                                            isDropHighlighted || isActive -> 1.5.dp
+                                            isDropHighlighted || isActive || isDragged -> 1.5.dp
                                             isGrouped -> 1.dp
                                             else -> 0.5.dp
                                         },
                                         color = when {
+                                            isDragged -> MaterialTheme.colorScheme.primary
                                             isDropHighlighted -> MaterialTheme.colorScheme.secondary
                                             isActive -> MaterialTheme.colorScheme.primary
                                             isGrouped -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.6f)
@@ -467,17 +565,38 @@ fun TabStripBar(
                                     ),
                                     modifier = Modifier
                                         .minimumInteractiveComponentSize()
+                                        .zIndex(if (isDragged) 10f else 0f)
                                         .graphicsLayer {
-                                            alpha = if (isDragged) 0.55f else 1f
-                                            scaleX = if (isDragged) 1.04f else 1f
-                                            scaleY = if (isDragged) 1.04f else 1f
+                                            alpha = if (isDragged) 0.78f else 1f
+                                            scaleX = if (isDragged) 1.06f else 1f
+                                            scaleY = if (isDragged) 1.06f else 1f
                                         }
                                         .onGloballyPositioned { coords ->
                                             itemBounds[entry.stableKey] = coords.boundsInWindow()
                                         }
-                                        .pointerInput(tab.id, entries) {
+                                        .drawWithContent {
+                                            drawContent()
+                                            if (insertionSide != null) {
+                                                val barWidth = 3.dp.toPx()
+                                                val x = if (insertionSide == InsertionSide.LEFT) {
+                                                    0f
+                                                } else {
+                                                    size.width - barWidth
+                                                }
+                                                drawRect(
+                                                    color = insertionBarColor,
+                                                    topLeft = Offset(x, 4.dp.toPx()),
+                                                    size = androidx.compose.ui.geometry.Size(
+                                                        barWidth,
+                                                        (size.height - 8.dp.toPx()).coerceAtLeast(4f),
+                                                    ),
+                                                )
+                                            }
+                                        }
+                                        .pointerInput(tab.id) {
                                             detectDragGesturesAfterLongPress(
                                                 onDragStart = { localOffset ->
+                                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                                     val selfRect = itemBounds[entry.stableKey] ?: Rect.Zero
                                                     draggedTabId = tab.id
                                                     val startWindow = Offset(
@@ -502,7 +621,7 @@ fun TabStripBar(
                                                     dragPointerInWindow = null
                                                     activeDropCandidate = null
                                                     if (sourceId != null && candidate != null) {
-                                                        onApplyDrop(sourceId, candidate.action)
+                                                        currentOnApplyDrop(sourceId, candidate.action)
                                                     }
                                                 },
                                                 onDragCancel = {
@@ -555,15 +674,22 @@ fun TabStripBar(
                     }
                 }
 
-                IconButton(
-                    onClick = onNewTab,
+                Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
+                        .combinedClickable(
+                            onClick = onNewTab,
+                            onLongClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onRestoreClosedTab()
+                            },
+                        )
                         .testTag("tab_strip_new_tab_button"),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Add,
-                        contentDescription = stringResource(R.string.tabs_new),
+                        contentDescription = stringResource(R.string.tabs_restore_closed_cd),
                         tint = MaterialTheme.colorScheme.primary,
                     )
                 }

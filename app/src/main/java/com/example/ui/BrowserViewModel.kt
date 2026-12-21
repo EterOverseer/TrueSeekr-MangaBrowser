@@ -256,7 +256,11 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     val mangaState: StateFlow<MangaCaptureUiState> = mangaCoordinator.state
 
-    val processCenter = com.example.process.GlobalProcessCenter(
+    private val _schedulerNotificationMinIntervalMs = java.util.concurrent.atomic.AtomicLong(350L)
+
+    val recentlyClosedTabsStore = com.example.browser.RecentlyClosedTabsStore(appContext)
+
+    val processCenter: com.example.process.GlobalProcessCenter = com.example.process.GlobalProcessCenter(
         store = com.example.process.RepositoryProcessPersistenceStore(repository),
         scope = viewModelScope,
         onNotificationSummaryChanged = { summary ->
@@ -264,6 +268,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 context = appContext,
                 summary = summary,
                 onCancelPrimaryJob = { jobId -> cancelProcessJob(jobId) },
+                minUpdateIntervalMs = _schedulerNotificationMinIntervalMs.get(),
             )
         },
     )
@@ -274,9 +279,20 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         processCenter.requestCancel(jobId)
     }
 
+    val mediaController: com.example.media.BrowserMediaController =
+        com.example.media.BrowserMediaController.getInstance(appContext).also { ctrl ->
+            ctrl.attachWebViewProvider { tabId -> webViews[tabId] }
+        }
+    val mediaState: StateFlow<com.example.media.BrowserMediaUiState> = mediaController.state
+
+    val blockingLogEntries: StateFlow<List<com.example.browser.SanitizedBlockLogEntry>> =
+        adFilterController.blockingLog.entries
+
+    private val bgScope = (application as? com.example.TrueSeekrApplication)?.appBackgroundScope ?: viewModelScope
+
     val libraryCoordinator = MangaLibraryCoordinator(
         context = appContext,
-        scope = viewModelScope,
+        scope = bgScope,
         repository = repository,
         processCenter = processCenter,
     )
@@ -286,7 +302,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     val quickConverterCoordinator = QuickConverterCoordinator(
         context = appContext,
-        scope = viewModelScope,
+        scope = bgScope,
         repository = repository,
         onNotify = { msg -> _events.tryEmit(BrowserUiEvent.ShowMessage(msg)) },
         onBatchCompleted = {
@@ -301,7 +317,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     val seriesEditCoordinator = SeriesEditCoordinator(
         context = appContext,
-        scope = viewModelScope,
+        scope = bgScope,
         repository = repository,
         onNotify = { msg -> _events.tryEmit(BrowserUiEvent.ShowMessage(msg)) },
         onSeriesEditCompleted = {
@@ -309,13 +325,14 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 libraryCoordinator.refreshLibrary()
             }
         },
+        processCenter = processCenter,
     )
 
     val seriesEditState: StateFlow<SeriesEditUiState> = seriesEditCoordinator.state
 
     val cbzReformatCoordinator = CbzReformatCoordinator(
         context = appContext,
-        scope = viewModelScope,
+        scope = bgScope,
         repository = repository,
         onNotify = { msg -> _events.tryEmit(BrowserUiEvent.ShowMessage(msg)) },
         onRequestOutputFolderPicker = { requestCbzReformatOutputFolderPicker() },
@@ -331,7 +348,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     val reFixCoordinator = ReFixCoordinator(
         context = appContext,
-        scope = viewModelScope,
+        scope = bgScope,
         repository = repository,
         onNotify = { msg -> _events.tryEmit(BrowserUiEvent.ShowMessage(msg)) },
         onCompleted = {
@@ -346,14 +363,13 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     val excluderViewerCoordinator = ExcluderViewerCoordinator(
         context = appContext,
-        scope = viewModelScope,
+        scope = bgScope,
         repository = repository,
         onNotify = { msg -> _events.tryEmit(BrowserUiEvent.ShowMessage(msg)) },
+        processCenter = processCenter,
     )
 
     val excluderViewerState: StateFlow<ExcluderViewerUiState> = excluderViewerCoordinator.state
-
-    private val bgScope = (application as? com.example.TrueSeekrApplication)?.appBackgroundScope ?: viewModelScope
 
     val compareAndDeleteCoordinator = CompareAndDeleteCoordinator(
         context = appContext,
@@ -428,6 +444,21 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     val seriesMoveCasState: StateFlow<SeriesMoveCasUiState> =
         seriesMoveCasCoordinator.state
+
+    val duplicateScannerCoordinator = com.example.manga.CbzDuplicateScannerCoordinator(
+        context = appContext,
+        scope = bgScope,
+        repository = repository,
+        processCenter = processCenter,
+        onCompletedRefresh = {
+            if (libraryState.value.isLibraryOpen) {
+                libraryCoordinator.refreshLibrary()
+            }
+        },
+    )
+
+    val duplicateScannerState: StateFlow<com.example.manga.DuplicateScannerUiState> =
+        duplicateScannerCoordinator.state
 
     fun openCompareAndDelete() {
         val current = libraryState.value
@@ -582,9 +613,13 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             // Sync initial settings & per-site overrides into engines
             val initialSettings = repository.settings.first()
+            val initialSchedulerPolicy = com.example.process.JobConcurrencyPolicy.fromJson(initialSettings.schedulerPolicyJson)
+            _schedulerNotificationMinIntervalMs.set(initialSchedulerPolicy.notificationMinUpdateIntervalMs)
             processCenter.applyPreferences(
                 autoCollapseOnComplete = initialSettings.processCenterAutoCollapseOnComplete,
                 logRetentionDays = initialSettings.processCenterLogRetentionDays,
+                policy = initialSchedulerPolicy,
+                notificationsEnabled = initialSettings.schedulerNotificationsEnabled,
             )
             mangaEnhancementManager.applyConfigFromPreferences(initialSettings.enhancerConfigJson)
             if (initialSettings.enhancerModelsMetadataJson.isNotBlank()) {
@@ -593,17 +628,42 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             processCenter.initializeAndRecoverOnStartup()
             viewModelScope.launch {
                 repository.settings.collect { latest ->
+                    val latestPolicy = com.example.process.JobConcurrencyPolicy.fromJson(latest.schedulerPolicyJson)
+                    _schedulerNotificationMinIntervalMs.set(latestPolicy.notificationMinUpdateIntervalMs)
                     processCenter.applyPreferences(
                         autoCollapseOnComplete = latest.processCenterAutoCollapseOnComplete,
                         logRetentionDays = latest.processCenterLogRetentionDays,
+                        policy = latestPolicy,
+                        notificationsEnabled = latest.schedulerNotificationsEnabled,
                     )
                 }
             }
             adBlockEngine.globalEnabled = initialSettings.globalAdBlockEnabled
             adFilterController.setGlobalEnabled(initialSettings.globalAdBlockEnabled)
+            val initialMode = com.example.browser.AdBlockProtectionMode.fromId(initialSettings.adBlockProtectionMode)
+            val initialFreq = com.example.browser.FilterUpdateFrequency.fromId(initialSettings.filterUpdateFrequency)
+            adFilterController.protectionMode = initialMode
+            adFilterController.cosmeticFilteringEnabled = initialSettings.adBlockCosmeticFiltering
+            adFilterController.trackingProtectionEnabled = initialSettings.adBlockTrackingProtection
             popupRedirectGuard.enabled = initialSettings.popupBlockerEnabled
+            popupRedirectGuard.protectionMode = initialMode
+            popupRedirectGuard.redirectBlockingEnabled = initialSettings.adBlockRedirectBlocking
+            popupRedirectGuard.externalAppBlockingEnabled = initialSettings.adBlockExternalAppBlocking
+            mediaController.applyPreferences(
+                autoDetect = initialSettings.mediaAutoDetectEnabled,
+                backgroundPlayback = initialSettings.mediaBackgroundPlaybackEnabled,
+                showMiniControls = initialSettings.mediaMiniControlsEnabled,
+            )
             adBlockEngine.updateSiteOverrides(repository.getSiteOverridesOnce())
             adBlockEngine.updateCustomBlockRules(repository.getCustomBlockRulesOnce())
+            if (initialSettings.globalAdBlockEnabled && adFilterController.isAutoUpdateDue(initialFreq)) {
+                bgScope.launch {
+                    adFilterController.updateAllFiltersWithProcessCenter(
+                        processCenter = processCenter,
+                        reasonLabel = "Scheduled filter update (${initialFreq.id})",
+                    )
+                }
+            }
 
             // Restore tabs or create default home tab
             val existingTabs = repository.getTabsOnce()
@@ -633,9 +693,21 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
         viewModelScope.launch {
             repository.settings.collect { settings ->
+                val mode = com.example.browser.AdBlockProtectionMode.fromId(settings.adBlockProtectionMode)
                 adBlockEngine.globalEnabled = settings.globalAdBlockEnabled
                 adFilterController.setGlobalEnabled(settings.globalAdBlockEnabled)
+                adFilterController.protectionMode = mode
+                adFilterController.cosmeticFilteringEnabled = settings.adBlockCosmeticFiltering
+                adFilterController.trackingProtectionEnabled = settings.adBlockTrackingProtection
                 popupRedirectGuard.enabled = settings.popupBlockerEnabled
+                popupRedirectGuard.protectionMode = mode
+                popupRedirectGuard.redirectBlockingEnabled = settings.adBlockRedirectBlocking
+                popupRedirectGuard.externalAppBlockingEnabled = settings.adBlockExternalAppBlocking
+                mediaController.applyPreferences(
+                    autoDetect = settings.mediaAutoDetectEnabled,
+                    backgroundPlayback = settings.mediaBackgroundPlaybackEnabled,
+                    showMiniControls = settings.mediaMiniControlsEnabled,
+                )
                 _directoryHealth.value = DirectoryHealthChecker.evaluate(appContext, settings)
             }
         }
@@ -855,6 +927,16 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             val currentTabs = repository.getTabsOnce()
             val currentGroups = repository.getTabGroupsOnce()
+            val closingTab = currentTabs.firstOrNull { it.id == tabId }
+            if (closingTab != null) {
+                recentlyClosedTabsStore.record(
+                    url = closingTab.url,
+                    title = closingTab.title,
+                    isDesktopMode = closingTab.isDesktopMode,
+                    previousGroupId = closingTab.groupId,
+                    previousPosition = closingTab.position,
+                )
+            }
 
             webViews.remove(tabId)?.apply {
                 stopLoading()
@@ -887,6 +969,45 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     repository.setActiveTabId(normalized.tabs.last().id)
                 }
             }
+        }
+    }
+
+    fun restoreMostRecentlyClosedTab() {
+        viewModelScope.launch {
+            val entry = recentlyClosedTabsStore.popMostRecent()
+            if (entry == null) {
+                _events.tryEmit(
+                    BrowserUiEvent.ShowMessage(appContext.getString(R.string.tabs_restore_empty)),
+                )
+                return@launch
+            }
+            val currentTabs = repository.getTabsOnce()
+            val currentGroups = repository.getTabGroupsOnce()
+            val validGroupId = entry.previousGroupId?.takeIf { gid ->
+                currentGroups.any { it.id == gid }
+            }
+            val newId = System.currentTimeMillis().coerceAtLeast((currentTabs.maxOfOrNull { it.id } ?: 0L) + 1L)
+            val restored = TabEntity(
+                id = newId,
+                url = entry.url,
+                title = entry.title.ifBlank { UrlUtils.displayHostOrUrl(entry.url) },
+                isDesktopMode = entry.isDesktopMode,
+                position = entry.previousPosition.coerceIn(0, currentTabs.size),
+                lastAccessedAt = System.currentTimeMillis(),
+                groupId = validGroupId,
+            )
+            val mutable = currentTabs.sortedBy { it.position }.toMutableList()
+            val insertAt = entry.previousPosition.coerceIn(0, mutable.size)
+            mutable.add(insertAt, restored)
+            val normalized = TabGroupManager.normalize(mutable, currentGroups)
+            repository.saveTabWorkspace(normalized)
+            repository.setActiveTabId(restored.id)
+            activeSheetFlow.value = BrowserSheet.NONE
+            _events.tryEmit(
+                BrowserUiEvent.ShowMessage(
+                    appContext.getString(R.string.tabs_restored_msg, restored.title),
+                ),
+            )
         }
     }
 
@@ -1135,7 +1256,12 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun updateAllFilterLists() {
-        adFilterController.updateAllFilters()
+        bgScope.launch {
+            adFilterController.updateAllFiltersWithProcessCenter(
+                processCenter = processCenter,
+                reasonLabel = "Manual filter update",
+            )
+        }
         _events.tryEmit(
             BrowserUiEvent.ShowMessage(appContext.getString(R.string.settings_adblock_update_started)),
         )
@@ -1186,6 +1312,101 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             popupRedirectGuard.enabled = enabled
             repository.setPopupBlockerEnabled(enabled)
+        }
+    }
+
+    fun setAdBlockProtectionMode(mode: com.example.browser.AdBlockProtectionMode) {
+        viewModelScope.launch {
+            adFilterController.protectionMode = mode
+            popupRedirectGuard.protectionMode = mode
+            repository.setAdBlockProtectionMode(mode.id)
+        }
+    }
+
+    fun setFilterUpdateFrequency(freq: com.example.browser.FilterUpdateFrequency) {
+        viewModelScope.launch {
+            repository.setFilterUpdateFrequency(freq.id)
+        }
+    }
+
+    fun setAdBlockCosmeticFiltering(enabled: Boolean) {
+        viewModelScope.launch {
+            adFilterController.cosmeticFilteringEnabled = enabled
+            repository.setAdBlockCosmeticFiltering(enabled)
+        }
+    }
+
+    fun setAdBlockTrackingProtection(enabled: Boolean) {
+        viewModelScope.launch {
+            adFilterController.trackingProtectionEnabled = enabled
+            repository.setAdBlockTrackingProtection(enabled)
+        }
+    }
+
+    fun setAdBlockRedirectBlocking(enabled: Boolean) {
+        viewModelScope.launch {
+            popupRedirectGuard.redirectBlockingEnabled = enabled
+            repository.setAdBlockRedirectBlocking(enabled)
+        }
+    }
+
+    fun setAdBlockExternalAppBlocking(enabled: Boolean) {
+        viewModelScope.launch {
+            popupRedirectGuard.externalAppBlockingEnabled = enabled
+            repository.setAdBlockExternalAppBlocking(enabled)
+        }
+    }
+
+    fun clearBlockingLog() {
+        adFilterController.blockingLog.clear()
+    }
+
+    fun setMediaAutoDetectEnabled(enabled: Boolean) {
+        viewModelScope.launch { repository.setMediaAutoDetectEnabled(enabled) }
+    }
+
+    fun setMediaBackgroundPlaybackEnabled(enabled: Boolean) {
+        viewModelScope.launch { repository.setMediaBackgroundPlaybackEnabled(enabled) }
+    }
+
+    fun setMediaMiniControlsEnabled(enabled: Boolean) {
+        viewModelScope.launch { repository.setMediaMiniControlsEnabled(enabled) }
+    }
+
+    fun probeActiveTabMedia() {
+        val active = uiState.value.activeTab ?: return
+        val wv = webViews[active.id] ?: return
+        val pageUrl = active.url
+        val host = UrlUtils.displayHostOrUrl(pageUrl)
+        wv.post {
+            try {
+                wv.evaluateJavascript(com.example.media.BrowserMediaController.buildProbeScript()) { raw ->
+                    if (raw.isNullOrBlank() || raw == "null") return@evaluateJavascript
+                    try {
+                        val unwrapped = if (raw.startsWith("\"") && raw.endsWith("\"")) {
+                            org.json.JSONTokener(raw).nextValue().toString()
+                        } else {
+                            raw
+                        }
+                        val obj = org.json.JSONObject(unwrapped)
+                        if (obj.optBoolean("found", false)) {
+                            mediaController.onMediaDetected(
+                                tabId = active.id,
+                                title = obj.optString("title", active.title),
+                                sourceUrl = pageUrl,
+                                sourceHost = host,
+                                isVideo = obj.optBoolean("isVideo", false),
+                                isPlaying = obj.optBoolean("playing", false),
+                                positionMs = obj.optLong("posMs", 0L),
+                                durationMs = obj.optLong("durMs", 0L),
+                                isDrmOrLimited = obj.optBoolean("drm", false),
+                            )
+                        }
+                    } catch (_: Throwable) {
+                    }
+                }
+            } catch (_: Throwable) {
+            }
         }
     }
 
@@ -1297,18 +1518,32 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun openProcessCenter(tab: com.example.process.ProcessPanelTab? = null) {
-        if (tab != null) {
-            processCenter.selectTab(tab)
-        } else {
-            val s = processCenter.uiState.value
-            val target = when {
-                s.runningJobs.isNotEmpty() || s.needsAttentionCount > 0 -> com.example.process.ProcessPanelTab.ACTIVE
-                s.queuedJobs.isNotEmpty() -> com.example.process.ProcessPanelTab.QUEUE
-                s.hasUnreadIssues -> com.example.process.ProcessPanelTab.LOGS
-                else -> s.selectedTab
+    fun openProcessCenter(
+        tab: com.example.process.ProcessPanelTab? = null,
+        focusJobId: String? = null,
+    ) {
+        val s = processCenter.uiState.value
+        val focusedJob = focusJobId?.takeIf { it.isNotBlank() }?.let { id ->
+            s.jobs.firstOrNull { it.jobId == id }
+        }
+        val target = when {
+            tab != null -> tab
+            focusedJob != null -> when {
+                focusedJob.status == com.example.process.ProcessJobStatus.PENDING ||
+                    focusedJob.status == com.example.process.ProcessJobStatus.QUEUED ||
+                    focusedJob.status == com.example.process.ProcessJobStatus.WAITING_FOR_RESOURCE ->
+                    com.example.process.ProcessPanelTab.QUEUE
+                focusedJob.status.isFinished -> com.example.process.ProcessPanelTab.HISTORY
+                else -> com.example.process.ProcessPanelTab.ACTIVE
             }
-            processCenter.selectTab(target)
+            s.runningJobs.isNotEmpty() || s.needsAttentionCount > 0 -> com.example.process.ProcessPanelTab.ACTIVE
+            s.queuedJobs.isNotEmpty() -> com.example.process.ProcessPanelTab.QUEUE
+            s.hasUnreadIssues -> com.example.process.ProcessPanelTab.LOGS
+            else -> s.selectedTab
+        }
+        processCenter.selectTab(target)
+        if (focusedJob != null) {
+            processCenter.toggleExpandedJob(focusedJob.jobId)
         }
         activeSheetFlow.value = BrowserSheet.PROCESS_CENTER
     }
@@ -1572,6 +1807,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             )
             val pcJob = when (submission) {
                 is com.example.process.JobSubmissionResult.Accepted -> submission.job
+                is com.example.process.JobSubmissionResult.Queued -> {
+                    _events.tryEmit(BrowserUiEvent.ShowMessage(submission.reason))
+                    return@launch
+                }
                 is com.example.process.JobSubmissionResult.ConcurrencyLimitReached -> {
                     _events.tryEmit(BrowserUiEvent.ShowMessage(submission.reason))
                     return@launch

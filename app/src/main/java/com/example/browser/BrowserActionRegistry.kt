@@ -15,6 +15,7 @@ import androidx.compose.material.icons.rounded.FilterNone
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Settings
@@ -82,6 +83,7 @@ enum class BrowserActionId(val id: String) {
     NEW_TAB("new_tab"),
     RELOAD("reload"),
     SETTINGS("settings"),
+    MEDIA_PLAYER("media_player"),
     NONE("none"),
     ;
 
@@ -223,6 +225,13 @@ object BrowserActionRegistry {
             lockedInMenu = true,
         ),
         BrowserActionSpec(
+            id = BrowserActionId.MEDIA_PLAYER.id,
+            labelRes = R.string.nav_action_media_player,
+            icon = Icons.Rounded.MusicNote,
+            supportsBottomBar = true,
+            supportsMenu = true,
+        ),
+        BrowserActionSpec(
             id = BrowserActionId.NONE.id,
             labelRes = R.string.nav_action_none,
             icon = Icons.Rounded.Block,
@@ -299,6 +308,12 @@ object BrowserActionRegistry {
     fun defaultLongPressFor(buttonId: String): String =
         defaultLongPressActions[buttonId] ?: BrowserActionId.NONE.id
 
+    fun defaultDisplayModeFor(buttonId: String): NavItemDisplayMode = when (buttonId) {
+        BrowserActionId.PROCESS_CENTER.id -> NavItemDisplayMode.MINI_WIDGET
+        BrowserActionId.MEDIA_PLAYER.id -> NavItemDisplayMode.MINI_WIDGET
+        else -> NavItemDisplayMode.ICON_ONLY
+    }
+
     fun shortPressCandidates(actions: List<BrowserActionSpec> = allActions): List<BrowserActionSpec> =
         actions.filter { it.isAvailable && it.supportsShortPress }
 
@@ -321,12 +336,16 @@ data class BrowserCustomLayoutConfig(
     val menuIds: List<String>,
     val shortPressActions: Map<String, String> = emptyMap(),
     val longPressActions: Map<String, String> = emptyMap(),
+    val displayModes: Map<String, NavItemDisplayMode> = emptyMap(),
 ) {
     fun shortPressActionFor(buttonId: String): String =
         shortPressActions[buttonId] ?: BrowserActionRegistry.defaultShortPressFor(buttonId)
 
     fun longPressActionFor(buttonId: String): String =
         longPressActions[buttonId] ?: BrowserActionRegistry.defaultLongPressFor(buttonId)
+
+    fun displayModeFor(buttonId: String): NavItemDisplayMode =
+        displayModes[buttonId] ?: BrowserActionRegistry.defaultDisplayModeFor(buttonId)
 
     fun encode(): String {
         val b = bottomBarIds.joinToString(",")
@@ -337,7 +356,15 @@ data class BrowserCustomLayoutConfig(
         val lp = bottomBarIds.joinToString(",") { id ->
             "$id:${longPressActionFor(id)}"
         }
-        return "v2|b=$b|m=$m|sp=$sp|lp=$lp"
+        val customDisplayModes = bottomBarIds.mapNotNull { id ->
+            val mode = displayModeFor(id)
+            if (mode != BrowserActionRegistry.defaultDisplayModeFor(id)) "$id:${mode.id}" else null
+        }
+        return if (customDisplayModes.isEmpty()) {
+            "v2|b=$b|m=$m|sp=$sp|lp=$lp"
+        } else {
+            "v2|b=$b|m=$m|sp=$sp|lp=$lp|dm=${customDisplayModes.joinToString(",")}"
+        }
     }
 
     companion object {
@@ -365,6 +392,7 @@ data class BrowserCustomLayoutConfig(
             var menu: List<String>? = null
             val shortMap = LinkedHashMap<String, String>()
             val longMap = LinkedHashMap<String, String>()
+            val displayModeMap = LinkedHashMap<String, NavItemDisplayMode>()
             var migratedFromLegacy = false
 
             if (isV2 || isV1Keyed) {
@@ -394,6 +422,17 @@ data class BrowserCustomLayoutConfig(
                                 val pair = entry.split(":")
                                 if (pair.size == 2 && pair[0].isNotBlank() && pair[1].isNotBlank()) {
                                     longMap[pair[0]] = pair[1]
+                                }
+                            }
+                        }
+                        part.startsWith("dm=") -> {
+                            part.removePrefix("dm=").split(",").forEach { entry ->
+                                val pair = entry.split(":")
+                                if (pair.size == 2 && pair[0].isNotBlank() && pair[1].isNotBlank()) {
+                                    val mode = NavItemDisplayMode.fromId(pair[1])
+                                    if (mode != BrowserActionRegistry.defaultDisplayModeFor(pair[0])) {
+                                        displayModeMap[pair[0]] = mode
+                                    }
                                 }
                             }
                         }
@@ -456,6 +495,7 @@ data class BrowserCustomLayoutConfig(
                     menuIds = resolvedMenu,
                     shortPressActions = shortMap,
                     longPressActions = longMap,
+                    displayModes = displayModeMap,
                 ),
             )
             return SmartNavDecodeResult(
@@ -541,12 +581,31 @@ class BrowserCustomLayoutManager(
             }
         }
 
+        val cleanDisplayModes = config.displayModes.filter { (id, mode) ->
+            id in cleanBottom && mode != BrowserActionRegistry.defaultDisplayModeFor(id)
+        }
         return BrowserCustomLayoutConfig(
             bottomBarIds = cleanBottom,
             menuIds = cleanMenu,
             shortPressActions = cleanShort,
             longPressActions = cleanLong,
+            displayModes = cleanDisplayModes,
         )
+    }
+
+    fun setDisplayMode(
+        config: BrowserCustomLayoutConfig,
+        buttonId: String,
+        mode: NavItemDisplayMode,
+    ): BrowserCustomLayoutConfig {
+        if (buttonId !in config.bottomBarIds) return sanitize(config)
+        // Presentation changes are strictly decoupled from shortPressActions / longPressActions.
+        val updatedModes = if (mode == BrowserActionRegistry.defaultDisplayModeFor(buttonId)) {
+            config.displayModes - buttonId
+        } else {
+            config.displayModes + (buttonId to mode)
+        }
+        return sanitize(config.copy(displayModes = updatedModes))
     }
 
     fun availableForBottomBar(config: BrowserCustomLayoutConfig): List<BrowserActionSpec> {

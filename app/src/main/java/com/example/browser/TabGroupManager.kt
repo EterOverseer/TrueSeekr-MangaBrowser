@@ -422,10 +422,9 @@ object TabGroupManager {
         state: TabWorkspaceState,
         groupId: Long,
     ): Pair<TabWorkspaceState, List<Long>> {
-        val closedTabIds = state.tabs.filter { it.groupId == groupId }.map { it.id }
-        val remainingTabs = state.tabs.filterNot { it.groupId == groupId }
-        val remainingGroups = state.groups.filterNot { it.id == groupId }
-        return normalize(remainingTabs, remainingGroups) to closedTabIds
+        // Closing a group only removes the group container and ungroups its tabs.
+        // Tabs themselves (URL, history, WebView state, active tab) MUST be preserved.
+        return ungroup(state, groupId) to emptyList()
     }
 
     fun resolveExitRequest(confirmBeforeExitingGroup: Boolean): GroupManagementExitAction {

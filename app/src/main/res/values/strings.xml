@@ -946,4 +946,94 @@
     <string name="enhancer_replace_confirm_title">Replace original CBZ?</string>
     <string name="enhancer_replace_confirm_body">\"%1$s\" will be verified via SHA-256 and backed up before replacing the original archive. You can cancel to keep the original untouched.</string>
     <string name="enhancer_open_process_center">Process Center</string>
+    <string name="pc_action_retry">Retry</string>
+
+    <!-- Patch 1: Tab Restore & Re-Fix Diagnostics -->
+    <string name="tabs_restore_closed_cd">New tab (hold to restore closed tab)</string>
+    <string name="tabs_restore_empty">No recently closed tabs</string>
+    <string name="tabs_restored_msg">Restored: %1$s</string>
+    <string name="refix_summary_breakdown">Supported: %1$d • Unsupported: %2$d • Corrupted: %3$d</string>
+    <string name="refix_root_files_group">(Root Files)</string>
+
+    <!-- Patch 2: Advanced Ad/Popup Blocking -->
+    <string name="adblock_mode_title">Blocking Protection Mode</string>
+    <string name="adblock_mode_balanced">Balanced</string>
+    <string name="adblock_mode_aggressive">Aggressive</string>
+    <string name="adblock_mode_maximum">Maximum</string>
+    <string name="adblock_mode_balanced_desc">Blocks ads, trackers, and unrequested popups while allowing normal redirects</string>
+    <string name="adblock_mode_aggressive_desc">Recommended: blocks ads, trackers, popups, aggressive redirects, and unwanted external schemes</string>
+    <string name="adblock_mode_maximum_desc">Strictest protection: blocks nearly all new windows, redirects, and third-party trackers</string>
+    <string name="adblock_filter_frequency_title">Filter Update Frequency</string>
+    <string name="adblock_filter_freq_daily">Daily</string>
+    <string name="adblock_filter_freq_weekly">Weekly</string>
+    <string name="adblock_filter_freq_manual">Manual</string>
+    <string name="adblock_blocking_log_title">Recent Blocking Log</string>
+    <string name="adblock_blocking_log_empty">No blocked events recorded yet</string>
+    <string name="adblock_blocking_log_clear">Clear log</string>
+    <string name="adblock_cosmetic_filtering">Cosmetic Element Filtering</string>
+    <string name="adblock_tracking_protection">Tracking Protection</string>
+    <string name="adblock_redirect_blocking">Redirect Blocking</string>
+    <string name="adblock_external_app_blocking">Block External App Launches</string>
+
+    <!-- Patch 2: Integrated Media Player -->
+    <string name="nav_action_media_player">Media Player</string>
+    <string name="media_player_title">Media Player</string>
+    <string name="media_player_idle">No Media Playing</string>
+    <string name="media_player_idle_desc">Start audio or video inside a browser tab to control playback here. DRM-protected or custom MSE streams may remain controlled by the webpage itself.</string>
+    <string name="media_player_play">Play</string>
+    <string name="media_player_pause">Pause</string>
+    <string name="media_player_prev">Previous</string>
+    <string name="media_player_next">Next</string>
+    <string name="media_player_stop">Stop</string>
+    <string name="media_player_open_source_tab">Source Tab</string>
+    <string name="media_player_pip">Picture-in-Picture</string>
+    <string name="media_player_speed">Speed: %1$s</string>
+    <string name="media_player_queue">Playback Queue</string>
+    <string name="media_player_queue_empty">Queue is empty</string>
+    <string name="media_player_error_prefix">Playback error: %1$s</string>
+    <string name="media_player_settings_title">Media Player Settings</string>
+    <string name="media_player_auto_detect">Auto-detect browser media</string>
+    <string name="media_player_background_play">Continue playback in background</string>
+    <string name="media_player_mini_controls">Show controls in Mini Player</string>
+    <string name="media_player_limitations_note">Platform note: Standard HTML5 audio/video supports full control. Encrypted DRM (Widevine) and some MSE/iframe players only support limited metadata and controls due to Android WebView security boundaries.</string>
+
+    <!-- Patch 2: Modular Navigation Widgets -->
+    <string name="nav_display_mode_label">Display Style</string>
+    <string name="nav_display_mode_icon_only">Icon Only</string>
+    <string name="nav_display_mode_mini_widget">Mini Widget</string>
+    <string name="nav_display_mode_process_bar">Process Bar</string>
+    <string name="nav_display_mode_combined">Combined Widget</string>
+    <string name="nav_widget_idle_process">No Active Process</string>
+    <string name="nav_widget_idle_media">No Media Playing</string>
+    <string name="nav_widget_idle_generic">Idle</string>
+
+    <!-- Patch 3: CBZ Duplicate Scanner & CAS Protection -->
+    <string name="dup_scanner_button">Duplicate Scanner</string>
+    <string name="dup_scanner_title">CBZ Duplicate Scanner</string>
+    <string name="dup_scanner_subtitle">Scans strictly inside CBZ Converter Path only</string>
+    <string name="dup_scanner_scanning">Scanning CBZ files (%1$d/%2$d)…</string>
+    <string name="dup_scanner_empty">No duplicate CBZ files found</string>
+    <string name="dup_scanner_group_exact_content">Exact File Content</string>
+    <string name="dup_scanner_group_page_content">Matching Page Content</string>
+    <string name="dup_scanner_group_exact_filename">Exact Filename Pattern</string>
+    <string name="dup_scanner_group_visual_similarity">Visual Similarity (Review)</string>
+    <string name="dup_scanner_group_similar_filename">Similar Filename (Review)</string>
+    <string name="dup_scanner_delete_selected">Delete Selected (%1$d)</string>
+    <string name="dup_scanner_confirm_delete_title">Delete selected duplicate CBZ files?</string>
+    <string name="dup_scanner_confirm_delete_body">Each selected file will be re-verified before deletion. You will keep at least one copy untouched.</string>
+    <string name="dup_scanner_recovery_summary">Deleted %1$d file(s) • Reclaimed %2$s • Failed %3$d</string>
+    <string name="dup_scanner_rescan">Rescan</string>
+    <string name="dup_scanner_potential_badge">Potential — manual review required</string>
+    <string name="dup_scanner_exact_badge">Exact Match</string>
+    <string name="dup_scanner_keep">Keep</string>
+    <string name="dup_scanner_delete">Delete</string>
+    <string name="dup_scanner_compare">Compare</string>
+    <string name="dup_scanner_compare_title">Compare CBZ Pages</string>
+    <string name="cas_dup_warning_title">Possible Duplicates Detected</string>
+    <string name="cas_dup_warning_body">Found %1$d possible duplicate(s) in your selection or existing CBZ Converter Path. Originals are never automatically deleted or discarded.</string>
+    <string name="cas_dup_continue">Proceed Anyway</string>
+    <string name="cas_post_prompt_title">Run Duplicate Scanner?</string>
+    <string name="cas_post_prompt_body">Series creation finished. Would you like to scan CBZ Converter Path for duplicate files now?</string>
+    <string name="cas_post_prompt_scan">Open Scanner</string>
+    <string name="cas_post_prompt_later">Later</string>
 </resources>

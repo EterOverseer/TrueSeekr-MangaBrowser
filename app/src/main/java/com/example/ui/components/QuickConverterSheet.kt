@@ -117,6 +117,7 @@ fun QuickConverterDialog(
     onCancelDeleteConfirm: () -> Unit,
     onStartConvert: () -> Unit,
     onCancelConvert: () -> Unit,
+    onCancelScan: () -> Unit = onBackToQueue,
 ) {
     BackHandler {
         if (state.stage == QuickConverterStage.PREVIEW) {
@@ -269,6 +270,8 @@ fun QuickConverterDialog(
                         sourceFolderDisplay = state.currentScanningFolderName,
                         visitedCount = state.scanVisitedCount,
                         currentFile = state.currentFileLabel,
+                        onRunInBackground = onDismiss,
+                        onCancelScan = onCancelScan,
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -752,6 +755,8 @@ private fun QuickConverterScanningContent(
     sourceFolderDisplay: String,
     visitedCount: Int,
     currentFile: String,
+    onRunInBackground: () -> Unit,
+    onCancelScan: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Box(
@@ -787,6 +792,28 @@ private fun QuickConverterScanningContent(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedButton(
+                    onClick = onRunInBackground,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("qc_scan_run_background_button"),
+                ) {
+                    Text(stringResource(R.string.bg_work_run_in_background))
+                }
+                TextButton(
+                    onClick = onCancelScan,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("qc_scan_cancel_button"),
+                ) {
+                    Text(
+                        text = stringResource(R.string.action_cancel),
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
             }
         }
     }

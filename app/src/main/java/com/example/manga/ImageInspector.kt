@@ -16,7 +16,10 @@ enum class DetectedImageType(
     PNG("png", "PNG", true),
     GIF("gif", "GIF", true),
     WEBP("webp", "WEBP", true),
+    BMP("bmp", "BMP", true),
+    TIFF("tif", "TIFF", true),
     AVIF("avif", "AVIF", true),
+    HEIC("heic", "HEIC", true),
     OTHER("bin", "อื่นๆ", false),
 }
 
@@ -59,28 +62,81 @@ object ImageInspector {
             }
         }
 
+        // BMP: "BM"
+        if (bytes.size >= 2 &&
+            bytes[0] == 'B'.code.toByte() &&
+            bytes[1] == 'M'.code.toByte()
+        ) {
+            return DetectedImageType.BMP
+        }
+
+        // TIFF: "II*\0" (little-endian) or "MM\0*" (big-endian)
+        if (bytes.size >= 4) {
+            val b0 = bytes[0].toInt() and 0xFF
+            val b1 = bytes[1].toInt() and 0xFF
+            val b2 = bytes[2].toInt() and 0xFF
+            val b3 = bytes[3].toInt() and 0xFF
+            if ((b0 == 0x49 && b1 == 0x49 && b2 == 0x2A && b3 == 0x00) ||
+                (b0 == 0x4D && b1 == 0x4D && b2 == 0x00 && b3 == 0x2A)
+            ) {
+                return DetectedImageType.TIFF
+            }
+        }
+
+        // ISO BMFF (AVIF / HEIC / HEIF)
         if (bytes.size >= 12) {
             val ftyp = String(bytes, 4, 4, StandardCharsets.US_ASCII)
             if (ftyp == "ftyp") {
                 val boxSize = readInt32BE(bytes, 0).coerceIn(12, bytes.size)
                 val majorBrand = String(bytes, 8, 4, StandardCharsets.US_ASCII)
-                if (majorBrand == "avif" || majorBrand == "avis") {
+                val avifBrands = setOf("avif", "avis")
+                val heicBrands = setOf("heic", "heix", "hevc", "hevx", "heif", "heim", "heis", "hevm", "hevs")
+                if (majorBrand in avifBrands) {
                     return DetectedImageType.AVIF
+                }
+                if (majorBrand in heicBrands) {
+                    return DetectedImageType.HEIC
                 }
                 if (majorBrand == "mif1" || majorBrand == "msf1") {
                     var offset = 16
+                    var foundHeic = false
                     while (offset + 4 <= boxSize) {
                         val brand = String(bytes, offset, 4, StandardCharsets.US_ASCII)
-                        if (brand == "avif" || brand == "avis") {
+                        if (brand in avifBrands) {
                             return DetectedImageType.AVIF
+                        }
+                        if (brand in heicBrands) {
+                            foundHeic = true
                         }
                         offset += 4
                     }
+                    if (foundHeic) return DetectedImageType.HEIC
                 }
             }
         }
 
         return DetectedImageType.OTHER
+    }
+
+    val SUPPORTED_IMAGE_EXTENSIONS: Set<String> = setOf(
+        "jpg", "jpeg", "png", "webp", "gif", "bmp", "tif", "tiff", "avif", "heic", "heif",
+    )
+
+    val SUPPORTED_IMAGE_MIMES: Set<String> = setOf(
+        "image/jpeg", "image/jpg", "image/png", "image/webp", "image/gif",
+        "image/bmp", "image/x-ms-bmp", "image/tiff", "image/avif",
+        "image/heic", "image/heif",
+    )
+
+    fun isSupportedImageExtension(fileNameOrExt: String): Boolean {
+        val clean = fileNameOrExt.trim().lowercase(Locale.US)
+        val ext = if (clean.contains('.')) clean.substringAfterLast('.') else clean
+        return ext in SUPPORTED_IMAGE_EXTENSIONS
+    }
+
+    fun isSupportedImageMime(mimeType: String?): Boolean {
+        if (mimeType.isNullOrBlank()) return false
+        return mimeType.trim().lowercase(Locale.US).substringBefore(';') in SUPPORTED_IMAGE_MIMES
     }
 
     fun detectTypeFromFile(file: File): DetectedImageType {
@@ -99,8 +155,13 @@ object ImageInspector {
             DetectedImageType.GIF -> parseGifDimensions(bytes)
             DetectedImageType.WEBP -> parseWebpDimensions(bytes)
             DetectedImageType.JPG -> parseJpegDimensions(bytes)
-            DetectedImageType.AVIF -> parseAvifDimensions(bytes)
-            DetectedImageType.OTHER -> null
+            DetectedImageType.BMP -> parseBmpDimensions(bytes)
+            DetectedImageType.AVIF,
+            DetectedImageType.HEIC,
+            -> parseAvifDimensions(bytes)
+            DetectedImageType.TIFF,
+            DetectedImageType.OTHER,
+            -> null
         }
     }
 
@@ -219,6 +280,21 @@ object ImageInspector {
             i += segmentLength
         }
         return null
+    }
+
+    private fun parseBmpDimensions(bytes: ByteArray): Pair<Int, Int>? {
+        if (bytes.size < 26) return null
+        val w = readInt32LE(bytes, 18)
+        val hRaw = readInt32LE(bytes, 22)
+        val h = kotlin.math.abs(hRaw)
+        return if (w > 0 && h > 0) w to h else null
+    }
+
+    private fun readInt32LE(bytes: ByteArray, offset: Int): Int {
+        return (bytes[offset].toInt() and 0xFF) or
+            ((bytes[offset + 1].toInt() and 0xFF) shl 8) or
+            ((bytes[offset + 2].toInt() and 0xFF) shl 16) or
+            ((bytes[offset + 3].toInt() and 0xFF) shl 24)
     }
 
     private fun parseAvifDimensions(bytes: ByteArray): Pair<Int, Int>? {

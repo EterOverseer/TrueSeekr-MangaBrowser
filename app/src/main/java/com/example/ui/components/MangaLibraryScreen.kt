@@ -47,6 +47,7 @@ import androidx.compose.material.icons.rounded.DriveFileMove
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.FindInPage
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.LibraryBooks
@@ -190,6 +191,7 @@ fun MangaLibraryScreen(
     onReFixClick: () -> Unit = {},
     onExcluderViewerClick: () -> Unit = {},
     onCompareAndDeleteClick: () -> Unit = {},
+    onDuplicateScannerClick: () -> Unit = {},
     onQuickMoveFailedClick: () -> Unit = {},
     onToggleSelectionMode: () -> Unit = {},
     onExitSelectionMode: () -> Unit = {},
@@ -602,7 +604,7 @@ fun MangaLibraryScreen(
                                 },
                                 modifier = Modifier.testTag("library_overflow_excluder_viewer"),
                             )
-                            // Compare & Delete: HIDDEN entirely outside CBZ Converter Path (DESTINATION)
+                            // Compare & Delete & Duplicate Scanner: HIDDEN entirely outside CBZ Converter Path (DESTINATION)
                             if (isDestinationDirectory) {
                                 DropdownMenuItem(
                                     text = {
@@ -619,6 +621,22 @@ fun MangaLibraryScreen(
                                         onCompareAndDeleteClick()
                                     },
                                     modifier = Modifier.testTag("library_overflow_compare_delete"),
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(stringResource(R.string.dup_scanner_button))
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.FindInPage,
+                                            contentDescription = null,
+                                        )
+                                    },
+                                    onClick = {
+                                        overflowMenuExpanded = false
+                                        onDuplicateScannerClick()
+                                    },
+                                    modifier = Modifier.testTag("library_overflow_duplicate_scanner"),
                                 )
                             }
                             DropdownMenuItem(

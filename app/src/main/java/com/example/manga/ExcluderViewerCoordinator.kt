@@ -204,6 +204,7 @@ class ExcluderViewerCoordinator(
     private val scope: CoroutineScope,
     private val repository: BrowserRepository,
     private val onNotify: (String) -> Unit,
+    private val processCenter: com.example.process.GlobalProcessCenter? = null,
 ) {
     private val _state = MutableStateFlow(ExcluderViewerUiState())
     val state: StateFlow<ExcluderViewerUiState> = _state.asStateFlow()
@@ -272,7 +273,39 @@ class ExcluderViewerCoordinator(
                     breadcrumbs = listOf(rootCrumb),
                 )
             }
-            loadFolder(rootTreeUri, rootDocUri, isRootLevel = true)
+            val scanPcJob = processCenter?.startJobOrNull(
+                com.example.process.JobSubmissionRequest(
+                    type = com.example.process.ProcessJobType.SCAN,
+                    displayName = "Scan $displayName",
+                    sourceLocation = excluderUri,
+                    dedupeKey = "excluder_scan",
+                    resourceKeys = setOf(excluderUri),
+                    lockMode = com.example.process.JobLockMode.READ,
+                    priority = com.example.process.JobPriority.LOW,
+                    onCancelRequested = { scanJob?.cancel() },
+                ),
+            )
+            try {
+                loadFolder(rootTreeUri, rootDocUri, isRootLevel = true)
+                scanPcJob?.let {
+                    processCenter?.completeJob(
+                        jobId = it.jobId,
+                        finalStatus = com.example.process.ProcessJobStatus.COMPLETED,
+                        completedItems = _state.value.allEntriesInFolder.size,
+                        totalItems = _state.value.allEntriesInFolder.size,
+                        summaryMessage = "Scanned $displayName (${_state.value.allEntriesInFolder.size} items)",
+                    )
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                scanPcJob?.let {
+                    processCenter?.completeJob(
+                        jobId = it.jobId,
+                        finalStatus = com.example.process.ProcessJobStatus.CANCELLED,
+                        summaryMessage = "Excluder scan cancelled",
+                    )
+                }
+                throw e
+            }
         }
     }
 

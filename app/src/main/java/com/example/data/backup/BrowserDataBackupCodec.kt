@@ -183,6 +183,18 @@ data class BackupSettingsRecord(
     val processWidgetDisplayModeId: String? = null,
     val enhancerConfigJson: String? = null,
     val enhancerModelsMetadataJson: String? = null,
+    val schedulerPolicyJson: String? = null,
+    val schedulerNotificationsEnabled: Boolean? = null,
+    val schedulerIncludeHistoryInBackup: Boolean? = null,
+    val adBlockProtectionMode: String? = null,
+    val filterUpdateFrequency: String? = null,
+    val adBlockCosmeticFiltering: Boolean? = null,
+    val adBlockTrackingProtection: Boolean? = null,
+    val adBlockRedirectBlocking: Boolean? = null,
+    val adBlockExternalAppBlocking: Boolean? = null,
+    val mediaAutoDetectEnabled: Boolean? = null,
+    val mediaBackgroundPlaybackEnabled: Boolean? = null,
+    val mediaMiniControlsEnabled: Boolean? = null,
     val extraValues: Map<String, Any?> = emptyMap(),
 ) {
     companion object {
@@ -226,6 +238,18 @@ data class BackupSettingsRecord(
                 processWidgetDisplayModeId = state.processWidgetDisplayMode.id,
                 enhancerConfigJson = state.enhancerConfigJson,
                 enhancerModelsMetadataJson = state.enhancerModelsMetadataJson,
+                schedulerPolicyJson = state.schedulerPolicyJson,
+                schedulerNotificationsEnabled = state.schedulerNotificationsEnabled,
+                schedulerIncludeHistoryInBackup = state.schedulerIncludeHistoryInBackup,
+                adBlockProtectionMode = state.adBlockProtectionMode,
+                filterUpdateFrequency = state.filterUpdateFrequency,
+                adBlockCosmeticFiltering = state.adBlockCosmeticFiltering,
+                adBlockTrackingProtection = state.adBlockTrackingProtection,
+                adBlockRedirectBlocking = state.adBlockRedirectBlocking,
+                adBlockExternalAppBlocking = state.adBlockExternalAppBlocking,
+                mediaAutoDetectEnabled = state.mediaAutoDetectEnabled,
+                mediaBackgroundPlaybackEnabled = state.mediaBackgroundPlaybackEnabled,
+                mediaMiniControlsEnabled = state.mediaMiniControlsEnabled,
                 extraValues = dynamicBarHeights,
             )
         }
@@ -279,7 +303,7 @@ data class BrowserBackupSnapshot(
         const val CURRENT_FORMAT = "trueseekr_browser_backup"
         const val LEGACY_FORMAT = "trueseekr_backup"
         const val ZIP_MANIFEST_FORMAT = "trueseekr_manga_browser_backup"
-        const val CURRENT_VERSION = 6
+        const val CURRENT_VERSION = 7
     }
 }
 

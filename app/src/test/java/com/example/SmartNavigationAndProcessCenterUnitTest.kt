@@ -311,7 +311,7 @@ class SmartNavigationAndProcessCenterUnitTest {
 
     @Test
     fun `backup v5 round trip preserves 6-button layout widget mode and profiles while v3 and v4 migrate safely`() {
-        assertEquals(6, BrowserBackupSnapshot.CURRENT_VERSION)
+        assertEquals(7, BrowserBackupSnapshot.CURRENT_VERSION)
         val manager = BrowserCustomLayoutManager()
         val customLayout = manager.setLongPressAction(
             manager.resetToDefaults(),
@@ -343,7 +343,7 @@ class SmartNavigationAndProcessCenterUnitTest {
         )
         val json = BrowserDataBackupCodec.encode(snapshot)
         val parsed = BrowserDataBackupCodec.decode(json) as BackupParseResult.Success
-        assertEquals(6, parsed.snapshot.version)
+        assertEquals(7, parsed.snapshot.version)
         val applied = parsed.snapshot.settings!!.applyOnto(BrowserSettingsState())
         assertEquals(customLayout, applied.customLayoutConfig)
         assertEquals(ProcessWidgetDisplayMode.EXPANDED, applied.processWidgetDisplayMode)

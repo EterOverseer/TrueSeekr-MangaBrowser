@@ -64,21 +64,48 @@ object MangaBackgroundWorkCoordinator {
     @Volatile
     private var processCenterCancelListener: ((String) -> Unit)? = null
 
+    @Volatile
+    private var lastNotificationUpdateMs: Long = 0L
+
+    @Volatile
+    private var lastNotificationFingerprint: String = ""
+
     fun syncFromProcessCenter(
         context: Context,
         summary: com.example.process.ProcessCenterNotificationSummary,
         onCancelPrimaryJob: ((String) -> Unit)? = null,
+        minUpdateIntervalMs: Long = DEFAULT_NOTIFICATION_MIN_INTERVAL_MS,
     ) {
         val shouldStart: Boolean
         val shouldStop: Boolean
+        val shouldSkipForThrottle: Boolean
+        val now = System.currentTimeMillis()
+        val fingerprint = buildString {
+            append(summary.hasActiveJobs).append('|')
+            append(summary.primaryJobId).append('|')
+            append(summary.primaryStatus.id).append('|')
+            append(summary.primaryStage).append('|')
+            append(summary.runningCount).append('|')
+            append(summary.queuedCount)
+        }
         synchronized(lock) {
             processCenterSummary = summary
             processCenterCancelListener = onCancelPrimaryJob
             val hasLegacy = _activeJob.value != null
             shouldStart = summary.hasActiveJobs || hasLegacy
             shouldStop = !summary.hasActiveJobs && !hasLegacy
+            val structuralChange = fingerprint != lastNotificationFingerprint
+            val elapsed = now - lastNotificationUpdateMs
+            shouldSkipForThrottle = shouldStart && !structuralChange && elapsed < minUpdateIntervalMs.coerceAtLeast(100L)
+            if (shouldStart && !shouldSkipForThrottle) {
+                lastNotificationUpdateMs = now
+                lastNotificationFingerprint = fingerprint
+            } else if (shouldStop) {
+                lastNotificationUpdateMs = 0L
+                lastNotificationFingerprint = ""
+            }
         }
-        if (shouldStart) {
+        if (shouldStart && !shouldSkipForThrottle) {
             MangaBackgroundWorkService.startOrUpdate(context)
         } else if (shouldStop) {
             MangaBackgroundWorkService.stop(context)
@@ -136,7 +163,14 @@ object MangaBackgroundWorkCoordinator {
             )
             _activeJob.value = next
             saveCheckpointLocked(context, next)
-            true
+            val now = System.currentTimeMillis()
+            val finishedOrFirst = processed == 0 || (total > 0 && processed >= total)
+            if (finishedOrFirst || now - lastNotificationUpdateMs >= DEFAULT_NOTIFICATION_MIN_INTERVAL_MS) {
+                lastNotificationUpdateMs = now
+                true
+            } else {
+                false
+            }
         }
         if (shouldNotify) {
             MangaBackgroundWorkService.startOrUpdate(context)
@@ -221,6 +255,8 @@ object MangaBackgroundWorkCoordinator {
         } catch (_: Throwable) {
         }
     }
+
+    private const val DEFAULT_NOTIFICATION_MIN_INTERVAL_MS = 350L
 }
 
 class MangaBackgroundWorkService : Service() {
@@ -229,14 +265,6 @@ class MangaBackgroundWorkService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_CANCEL -> {
-                MangaBackgroundWorkCoordinator.requestCancel()
-                val notification = buildCurrentNotification()
-                if (notification != null) {
-                    promoteForeground(notification)
-                }
-            }
-
             ACTION_STOP -> {
                 ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
                 stopSelf()
@@ -258,64 +286,10 @@ class MangaBackgroundWorkService : Service() {
     private fun buildCurrentNotification(): Notification? {
         val pc = MangaBackgroundWorkCoordinator.currentProcessCenterSummary()
         if (pc != null && pc.hasActiveJobs) {
-            return buildProcessCenterNotification(pc)
+            return buildProcessCenterNotification(this, pc)
         }
         val legacy = MangaBackgroundWorkCoordinator.activeJob.value
-        return legacy?.let { buildNotification(it) }
-    }
-
-    private fun buildProcessCenterNotification(
-        summary: com.example.process.ProcessCenterNotificationSummary,
-    ): Notification {
-        ensureNotificationChannel(this)
-        val openIntent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        val contentPendingIntent = PendingIntent.getActivity(
-            this,
-            1001,
-            openIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        val cancelIntent = Intent(this, MangaBackgroundWorkService::class.java).apply {
-            action = ACTION_CANCEL
-        }
-        val cancelPendingIntent = PendingIntent.getService(
-            this,
-            1002,
-            cancelIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        val title = if (summary.activeCount > 1) {
-            "${summary.activeCount} active tasks • ${summary.primaryTitle}"
-        } else {
-            summary.primaryTitle.ifBlank { getString(R.string.app_name) }
-        }
-        val contentText = when {
-            summary.stageOrFile.isNotBlank() && summary.progressPercent != null ->
-                "${summary.progressPercent}% • ${summary.stageOrFile}"
-            summary.stageOrFile.isNotBlank() -> summary.stageOrFile
-            summary.progressPercent != null -> "${summary.progressPercent}%"
-            else -> "Running in background"
-        }
-        val max = 100
-        val progress = summary.progressPercent?.coerceIn(0, 100) ?: 0
-        val indeterminate = summary.progressPercent == null
-        return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle(title)
-            .setContentText(contentText)
-            .setOnlyAlertOnce(true)
-            .setOngoing(true)
-            .setContentIntent(contentPendingIntent)
-            .setProgress(max, progress, indeterminate)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
-            .addAction(
-                android.R.drawable.ic_menu_close_clear_cancel,
-                getString(R.string.bg_work_cancel_action),
-                cancelPendingIntent,
-            )
-            .build()
+        return legacy?.let { buildLegacyNotification(this, it) }
     }
 
     private fun promoteForeground(notification: Notification) {
@@ -332,65 +306,156 @@ class MangaBackgroundWorkService : Service() {
         }
     }
 
-    private fun buildNotification(status: ActiveBackgroundJobStatus): Notification {
-        ensureNotificationChannel(this)
-        val openIntent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        val contentPendingIntent = PendingIntent.getActivity(
-            this,
-            1001,
-            openIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-
-        val cancelIntent = Intent(this, MangaBackgroundWorkService::class.java).apply {
-            action = ACTION_CANCEL
-        }
-        val cancelPendingIntent = PendingIntent.getService(
-            this,
-            1002,
-            cancelIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-
-        val title = getString(
-            R.string.bg_work_running_title,
-            status.title,
-            status.processed,
-            status.total.coerceAtLeast(1),
-        )
-
-        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle(title)
-            .setContentText(status.currentLabel.ifBlank { status.title })
-            .setOnlyAlertOnce(true)
-            .setOngoing(true)
-            .setContentIntent(contentPendingIntent)
-            .setProgress(
-                status.total.coerceAtLeast(1),
-                status.processed.coerceIn(0, status.total.coerceAtLeast(1)),
-                status.total <= 0,
-            )
-            .setPriority(NotificationCompat.PRIORITY_LOW)
-
-        if (!status.cancelRequested) {
-            builder.addAction(
-                android.R.drawable.ic_menu_close_clear_cancel,
-                getString(R.string.bg_work_cancel_action),
-                cancelPendingIntent,
-            )
-        }
-        return builder.build()
-    }
-
     companion object {
         const val CHANNEL_ID = "bg_work_channel"
         const val NOTIFICATION_ID = 4201
+        const val EXTRA_OPEN_PROCESS_CENTER = "extra_open_process_center"
+        const val EXTRA_OPEN_PROCESS_CENTER_JOB_ID = "extra_open_process_center_job_id"
         private const val ACTION_START_OR_UPDATE = "com.example.manga.action.BG_WORK_UPDATE"
-        private const val ACTION_CANCEL = "com.example.manga.action.BG_WORK_CANCEL"
         private const val ACTION_STOP = "com.example.manga.action.BG_WORK_STOP"
+
+        fun createOpenProcessCenterIntent(context: Context, jobId: String): Intent =
+            Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(EXTRA_OPEN_PROCESS_CENTER, true)
+                if (jobId.isNotBlank()) {
+                    putExtra(EXTRA_OPEN_PROCESS_CENTER_JOB_ID, jobId)
+                }
+            }
+
+        /**
+         * Strictly information-only notification: zero Cancel/Stop/Delete/Abort action buttons.
+         * Tapping the notification opens the Global Process Center focused on the active job.
+         */
+        internal fun buildProcessCenterNotification(
+            context: Context,
+            summary: com.example.process.ProcessCenterNotificationSummary,
+        ): Notification {
+            ensureNotificationChannel(context)
+            val openIntent = createOpenProcessCenterIntent(context, summary.primaryJobId)
+            val contentPendingIntent = PendingIntent.getActivity(
+                context,
+                1001,
+                openIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            val appName = context.getString(R.string.app_name)
+            val jobTitle = summary.primaryTitle.ifBlank { summary.primaryJobType.label }
+            val title = if (summary.activeCount > 1) {
+                "$appName • $jobTitle (${summary.runningCount} running, ${summary.queuedCount} queued)"
+            } else {
+                "$appName • $jobTitle"
+            }
+
+            val stageText = summary.primaryStage.ifBlank { summary.primaryStatus.label }
+            val countText = if (summary.totalItems > 0) {
+                "${summary.completedItems}/${summary.totalItems}"
+            } else {
+                ""
+            }
+            val pctText = summary.progressPercent?.let { "${it.coerceIn(0, 100)}%" }.orEmpty()
+            val summaryLine = listOf(
+                summary.primaryStatus.label,
+                stageText.takeIf { it != summary.primaryStatus.label },
+                countText.takeIf { it.isNotBlank() },
+                pctText.takeIf { it.isNotBlank() },
+            ).filterNotNull().joinToString(" • ")
+
+            val fileText = summary.currentFile.ifBlank {
+                summary.stageOrFile.takeIf { it != summary.primaryStage }.orEmpty()
+            }
+            val contentText = if (fileText.isNotBlank()) {
+                "$summaryLine — $fileText"
+            } else {
+                summaryLine.ifBlank { "Running in background" }
+            }
+            val expandedText = buildString {
+                append(summaryLine.ifBlank { "Running in background" })
+                if (fileText.isNotBlank()) {
+                    append('\n')
+                    append("File: ").append(fileText)
+                }
+                if (summary.runningCount > 0 || summary.queuedCount > 0) {
+                    append('\n')
+                    append("Running: ").append(summary.runningCount)
+                    append(" • Queued: ").append(summary.queuedCount)
+                }
+            }
+
+            val progress = summary.progressPercent?.coerceIn(0, 100) ?: 0
+            val indeterminate = summary.progressPercent == null
+            return NotificationCompat.Builder(context, CHANNEL_ID)
+                .setSmallIcon(R.mipmap.ic_launcher)
+                .setSubText(appName)
+                .setContentTitle(title)
+                .setContentText(contentText)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(expandedText))
+                .setOnlyAlertOnce(true)
+                .setOngoing(true)
+                .setContentIntent(contentPendingIntent)
+                .setProgress(100, progress, indeterminate)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .build()
+        }
+
+        /**
+         * Strictly information-only legacy notification: zero action buttons.
+         */
+        internal fun buildLegacyNotification(
+            context: Context,
+            status: ActiveBackgroundJobStatus,
+        ): Notification {
+            ensureNotificationChannel(context)
+            val openIntent = createOpenProcessCenterIntent(context, status.jobId)
+            val contentPendingIntent = PendingIntent.getActivity(
+                context,
+                1001,
+                openIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            val appName = context.getString(R.string.app_name)
+            val pct = if (status.total > 0) {
+                ((status.processed.toFloat() / status.total.toFloat()) * 100f).toInt().coerceIn(0, 100)
+            } else {
+                null
+            }
+            val title = "$appName • ${status.title}"
+            val progressPart = buildString {
+                if (status.cancelRequested) {
+                    append("Cancel Requested")
+                } else {
+                    append("Running")
+                }
+                if (status.total > 0) {
+                    append(" • ${status.processed}/${status.total}")
+                }
+                if (pct != null) {
+                    append(" • $pct%")
+                }
+            }
+            val contentText = if (status.currentLabel.isNotBlank()) {
+                "$progressPart — ${status.currentLabel}"
+            } else {
+                progressPart
+            }
+
+            return NotificationCompat.Builder(context, CHANNEL_ID)
+                .setSmallIcon(R.mipmap.ic_launcher)
+                .setSubText(appName)
+                .setContentTitle(title)
+                .setContentText(contentText)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(contentText))
+                .setOnlyAlertOnce(true)
+                .setOngoing(true)
+                .setContentIntent(contentPendingIntent)
+                .setProgress(
+                    status.total.coerceAtLeast(1),
+                    status.processed.coerceIn(0, status.total.coerceAtLeast(1)),
+                    status.total <= 0,
+                )
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .build()
+        }
 
         fun ensureNotificationChannel(context: Context) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -417,6 +482,11 @@ class MangaBackgroundWorkService : Service() {
             } else {
                 true
             }
+        }
+
+        fun areNotificationsEnabled(context: Context): Boolean {
+            if (!hasNotificationPermission(context)) return false
+            return androidx.core.app.NotificationManagerCompat.from(context).areNotificationsEnabled()
         }
 
         fun startOrUpdate(context: Context) {

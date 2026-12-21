@@ -98,6 +98,7 @@ class SeriesEditCoordinator(
     private val repository: BrowserRepository,
     private val onNotify: (String) -> Unit,
     private val onSeriesEditCompleted: () -> Unit,
+    private val processCenter: com.example.process.GlobalProcessCenter? = null,
 ) {
     private val _state = MutableStateFlow(SeriesEditUiState())
     val state: StateFlow<SeriesEditUiState> = _state.asStateFlow()
@@ -318,7 +319,7 @@ class SeriesEditCoordinator(
         }
 
         editJob?.cancel()
-        editJob = scope.launch {
+        editJob = scope.launch(Dispatchers.IO) {
             val jobRootDir = File(
                 context.cacheDir,
                 "series_edit_work/${System.currentTimeMillis()}",
@@ -328,6 +329,22 @@ class SeriesEditCoordinator(
             val conflicts = mutableListOf<QuickConverterOutcomeEntry>()
             val failed = mutableListOf<QuickConverterOutcomeEntry>()
             val movedSourceFolders = linkedSetOf<Pair<String, String>>()
+            val pcJob = processCenter?.startJobOrNull(
+                com.example.process.JobSubmissionRequest(
+                    type = com.example.process.ProcessJobType.COMICINFO_EDIT,
+                    displayName = "Edit ComicInfo (${chapters.size})",
+                    sourceLocation = groupFallbackSeries,
+                    destinationLocation = patch.series ?: groupFallbackSeries,
+                    totalItems = chapters.size,
+                    supportsPause = false,
+                    isDestructive = renameAndMove,
+                    dedupeKey = "comicinfo_edit_${groupFallbackSeries.lowercase()}",
+                    resourceKeys = chapters.map { it.documentUri.toString() }.toSet(),
+                    lockMode = com.example.process.JobLockMode.WRITE,
+                    priority = com.example.process.JobPriority.NORMAL,
+                    onCancelRequested = { editJob?.cancel() },
+                ),
+            )
 
             try {
                 for ((index, ch) in chapters.withIndex()) {
@@ -336,6 +353,17 @@ class SeriesEditCoordinator(
                         it.copy(
                             processedCount = index,
                             currentFileLabel = ch.chapterKey,
+                        )
+                    }
+                    pcJob?.let {
+                        processCenter?.updateProgress(
+                            jobId = it.jobId,
+                            completedItems = updated.size,
+                            failedItems = failed.size,
+                            skippedItems = conflicts.size,
+                            totalItems = chapters.size,
+                            currentStage = "Updating ComicInfo.xml",
+                            currentFile = ch.fileName,
                         )
                     }
 
@@ -534,6 +562,34 @@ class SeriesEditCoordinator(
                         )
                     }
                 }
+                pcJob?.let {
+                    processCenter?.completeJob(
+                        jobId = it.jobId,
+                        finalStatus = when {
+                            failed.isNotEmpty() && updated.isEmpty() -> com.example.process.ProcessJobStatus.FAILED
+                            failed.isNotEmpty() || conflicts.isNotEmpty() -> com.example.process.ProcessJobStatus.COMPLETED_WITH_WARNINGS
+                            else -> com.example.process.ProcessJobStatus.COMPLETED
+                        },
+                        completedItems = updated.size,
+                        totalItems = chapters.size,
+                        failedItems = failed.size,
+                        skippedItems = conflicts.size,
+                        summaryMessage = "ComicInfo edit: ${updated.size} updated, ${conflicts.size} conflicts, ${failed.size} failed",
+                    )
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                pcJob?.let {
+                    processCenter?.completeJob(
+                        jobId = it.jobId,
+                        finalStatus = com.example.process.ProcessJobStatus.CANCELLED,
+                        completedItems = updated.size,
+                        totalItems = chapters.size,
+                        failedItems = failed.size,
+                        skippedItems = conflicts.size,
+                        summaryMessage = "ComicInfo edit cancelled",
+                    )
+                }
+                throw e
             } finally {
                 jobRootDir.deleteRecursively()
             }

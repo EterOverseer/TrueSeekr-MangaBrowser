@@ -671,6 +671,8 @@ fun BrowserBottomBar(
     processWidgetDisplayMode: com.example.browser.ProcessWidgetDisplayMode =
         com.example.browser.ProcessWidgetDisplayMode.STANDARD,
     processWidgetAnimationsEnabled: Boolean = true,
+    displayModes: Map<String, com.example.browser.NavItemDisplayMode> = emptyMap(),
+    mediaState: com.example.media.BrowserMediaUiState? = null,
     isHome: Boolean,
     isLoading: Boolean,
     canGoBack: Boolean,
@@ -699,6 +701,7 @@ fun BrowserBottomBar(
                     menuIds = emptyList(),
                     shortPressActions = shortPressActions,
                     longPressActions = longPressActions,
+                    displayModes = displayModes,
                 ),
             )
     }
@@ -892,12 +895,49 @@ fun BrowserBottomBar(
                                 }
                             }
 
-                            com.example.browser.BrowserActionId.PROCESS_CENTER ->
-                                MiniProcessWidget(
-                                    state = resolvedWidgetState,
-                                    displayMode = processWidgetDisplayMode,
-                                    animationsEnabled = processWidgetAnimationsEnabled,
-                                )
+                            com.example.browser.BrowserActionId.PROCESS_CENTER -> {
+                                val mode = sanitizedConfig.displayModeFor(buttonId)
+                                if (mode == com.example.browser.NavItemDisplayMode.ICON_ONLY) {
+                                    ProcessCenterNavIcon(
+                                        spec = spec,
+                                        indicator = com.example.browser.miniProcessStateToIndicator(resolvedWidgetState),
+                                    )
+                                } else {
+                                    MiniProcessWidget(
+                                        state = resolvedWidgetState,
+                                        displayMode = when (mode) {
+                                            com.example.browser.NavItemDisplayMode.PROCESS_BAR ->
+                                                com.example.browser.ProcessWidgetDisplayMode.COMPACT
+                                            com.example.browser.NavItemDisplayMode.COMBINED_WIDGET ->
+                                                com.example.browser.ProcessWidgetDisplayMode.EXPANDED
+                                            else -> processWidgetDisplayMode
+                                        },
+                                        animationsEnabled = processWidgetAnimationsEnabled,
+                                    )
+                                }
+                            }
+
+                            com.example.browser.BrowserActionId.MEDIA_PLAYER -> {
+                                val mode = sanitizedConfig.displayModeFor(buttonId)
+                                val mState = mediaState ?: com.example.media.BrowserMediaUiState()
+                                if (mode == com.example.browser.NavItemDisplayMode.ICON_ONLY) {
+                                    Icon(
+                                        imageVector = spec.icon,
+                                        contentDescription = null,
+                                        tint = if (mState.isActive) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
+                                    )
+                                } else {
+                                    MiniMediaWidget(
+                                        state = mState,
+                                        showBar = mode == com.example.browser.NavItemDisplayMode.PROCESS_BAR ||
+                                            mode == com.example.browser.NavItemDisplayMode.COMBINED_WIDGET,
+                                    )
+                                }
+                            }
 
                             com.example.browser.BrowserActionId.MENU ->
                                 TrueSeekrAppIconNavBadge(size = 25.dp)

@@ -818,6 +818,18 @@ class BrowserRepository(
                 preferences.setProcessWidgetDisplayMode(baseNext.processWidgetDisplayMode)
                 preferences.setEnhancerConfigJson(baseNext.enhancerConfigJson)
                 preferences.setEnhancerModelsMetadataJson(baseNext.enhancerModelsMetadataJson)
+                preferences.setSchedulerPolicyJson(baseNext.schedulerPolicyJson)
+                preferences.setSchedulerNotificationsEnabled(baseNext.schedulerNotificationsEnabled)
+                preferences.setSchedulerIncludeHistoryInBackup(baseNext.schedulerIncludeHistoryInBackup)
+                preferences.setAdBlockProtectionMode(baseNext.adBlockProtectionMode)
+                preferences.setFilterUpdateFrequency(baseNext.filterUpdateFrequency)
+                preferences.setAdBlockCosmeticFiltering(baseNext.adBlockCosmeticFiltering)
+                preferences.setAdBlockTrackingProtection(baseNext.adBlockTrackingProtection)
+                preferences.setAdBlockRedirectBlocking(baseNext.adBlockRedirectBlocking)
+                preferences.setAdBlockExternalAppBlocking(baseNext.adBlockExternalAppBlocking)
+                preferences.setMediaAutoDetectEnabled(baseNext.mediaAutoDetectEnabled)
+                preferences.setMediaBackgroundPlaybackEnabled(baseNext.mediaBackgroundPlaybackEnabled)
+                preferences.setMediaMiniControlsEnabled(baseNext.mediaMiniControlsEnabled)
             } else {
                 val mergedDirs = if (snapshot.directories.isNotEmpty()) {
                     BrowserDataBackupCodec.mergeDirectories(currentDirs, snapshot.directories)
@@ -916,4 +928,40 @@ class BrowserRepository(
 
     suspend fun setEnhancerModelsMetadataJson(json: String) =
         preferences.setEnhancerModelsMetadataJson(json)
+
+    suspend fun setSchedulerPolicyJson(json: String) =
+        preferences.setSchedulerPolicyJson(json)
+
+    suspend fun setSchedulerNotificationsEnabled(enabled: Boolean) =
+        preferences.setSchedulerNotificationsEnabled(enabled)
+
+    suspend fun setSchedulerIncludeHistoryInBackup(include: Boolean) =
+        preferences.setSchedulerIncludeHistoryInBackup(include)
+
+    suspend fun setAdBlockProtectionMode(modeId: String) =
+        preferences.setAdBlockProtectionMode(modeId)
+
+    suspend fun setFilterUpdateFrequency(freqId: String) =
+        preferences.setFilterUpdateFrequency(freqId)
+
+    suspend fun setAdBlockCosmeticFiltering(enabled: Boolean) =
+        preferences.setAdBlockCosmeticFiltering(enabled)
+
+    suspend fun setAdBlockTrackingProtection(enabled: Boolean) =
+        preferences.setAdBlockTrackingProtection(enabled)
+
+    suspend fun setAdBlockRedirectBlocking(enabled: Boolean) =
+        preferences.setAdBlockRedirectBlocking(enabled)
+
+    suspend fun setAdBlockExternalAppBlocking(enabled: Boolean) =
+        preferences.setAdBlockExternalAppBlocking(enabled)
+
+    suspend fun setMediaAutoDetectEnabled(enabled: Boolean) =
+        preferences.setMediaAutoDetectEnabled(enabled)
+
+    suspend fun setMediaBackgroundPlaybackEnabled(enabled: Boolean) =
+        preferences.setMediaBackgroundPlaybackEnabled(enabled)
+
+    suspend fun setMediaMiniControlsEnabled(enabled: Boolean) =
+        preferences.setMediaMiniControlsEnabled(enabled)
 }

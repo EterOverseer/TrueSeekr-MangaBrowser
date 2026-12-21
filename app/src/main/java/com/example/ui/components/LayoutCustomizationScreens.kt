@@ -240,6 +240,11 @@ fun CustomLayoutScreen(
                         onToggleHaptics = onToggleHaptics,
                         onToggleHoldIndicator = onToggleHoldIndicator,
                         onSelectProcessWidgetMode = onSelectProcessWidgetMode,
+                        onSelectDisplayMode = { mode ->
+                            onUpdateConfig(
+                                manager.setDisplayMode(sanitized, effectiveSelectedId, mode),
+                            )
+                        },
                     )
                 }
 

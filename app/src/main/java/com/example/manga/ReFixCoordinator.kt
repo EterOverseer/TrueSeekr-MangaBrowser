@@ -47,6 +47,8 @@ data class ExcluderTopFolder(
     val folderDocUri: Uri,
     val folderName: String,
     val descendantFileCount: Int,
+    val isVirtualRootFiles: Boolean = false,
+    val seriesGroupName: String = "",
 )
 
 data class ReFixFolderResult(
@@ -57,6 +59,9 @@ data class ReFixFolderResult(
     val imagesRecoveredCount: Int = 0,
     val pdfPagesConvertedCount: Int = 0,
     val unreadableFilesCount: Int = 0,
+    val supportedFilesCount: Int = 0,
+    val unsupportedFilesCount: Int = 0,
+    val corruptedFilesCount: Int = 0,
     val hasZeroReadableMedia: Boolean = false,
     val failureReason: String = "",
     val sourceDeleted: Boolean = false,
@@ -79,6 +84,9 @@ data class ReFixUiState(
     val succeededCount: Int = 0,
     val failedCount: Int = 0,
     val unreadableFilesCount: Int = 0,
+    val supportedFilesCount: Int = 0,
+    val unsupportedFilesCount: Int = 0,
+    val corruptedFilesCount: Int = 0,
     val imagesRecoveredCount: Int = 0,
     val pdfPagesConvertedCount: Int = 0,
     val deletedSourceFoldersCount: Int = 0,
@@ -89,7 +97,7 @@ data class ReFixUiState(
 
     val hasDeletableSucceededSources: Boolean
         get() = results.any {
-            it.status == ReFixFolderStatus.SUCCEEDED_VERIFIED && !it.sourceDeleted
+            it.status == ReFixFolderStatus.SUCCEEDED_VERIFIED && !it.sourceDeleted && it.folderId != "root_files"
         }
 }
 
@@ -176,13 +184,57 @@ class ReFixCoordinator(
         )
 
         scanJob = scope.launch {
-            val folders = discoverTopLevelExcluderFolders(excluderUri)
-            _state.update {
-                it.copy(
-                    stage = ReFixStage.READY,
-                    discoveredFolders = folders,
-                    totalFoldersScanned = folders.size,
-                )
+            val scanPcJob = processCenter?.startJobOrNull(
+                com.example.process.JobSubmissionRequest(
+                    type = com.example.process.ProcessJobType.RE_FIX,
+                    displayName = "Re-Fix Scan",
+                    sourceLocation = excluderDisplay,
+                    destinationLocation = outputDisplay,
+                    totalItems = 0,
+                    supportsPause = false,
+                    isDestructive = false,
+                    dedupeKey = "refix_scan_${excluderUri.hashCode()}",
+                    resourceKeys = setOf(excluderUri),
+                    lockMode = com.example.process.JobLockMode.READ,
+                    priority = com.example.process.JobPriority.NORMAL,
+                ),
+            )
+            try {
+                val folders = discoverTopLevelExcluderFolders(excluderUri)
+                scanPcJob?.let {
+                    processCenter?.completeJob(
+                        jobId = it.jobId,
+                        finalStatus = com.example.process.ProcessJobStatus.COMPLETED,
+                        completedItems = folders.size,
+                        totalItems = folders.size,
+                        summaryMessage = "Discovered ${folders.size} recoverable unit(s)",
+                    )
+                }
+                _state.update {
+                    it.copy(
+                        stage = ReFixStage.READY,
+                        discoveredFolders = folders,
+                        totalFoldersScanned = folders.size,
+                    )
+                }
+            } catch (e: CancellationException) {
+                scanPcJob?.let {
+                    processCenter?.completeJob(
+                        jobId = it.jobId,
+                        finalStatus = com.example.process.ProcessJobStatus.CANCELLED,
+                        summaryMessage = "Re-Fix scan cancelled",
+                    )
+                }
+                throw e
+            } catch (e: Throwable) {
+                scanPcJob?.let {
+                    processCenter?.completeJob(
+                        jobId = it.jobId,
+                        finalStatus = com.example.process.ProcessJobStatus.FAILED,
+                        summaryMessage = "Re-Fix scan failed: ${e.message}",
+                    )
+                }
+                _state.update { it.copy(stage = ReFixStage.READY) }
             }
         }
     }
@@ -248,6 +300,9 @@ class ReFixCoordinator(
                 var totalSucceeded = 0
                 var totalFailed = 0
                 var totalUnreadable = 0
+                var totalSupported = 0
+                var totalUnsupported = 0
+                var totalCorrupted = 0
                 var totalImagesRecovered = 0
                 var totalPdfPagesConverted = 0
                 var totalDeletedFolders = 0
@@ -262,7 +317,9 @@ class ReFixCoordinator(
                         supportsPause = true,
                         isDestructive = deleteAfterVerified,
                         dedupeKey = "refix_batch_${excluderUriStr.hashCode()}",
-                        resourceKeys = folders.map { it.id }.toSet(),
+                        resourceKeys = folders.map { it.id }.toSet() + setOf(excluderUriStr, outputUriStr),
+                        lockMode = com.example.process.JobLockMode.WRITE,
+                        priority = com.example.process.JobPriority.HIGH,
                         onCancelRequested = { cancelRequested = true },
                     ),
                 )
@@ -352,6 +409,9 @@ class ReFixCoordinator(
                             }
                         }
                         totalUnreadable += res.unreadableFilesCount
+                        totalSupported += res.supportedFilesCount
+                        totalUnsupported += res.unsupportedFilesCount
+                        totalCorrupted += res.corruptedFilesCount
                         totalImagesRecovered += res.imagesRecoveredCount
                         totalPdfPagesConverted += res.pdfPagesConvertedCount
                         if (res.sourceDeleted) totalDeletedFolders++
@@ -363,6 +423,9 @@ class ReFixCoordinator(
                                 succeededCount = totalSucceeded,
                                 failedCount = totalFailed,
                                 unreadableFilesCount = totalUnreadable,
+                                supportedFilesCount = totalSupported,
+                                unsupportedFilesCount = totalUnsupported,
+                                corruptedFilesCount = totalCorrupted,
                                 imagesRecoveredCount = totalImagesRecovered,
                                 pdfPagesConvertedCount = totalPdfPagesConverted,
                                 deletedSourceFoldersCount = totalDeletedFolders,
@@ -410,6 +473,9 @@ class ReFixCoordinator(
                         succeededCount = totalSucceeded,
                         failedCount = totalFailed,
                         unreadableFilesCount = totalUnreadable,
+                        supportedFilesCount = totalSupported,
+                        unsupportedFilesCount = totalUnsupported,
+                        corruptedFilesCount = totalCorrupted,
                         imagesRecoveredCount = totalImagesRecovered,
                         pdfPagesConvertedCount = totalPdfPagesConverted,
                         deletedSourceFoldersCount = totalDeletedFolders,
@@ -444,9 +510,9 @@ class ReFixCoordinator(
             val excluderRootUri = Uri.parse(excluderUriStr)
             var deletedNow = 0
             val updatedResults = cur.results.map { res ->
-                if (res.status == ReFixFolderStatus.SUCCEEDED_VERIFIED && !res.sourceDeleted) {
+                if (res.status == ReFixFolderStatus.SUCCEEDED_VERIFIED && !res.sourceDeleted && res.folderId != "root_files") {
                     val topFolder = folderById[res.folderId]
-                    val deleted = if (topFolder != null) {
+                    val deleted = if (topFolder != null && !topFolder.isVirtualRootFiles) {
                         SafLibrarySaver.deleteSafFolderRecursively(
                             context = context,
                             rootTreeUri = excluderRootUri,
@@ -478,6 +544,7 @@ class ReFixCoordinator(
         val uri: Uri,
         val name: String,
         val relativePath: String,
+        val mimeType: String = "",
     )
 
     private data class PreparedPageEntry(
@@ -488,6 +555,17 @@ class ReFixCoordinator(
         val fromPdf: Boolean,
     )
 
+    private enum class StageResultStatus {
+        SUPPORTED,
+        UNSUPPORTED,
+        CORRUPTED,
+    }
+
+    private data class StageImageResult(
+        val status: StageResultStatus,
+        val entry: PreparedPageEntry? = null,
+    )
+
     private suspend fun discoverTopLevelExcluderFolders(
         excluderUriStr: String,
     ): List<ExcluderTopFolder> = withContext(Dispatchers.IO) {
@@ -496,13 +574,16 @@ class ReFixCoordinator(
         }
         val rootTreeUri = Uri.parse(excluderUriStr)
         val rootDocId = DocumentsContract.getTreeDocumentId(rootTreeUri)
+        val rootDocUri = DocumentsContract.buildDocumentUriUsingTree(rootTreeUri, rootDocId)
         val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(rootTreeUri, rootDocId)
         val projection = arrayOf(
             DocumentsContract.Document.COLUMN_DOCUMENT_ID,
             DocumentsContract.Document.COLUMN_DISPLAY_NAME,
             DocumentsContract.Document.COLUMN_MIME_TYPE,
         )
-        val topFolders = mutableListOf<ExcluderTopFolder>()
+        val units = mutableListOf<ExcluderTopFolder>()
+        var rootDirectFileCount = 0
+
         context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
             val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
             val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
@@ -510,22 +591,116 @@ class ReFixCoordinator(
             while (cursor.moveToNext()) {
                 if (idIdx < 0 || nameIdx < 0) continue
                 val mime = if (mimeIdx >= 0) cursor.getString(mimeIdx).orEmpty() else ""
-                if (mime != DocumentsContract.Document.MIME_TYPE_DIR) continue
                 val docId = cursor.getString(idIdx) ?: continue
                 val name = cursor.getString(nameIdx) ?: continue
+                if (mime != DocumentsContract.Document.MIME_TYPE_DIR) {
+                    if (!name.equals("ComicInfo.xml", ignoreCase = true) &&
+                        !name.endsWith(".txt", ignoreCase = true)
+                    ) {
+                        rootDirectFileCount++
+                    }
+                    continue
+                }
                 val docUri = DocumentsContract.buildDocumentUriUsingTree(rootTreeUri, docId)
-                val fileCount = countDescendantFiles(rootTreeUri, docId)
-                topFolders.add(
-                    ExcluderTopFolder(
-                        id = docId,
-                        folderDocUri = docUri,
-                        folderName = name,
-                        descendantFileCount = fileCount,
-                    ),
+                // Check if this top folder contains nested chapter subfolders with direct files.
+                val expandedUnits = expandChapterFolders(
+                    rootTreeUri = rootTreeUri,
+                    folderDocId = docId,
+                    folderDocUri = docUri,
+                    topFolderName = name,
                 )
+                units.addAll(expandedUnits)
             }
         }
-        topFolders.sortedWith(compareBy(NaturalSortComparator) { it.folderName })
+
+        if (rootDirectFileCount > 0) {
+            units.add(
+                ExcluderTopFolder(
+                    id = "root_files",
+                    folderDocUri = rootDocUri,
+                    folderName = context.getString(R.string.refix_root_files_group),
+                    descendantFileCount = rootDirectFileCount,
+                    isVirtualRootFiles = true,
+                    seriesGroupName = "Recovered",
+                ),
+            )
+        }
+
+        units.sortedWith(compareBy(NaturalSortComparator) { it.folderName })
+    }
+
+    /**
+     * Separates nested chapter folders (e.g., Series/001/, Series/002/) into individual
+     * CBZ recovery units instead of merging unrelated chapters into one archive.
+     */
+    private fun expandChapterFolders(
+        rootTreeUri: Uri,
+        folderDocId: String,
+        folderDocUri: Uri,
+        topFolderName: String,
+    ): List<ExcluderTopFolder> {
+        val childDirs = mutableListOf<Triple<String, Uri, String>>()
+        var directMediaFiles = 0
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(rootTreeUri, folderDocId)
+        val projection = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE,
+        )
+        context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+            val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+            val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+            val mimeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+            while (cursor.moveToNext()) {
+                if (idIdx < 0 || nameIdx < 0) continue
+                val childId = cursor.getString(idIdx) ?: continue
+                val name = cursor.getString(nameIdx) ?: continue
+                val mime = if (mimeIdx >= 0) cursor.getString(mimeIdx).orEmpty() else ""
+                if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                    val uri = DocumentsContract.buildDocumentUriUsingTree(rootTreeUri, childId)
+                    childDirs.add(Triple(childId, uri, name))
+                } else {
+                    directMediaFiles++
+                }
+            }
+        }
+
+        // If this folder has multiple chapter subfolders and no direct images (or each subfolder holds files),
+        // expand them into separate chapter recovery units!
+        if (childDirs.size >= 2 || (childDirs.size == 1 && directMediaFiles == 0)) {
+            val subUnits = mutableListOf<ExcluderTopFolder>()
+            val cleanSeries = MangaMetadataUtils.stripTimestampSuffixForRecovery(topFolderName)
+            for ((subId, subUri, subName) in childDirs) {
+                val count = countDescendantFiles(rootTreeUri, subId)
+                if (count > 0) {
+                    subUnits.add(
+                        ExcluderTopFolder(
+                            id = subId,
+                            folderDocUri = subUri,
+                            folderName = "$cleanSeries - $subName",
+                            descendantFileCount = count,
+                            isVirtualRootFiles = false,
+                            seriesGroupName = cleanSeries,
+                        ),
+                    )
+                }
+            }
+            if (subUnits.isNotEmpty() && directMediaFiles == 0) {
+                return subUnits
+            }
+        }
+
+        val totalFiles = countDescendantFiles(rootTreeUri, folderDocId)
+        return listOf(
+            ExcluderTopFolder(
+                id = folderDocId,
+                folderDocUri = folderDocUri,
+                folderName = topFolderName,
+                descendantFileCount = totalFiles,
+                isVirtualRootFiles = false,
+                seriesGroupName = "",
+            ),
+        )
     }
 
     private fun countDescendantFiles(rootTreeUri: Uri, folderDocId: String): Int {
@@ -615,7 +790,36 @@ class ReFixCoordinator(
             }
         }
 
-        walkRecursively(folderDocId, "")
+        if (topFolder.isVirtualRootFiles) {
+            // Only collect direct files in ExcluderManga/ root (do not recurse into subfolders already listed)
+            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(
+                excluderRootTreeUri,
+                folderDocId,
+            )
+            val projection = arrayOf(
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE,
+            )
+            context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+                val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                val mimeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                while (cursor.moveToNext()) {
+                    if (idIdx < 0 || nameIdx < 0) continue
+                    val childId = cursor.getString(idIdx) ?: continue
+                    val name = cursor.getString(nameIdx) ?: continue
+                    val mime = if (mimeIdx >= 0) cursor.getString(mimeIdx).orEmpty() else ""
+                    if (mime == DocumentsContract.Document.MIME_TYPE_DIR) continue
+                    val docUri = DocumentsContract.buildDocumentUriUsingTree(excluderRootTreeUri, childId)
+                    if (!name.equals("ComicInfo.xml", ignoreCase = true)) {
+                        discoveredFiles.add(DiscoveredMediaFile(docUri, name, name, mime))
+                    }
+                }
+            }
+        } else {
+            walkRecursively(folderDocId, "")
+        }
 
         val mediaDir = File(workDir, "media").apply { mkdirs() }
         val sortedFiles = discoveredFiles.sortedWith(compareBy(NaturalSortComparator) { it.relativePath })
@@ -624,15 +828,19 @@ class ReFixCoordinator(
         var imagesRecovered = 0
         var pdfPagesConverted = 0
         var unreadableCount = 0
+        var supportedCount = 0
+        var unsupportedCount = 0
+        var corruptedCount = 0
 
         for ((fileIdx, fileItem) in sortedFiles.withIndex()) {
             coroutineContext.ensureActive()
             val lower = fileItem.name.lowercase(Locale.US)
             when {
-                lower.endsWith(".pdf") -> {
+                lower.endsWith(".pdf") || fileItem.mimeType.equals("application/pdf", ignoreCase = true) -> {
                     val tempPdf = File(workDir, "pdf_$fileIdx.pdf")
                     val copied = copySafDocToTempFile(fileItem.uri, tempPdf)
                     if (!copied) {
+                        corruptedCount++
                         unreadableCount++
                     } else {
                         val rendered = rasterizePdfPages(
@@ -643,8 +851,10 @@ class ReFixCoordinator(
                             seenHashes = seenHashes,
                         )
                         if (rendered.isEmpty()) {
+                            corruptedCount++
                             unreadableCount++
                         } else {
+                            supportedCount++
                             pdfPagesConverted += rendered.size
                             preparedPages.addAll(rendered)
                         }
@@ -652,40 +862,64 @@ class ReFixCoordinator(
                     tempPdf.delete()
                 }
 
-                isImageExtension(lower) -> {
-                    val copiedPage = validateAndStageSafImage(
+                ImageInspector.isSupportedImageExtension(lower) ||
+                    ImageInspector.isSupportedImageMime(fileItem.mimeType) -> {
+                    val staged = validateAndStageSafImage(
                         docUri = fileItem.uri,
                         fileIdx = fileIdx,
                         relPath = fileItem.relativePath,
                         destDir = mediaDir,
                         seenHashes = seenHashes,
                     )
-                    if (copiedPage == null) {
-                        unreadableCount++
-                    } else {
-                        imagesRecovered++
-                        preparedPages.add(copiedPage)
+                    when (staged.status) {
+                        StageResultStatus.SUPPORTED -> {
+                            supportedCount++
+                            staged.entry?.let {
+                                imagesRecovered++
+                                preparedPages.add(it)
+                            }
+                        }
+                        StageResultStatus.UNSUPPORTED -> {
+                            unsupportedCount++
+                            unreadableCount++
+                        }
+                        StageResultStatus.CORRUPTED -> {
+                            corruptedCount++
+                            unreadableCount++
+                        }
                     }
                 }
 
-                lower.endsWith(".txt") || lower.endsWith(".zip") -> {
-                    // Metadata logs or failed archives kept in Excluder are skipped cleanly (not readable media pages)
+                lower.endsWith(".txt") || lower.endsWith(".zip") || lower.endsWith(".json") -> {
+                    // Metadata logs or failed archives kept in Excluder are skipped cleanly
+                    unsupportedCount++
                 }
 
                 else -> {
-                    // Probe magic bytes in case extension was stripped
-                    val copiedPage = validateAndStageSafImage(
+                    // Probe magic bytes in case extension was stripped or mislabeled
+                    val staged = validateAndStageSafImage(
                         docUri = fileItem.uri,
                         fileIdx = fileIdx,
                         relPath = fileItem.relativePath,
                         destDir = mediaDir,
                         seenHashes = seenHashes,
                     )
-                    if (copiedPage != null) {
-                        imagesRecovered++
-                        preparedPages.add(copiedPage)
-                    } else {
-                        unreadableCount++
+                    when (staged.status) {
+                        StageResultStatus.SUPPORTED -> {
+                            supportedCount++
+                            staged.entry?.let {
+                                imagesRecovered++
+                                preparedPages.add(it)
+                            }
+                        }
+                        StageResultStatus.UNSUPPORTED -> {
+                            unsupportedCount++
+                            unreadableCount++
+                        }
+                        StageResultStatus.CORRUPTED -> {
+                            corruptedCount++
+                            unreadableCount++
+                        }
                     }
                 }
             }
@@ -709,6 +943,9 @@ class ReFixCoordinator(
                 imagesRecoveredCount = 0,
                 pdfPagesConvertedCount = 0,
                 unreadableFilesCount = unreadableCount,
+                supportedFilesCount = supportedCount,
+                unsupportedFilesCount = unsupportedCount,
+                corruptedFilesCount = corruptedCount,
                 hasZeroReadableMedia = true,
                 failureReason = context.getString(R.string.refix_zero_images_warning),
             )
@@ -717,9 +954,10 @@ class ReFixCoordinator(
         val folderStem = MangaMetadataUtils.stripTimestampSuffixForRecovery(topFolder.folderName)
         val parsed = MangaMetadataUtils.parseQuickConverterZipName(
             fileName = folderStem,
-            parentFolderName = folderStem,
+            parentFolderName = topFolder.seriesGroupName.ifBlank { folderStem },
         )
-        val seriesTitle = existingComicInfo?.series?.takeIf { it.isNotBlank() }
+        val seriesTitle = topFolder.seriesGroupName.takeIf { it.isNotBlank() }
+            ?: existingComicInfo?.series?.takeIf { it.isNotBlank() }
             ?: parsed.seriesName.ifBlank { folderStem }
         val meta = (existingComicInfo ?: ComicInfoMetadata(
             series = seriesTitle,
@@ -745,6 +983,9 @@ class ReFixCoordinator(
                 imagesRecoveredCount = imagesRecovered,
                 pdfPagesConvertedCount = pdfPagesConverted,
                 unreadableFilesCount = unreadableCount,
+                supportedFilesCount = supportedCount,
+                unsupportedFilesCount = unsupportedCount,
+                corruptedFilesCount = corruptedCount,
                 failureReason = "Built CBZ failed image decode check",
             )
         }
@@ -761,7 +1002,7 @@ class ReFixCoordinator(
         when (saveResult) {
             is SafSaveResult.Success -> {
                 CbzLibraryScanner.invalidateChapterCache(context, saveResult.documentUri)
-                val deleted = if (deleteSourceIfVerified) {
+                val deleted = if (deleteSourceIfVerified && !topFolder.isVirtualRootFiles) {
                     SafLibrarySaver.deleteSafFolderRecursively(
                         context = context,
                         rootTreeUri = excluderRootTreeUri,
@@ -778,6 +1019,9 @@ class ReFixCoordinator(
                     imagesRecoveredCount = imagesRecovered,
                     pdfPagesConvertedCount = pdfPagesConverted,
                     unreadableFilesCount = unreadableCount,
+                    supportedFilesCount = supportedCount,
+                    unsupportedFilesCount = unsupportedCount,
+                    corruptedFilesCount = corruptedCount,
                     sourceDeleted = deleted,
                 )
             }
@@ -790,6 +1034,9 @@ class ReFixCoordinator(
                     imagesRecoveredCount = imagesRecovered,
                     pdfPagesConvertedCount = pdfPagesConverted,
                     unreadableFilesCount = unreadableCount,
+                    supportedFilesCount = supportedCount,
+                    unsupportedFilesCount = unsupportedCount,
+                    corruptedFilesCount = corruptedCount,
                     failureReason = saveResult.reason,
                 )
             }
@@ -802,6 +1049,9 @@ class ReFixCoordinator(
                     imagesRecoveredCount = imagesRecovered,
                     pdfPagesConvertedCount = pdfPagesConverted,
                     unreadableFilesCount = unreadableCount,
+                    supportedFilesCount = supportedCount,
+                    unsupportedFilesCount = unsupportedCount,
+                    corruptedFilesCount = corruptedCount,
                     failureReason = context.getString(R.string.quick_converter_reason_permission),
                 )
             }
@@ -815,41 +1065,65 @@ class ReFixCoordinator(
                     imagesRecoveredCount = imagesRecovered,
                     pdfPagesConvertedCount = pdfPagesConverted,
                     unreadableFilesCount = unreadableCount,
+                    supportedFilesCount = supportedCount,
+                    unsupportedFilesCount = unsupportedCount,
+                    corruptedFilesCount = corruptedCount,
                     failureReason = context.getString(R.string.quick_converter_reason_exists),
                 )
             }
         }
     }
 
+    /**
+     * Bounded-memory streaming staging: copies directly to a temp file, probes magic bytes
+     * from a small header buffer, verifies decodeability from disk, and hashes via stream.
+     */
     private fun validateAndStageSafImage(
         docUri: Uri,
         fileIdx: Int,
         relPath: String,
         destDir: File,
         seenHashes: HashSet<String>,
-    ): PreparedPageEntry? {
+    ): StageImageResult {
+        val rawTemp = File(destDir, "probe_$fileIdx.tmp")
         return try {
-            val bytes = context.contentResolver.openInputStream(docUri)?.use { it.readBytes() }
-                ?: return null
-            if (bytes.isEmpty()) return null
-            val detected = ImageInspector.detectType(bytes)
-            if (!detected.isValidImage) return null
-            if (!isBitmapDecodable(bytes)) return null
+            if (!copySafDocToTempFile(docUri, rawTemp)) {
+                return StageImageResult(StageResultStatus.CORRUPTED)
+            }
+            val detected = ImageInspector.detectTypeFromFile(rawTemp)
+            if (!detected.isValidImage) {
+                rawTemp.delete()
+                return StageImageResult(StageResultStatus.UNSUPPORTED)
+            }
+            if (!isBitmapFileDecodable(rawTemp)) {
+                rawTemp.delete()
+                return StageImageResult(StageResultStatus.CORRUPTED)
+            }
 
-            val hash = sha256Hex(bytes)
-            if (!seenHashes.add(hash)) return null
+            val hash = sha256File(rawTemp)
+            if (!seenHashes.add(hash)) {
+                rawTemp.delete()
+                return StageImageResult(StageResultStatus.SUPPORTED, entry = null)
+            }
 
             val outFile = File(destDir, "img_${fileIdx}.${detected.extension}")
-            FileOutputStream(outFile).use { it.write(bytes) }
-            PreparedPageEntry(
-                sortKey = relPath,
-                file = outFile,
-                extension = detected.extension,
-                sha256 = hash,
-                fromPdf = false,
+            if (!rawTemp.renameTo(outFile)) {
+                rawTemp.copyTo(outFile, overwrite = true)
+                rawTemp.delete()
+            }
+            StageImageResult(
+                status = StageResultStatus.SUPPORTED,
+                entry = PreparedPageEntry(
+                    sortKey = relPath,
+                    file = outFile,
+                    extension = detected.extension,
+                    sha256 = hash,
+                    fromPdf = false,
+                ),
             )
         } catch (_: Throwable) {
-            null
+            rawTemp.delete()
+            StageImageResult(StageResultStatus.CORRUPTED)
         }
     }
 
@@ -949,17 +1223,17 @@ class ReFixCoordinator(
         }
     }
 
-    private fun isBitmapDecodable(bytes: ByteArray): Boolean {
+    private fun isBitmapFileDecodable(file: File): Boolean {
         return try {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            BitmapFactory.decodeFile(file.absolutePath, bounds)
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return false
             val sample = (maxOf(bounds.outWidth, bounds.outHeight) / 256).coerceAtLeast(1)
             val opts = BitmapFactory.Options().apply {
                 inSampleSize = sample
                 inPreferredConfig = Bitmap.Config.RGB_565
             }
-            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return false
+            val bmp = BitmapFactory.decodeFile(file.absolutePath, opts) ?: return false
             bmp.recycle()
             true
         } catch (_: Throwable) {
@@ -968,10 +1242,7 @@ class ReFixCoordinator(
     }
 
     private fun isImageExtension(lowerName: String): Boolean {
-        return lowerName.endsWith(".png") ||
-            lowerName.endsWith(".jpg") ||
-            lowerName.endsWith(".jpeg") ||
-            lowerName.endsWith(".webp")
+        return ImageInspector.isSupportedImageExtension(lowerName)
     }
 
     private fun sha256Hex(bytes: ByteArray): String {

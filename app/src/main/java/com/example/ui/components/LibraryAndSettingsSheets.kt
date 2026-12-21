@@ -574,6 +574,17 @@ fun SettingsBottomSheet(
     onToggleProcessCenterAnimations: (Boolean) -> Unit = {},
     onSetProcessCenterRetentionDays: (Int) -> Unit = {},
     onOpenEnhancementCenter: () -> Unit = {},
+    blockingLogEntries: List<com.example.browser.SanitizedBlockLogEntry> = emptyList(),
+    onSelectProtectionMode: (com.example.browser.AdBlockProtectionMode) -> Unit = {},
+    onSelectFilterUpdateFrequency: (com.example.browser.FilterUpdateFrequency) -> Unit = {},
+    onToggleCosmeticFiltering: (Boolean) -> Unit = {},
+    onToggleTrackingProtection: (Boolean) -> Unit = {},
+    onToggleRedirectBlocking: (Boolean) -> Unit = {},
+    onToggleExternalAppBlocking: (Boolean) -> Unit = {},
+    onClearBlockingLog: () -> Unit = {},
+    onToggleMediaAutoDetect: (Boolean) -> Unit = {},
+    onToggleMediaBackgroundPlay: (Boolean) -> Unit = {},
+    onToggleMediaMiniControls: (Boolean) -> Unit = {},
 ) {
     RedesignedSettingsScreen(
         settings = settings,
@@ -618,6 +629,17 @@ fun SettingsBottomSheet(
         onToggleProcessCenterAnimations = onToggleProcessCenterAnimations,
         onSetProcessCenterRetentionDays = onSetProcessCenterRetentionDays,
         onOpenEnhancementCenter = onOpenEnhancementCenter,
+        blockingLogEntries = blockingLogEntries,
+        onSelectProtectionMode = onSelectProtectionMode,
+        onSelectFilterUpdateFrequency = onSelectFilterUpdateFrequency,
+        onToggleCosmeticFiltering = onToggleCosmeticFiltering,
+        onToggleTrackingProtection = onToggleTrackingProtection,
+        onToggleRedirectBlocking = onToggleRedirectBlocking,
+        onToggleExternalAppBlocking = onToggleExternalAppBlocking,
+        onClearBlockingLog = onClearBlockingLog,
+        onToggleMediaAutoDetect = onToggleMediaAutoDetect,
+        onToggleMediaBackgroundPlay = onToggleMediaBackgroundPlay,
+        onToggleMediaMiniControls = onToggleMediaMiniControls,
     )
 }
 

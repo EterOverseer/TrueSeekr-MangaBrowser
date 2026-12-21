@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -614,7 +615,7 @@ private fun MiniDot(
 }
 
 /**
- * Renders the ACTUAL TrueSeekr Browser application icon resource (`R.drawable.ic_launcher_logo`
+ * Renders the ACTUAL TrueSeekr Browser application icon resource (`R.drawable.trueseekr`
  * over its adaptive icon background `#FEFEFE`) for Bottom Navigation position 6 (Overflow Menu).
  */
 @Composable
@@ -624,19 +625,19 @@ fun TrueSeekrAppIconNavBadge(
 ) {
     Surface(
         shape = RoundedCornerShape(7.dp),
-        color = LauncherIconBgColor,
+        color = Color.Black,
         border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
         modifier = modifier
             .size(size)
             .testTag("trueseekr_app_icon_badge"),
     ) {
         Image(
-            painter = painterResource(id = R.drawable.ic_launcher_logo),
+            painter = painterResource(id = R.drawable.trueseekr),
             contentDescription = null,
-            contentScale = ContentScale.Fit,
+            contentScale = ContentScale.Crop,
             modifier = Modifier
-                .padding(2.dp)
-                .clip(RoundedCornerShape(5.dp)),
+                .fillMaxSize()
+                .clip(RoundedCornerShape(6.dp)),
         )
     }
 }

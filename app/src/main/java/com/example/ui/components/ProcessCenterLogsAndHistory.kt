@@ -751,13 +751,17 @@ internal fun jobStatusColor(status: ProcessJobStatus): Color = when (status) {
     ProcessJobStatus.PAUSE_REQUESTED,
     ProcessJobStatus.PAUSED,
     ProcessJobStatus.CANCELLED,
+    ProcessJobStatus.WAITING_FOR_RESOURCE,
+    ProcessJobStatus.INTERRUPTED,
     -> Color(0xFFFFCA61)
     ProcessJobStatus.FAILED,
     ProcessJobStatus.NEEDS_ATTENTION,
     ProcessJobStatus.CANCEL_REQUESTED,
     ProcessJobStatus.CANCELLING,
     -> Color(0xFFFF8A93)
+    ProcessJobStatus.PENDING,
     ProcessJobStatus.RUNNING,
+    ProcessJobStatus.VERIFYING,
     ProcessJobStatus.QUEUED,
     -> MaterialTheme.colorScheme.primary
 }

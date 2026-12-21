@@ -68,6 +68,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -236,6 +237,17 @@ internal fun RedesignedSettingsScreen(
     onToggleProcessCenterAnimations: (Boolean) -> Unit = {},
     onSetProcessCenterRetentionDays: (Int) -> Unit = {},
     onOpenEnhancementCenter: () -> Unit = {},
+    blockingLogEntries: List<com.example.browser.SanitizedBlockLogEntry> = emptyList(),
+    onSelectProtectionMode: (com.example.browser.AdBlockProtectionMode) -> Unit = {},
+    onSelectFilterUpdateFrequency: (com.example.browser.FilterUpdateFrequency) -> Unit = {},
+    onToggleCosmeticFiltering: (Boolean) -> Unit = {},
+    onToggleTrackingProtection: (Boolean) -> Unit = {},
+    onToggleRedirectBlocking: (Boolean) -> Unit = {},
+    onToggleExternalAppBlocking: (Boolean) -> Unit = {},
+    onClearBlockingLog: () -> Unit = {},
+    onToggleMediaAutoDetect: (Boolean) -> Unit = {},
+    onToggleMediaBackgroundPlay: (Boolean) -> Unit = {},
+    onToggleMediaMiniControls: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
     val palette = rememberSettingsPalette(settings.darkThemeEnabled)
@@ -651,6 +663,17 @@ internal fun RedesignedSettingsScreen(
                                 onAddFilterUrl = onAddFilterUrl,
                                 onRemoveFilterList = onRemoveFilterList,
                                 onRemoveCustomBlockRule = onRemoveCustomBlockRule,
+                                blockingLogEntries = blockingLogEntries,
+                                onSelectProtectionMode = onSelectProtectionMode,
+                                onSelectFilterUpdateFrequency = onSelectFilterUpdateFrequency,
+                                onToggleCosmeticFiltering = onToggleCosmeticFiltering,
+                                onToggleTrackingProtection = onToggleTrackingProtection,
+                                onToggleRedirectBlocking = onToggleRedirectBlocking,
+                                onToggleExternalAppBlocking = onToggleExternalAppBlocking,
+                                onClearBlockingLog = onClearBlockingLog,
+                                onToggleMediaAutoDetect = onToggleMediaAutoDetect,
+                                onToggleMediaBackgroundPlay = onToggleMediaBackgroundPlay,
+                                onToggleMediaMiniControls = onToggleMediaMiniControls,
                             )
                         }
 
@@ -1382,6 +1405,7 @@ private fun SettingsLinkCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SettingsPrivacySection(
     palette: SettingsPalette,
@@ -1401,6 +1425,17 @@ private fun SettingsPrivacySection(
     onAddFilterUrl: (String) -> Boolean,
     onRemoveFilterList: (String) -> Unit,
     onRemoveCustomBlockRule: (Long) -> Unit,
+    blockingLogEntries: List<com.example.browser.SanitizedBlockLogEntry> = emptyList(),
+    onSelectProtectionMode: (com.example.browser.AdBlockProtectionMode) -> Unit = {},
+    onSelectFilterUpdateFrequency: (com.example.browser.FilterUpdateFrequency) -> Unit = {},
+    onToggleCosmeticFiltering: (Boolean) -> Unit = {},
+    onToggleTrackingProtection: (Boolean) -> Unit = {},
+    onToggleRedirectBlocking: (Boolean) -> Unit = {},
+    onToggleExternalAppBlocking: (Boolean) -> Unit = {},
+    onClearBlockingLog: () -> Unit = {},
+    onToggleMediaAutoDetect: (Boolean) -> Unit = {},
+    onToggleMediaBackgroundPlay: (Boolean) -> Unit = {},
+    onToggleMediaMiniControls: (Boolean) -> Unit = {},
 ) {
     SettingsCardContainer(palette) {
         SettingsStyledSwitchRow(
@@ -1635,6 +1670,137 @@ private fun SettingsPrivacySection(
                 }
             }
         }
+    }
+
+    // Patch 2: Protection Mode, Granular Privacy Controls & Filter Update Frequency
+    val currentMode = com.example.browser.AdBlockProtectionMode.fromId(settings.adBlockProtectionMode)
+    val currentFreq = com.example.browser.FilterUpdateFrequency.fromId(settings.filterUpdateFrequency)
+    SettingsCardContainer(palette) {
+        Text(
+            text = stringResource(R.string.adblock_mode_title),
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = palette.textPrimary,
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            listOf(
+                com.example.browser.AdBlockProtectionMode.BALANCED to R.string.adblock_mode_balanced,
+                com.example.browser.AdBlockProtectionMode.AGGRESSIVE to R.string.adblock_mode_aggressive,
+                com.example.browser.AdBlockProtectionMode.MAXIMUM to R.string.adblock_mode_maximum,
+            ).forEach { (mode, labelRes) ->
+                FilterChip(
+                    selected = currentMode == mode,
+                    onClick = { onSelectProtectionMode(mode) },
+                    label = { Text(stringResource(labelRes)) },
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("settings_adblock_mode_${mode.id}"),
+                )
+            }
+        }
+        Text(
+            text = stringResource(
+                when (currentMode) {
+                    com.example.browser.AdBlockProtectionMode.BALANCED -> R.string.adblock_mode_balanced_desc
+                    com.example.browser.AdBlockProtectionMode.AGGRESSIVE -> R.string.adblock_mode_aggressive_desc
+                    com.example.browser.AdBlockProtectionMode.MAXIMUM -> R.string.adblock_mode_maximum_desc
+                },
+            ),
+            style = MaterialTheme.typography.bodySmall,
+            color = palette.textSecondary,
+        )
+        HorizontalDivider(color = palette.border)
+        Text(
+            text = stringResource(R.string.adblock_filter_frequency_title),
+            style = MaterialTheme.typography.labelLarge,
+            color = palette.textPrimary,
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            listOf(
+                com.example.browser.FilterUpdateFrequency.DAILY to R.string.adblock_filter_freq_daily,
+                com.example.browser.FilterUpdateFrequency.WEEKLY to R.string.adblock_filter_freq_weekly,
+                com.example.browser.FilterUpdateFrequency.MANUAL to R.string.adblock_filter_freq_manual,
+            ).forEach { (freq, labelRes) ->
+                FilterChip(
+                    selected = currentFreq == freq,
+                    onClick = { onSelectFilterUpdateFrequency(freq) },
+                    label = { Text(stringResource(labelRes)) },
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("settings_filter_freq_${freq.id}"),
+                )
+            }
+        }
+        HorizontalDivider(color = palette.border)
+        SettingsStyledSwitchRow(palette, Icons.Rounded.Tune, stringResource(R.string.adblock_cosmetic_filtering), "", settings.adBlockCosmeticFiltering, onToggleCosmeticFiltering, "settings_adblock_cosmetic")
+        SettingsStyledSwitchRow(palette, Icons.Rounded.Security, stringResource(R.string.adblock_tracking_protection), "", settings.adBlockTrackingProtection, onToggleTrackingProtection, "settings_adblock_tracking")
+        SettingsStyledSwitchRow(palette, Icons.Rounded.Shield, stringResource(R.string.adblock_redirect_blocking), "", settings.adBlockRedirectBlocking, onToggleRedirectBlocking, "settings_adblock_redirect")
+        SettingsStyledSwitchRow(palette, Icons.Rounded.Lock, stringResource(R.string.adblock_external_app_blocking), "", settings.adBlockExternalAppBlocking, onToggleExternalAppBlocking, "settings_adblock_ext_app")
+    }
+
+    // Patch 2: Sanitized Blocking Log preview
+    SettingsCardContainer(palette) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = stringResource(R.string.adblock_blocking_log_title),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = palette.textPrimary,
+            )
+            if (blockingLogEntries.isNotEmpty()) {
+                TextButton(
+                    onClick = onClearBlockingLog,
+                    modifier = Modifier.minimumInteractiveComponentSize(),
+                ) {
+                    Text(stringResource(R.string.adblock_blocking_log_clear), color = palette.accent)
+                }
+            }
+        }
+        if (blockingLogEntries.isEmpty()) {
+            Text(
+                text = stringResource(R.string.adblock_blocking_log_empty),
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.textSecondary,
+            )
+        } else {
+            blockingLogEntries.take(10).forEach { entry ->
+                Text(
+                    text = "[${entry.category}] ${entry.host} • ${entry.reason}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+
+    // Patch 2: Integrated Media Player settings + honest WebView/DRM note
+    SettingsCardContainer(palette) {
+        Text(
+            text = stringResource(R.string.media_player_settings_title),
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = palette.textPrimary,
+        )
+        SettingsStyledSwitchRow(palette, Icons.Rounded.Tune, stringResource(R.string.media_player_auto_detect), "", settings.mediaAutoDetectEnabled, onToggleMediaAutoDetect, "settings_media_auto_detect")
+        SettingsStyledSwitchRow(palette, Icons.Rounded.Tune, stringResource(R.string.media_player_background_play), "", settings.mediaBackgroundPlaybackEnabled, onToggleMediaBackgroundPlay, "settings_media_bg_play")
+        SettingsStyledSwitchRow(palette, Icons.Rounded.Tune, stringResource(R.string.media_player_mini_controls), "", settings.mediaMiniControlsEnabled, onToggleMediaMiniControls, "settings_media_mini_controls")
+        Text(
+            text = stringResource(R.string.media_player_limitations_note),
+            style = MaterialTheme.typography.bodySmall,
+            color = palette.textSecondary,
+        )
     }
 }
 

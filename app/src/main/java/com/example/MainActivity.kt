@@ -135,7 +135,17 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleViewIntent(intent: Intent?) {
-        if (intent?.action == Intent.ACTION_VIEW) {
+        if (intent == null) return
+        if (intent.getBooleanExtra(com.example.manga.MangaBackgroundWorkService.EXTRA_OPEN_PROCESS_CENTER, false)) {
+            val focusJobId = intent.getStringExtra(
+                com.example.manga.MangaBackgroundWorkService.EXTRA_OPEN_PROCESS_CENTER_JOB_ID,
+            )
+            viewModel.openProcessCenter(focusJobId = focusJobId)
+            intent.removeExtra(com.example.manga.MangaBackgroundWorkService.EXTRA_OPEN_PROCESS_CENTER)
+            intent.removeExtra(com.example.manga.MangaBackgroundWorkService.EXTRA_OPEN_PROCESS_CENTER_JOB_ID)
+            return
+        }
+        if (intent.action == Intent.ACTION_VIEW) {
             val url = intent.dataString
             if (!url.isNullOrBlank()) {
                 viewModel.handleIncomingUrl(url)
@@ -164,6 +174,9 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
     val adFilterState by viewModel.adFilterState.collectAsStateWithLifecycle()
     val customBlockRules by viewModel.customBlockRules.collectAsStateWithLifecycle()
     val processCenterState by viewModel.processCenterState.collectAsStateWithLifecycle()
+    val mediaState by viewModel.mediaState.collectAsStateWithLifecycle()
+    val blockingLogEntries by viewModel.blockingLogEntries.collectAsStateWithLifecycle()
+    val duplicateScannerState by viewModel.duplicateScannerState.collectAsStateWithLifecycle()
     val longPressTarget by viewModel.longPressTarget.collectAsStateWithLifecycle()
     val directoryDialogState by viewModel.directoryDialogState.collectAsStateWithLifecycle()
     val pendingImportConfirmation by viewModel.pendingImportConfirmation.collectAsStateWithLifecycle()
@@ -412,6 +425,10 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
             }
             BrowserActionId.PROCESS_CENTER -> viewModel.openProcessCenter()
             BrowserActionId.PROCESS_LOGS -> viewModel.openProcessCenter(com.example.process.ProcessPanelTab.LOGS)
+            BrowserActionId.MEDIA_PLAYER -> {
+                viewModel.probeActiveTabMedia()
+                viewModel.mediaController.openExpandedSheet()
+            }
             BrowserActionId.RECENT_PAGES -> viewModel.openSheet(BrowserSheet.HISTORY)
             BrowserActionId.MENU -> viewModel.openSheet(BrowserSheet.MENU)
             BrowserActionId.LIBRARY -> viewModel.openMangaLibrary()
@@ -460,6 +477,7 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
                             viewModel.applyTabStripDrop(draggedId, action)
                         },
                         onOpenGroupOrganizer = { viewModel.openGroupOrganizerSheet() },
+                        onRestoreClosedTab = { viewModel.restoreMostRecentlyClosedTab() },
                     )
                 }
 
@@ -522,6 +540,8 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
                         processWidgetState = miniProcessWidgetState,
                         processWidgetDisplayMode = state.settings.processWidgetDisplayMode,
                         processWidgetAnimationsEnabled = state.settings.processCenterAnimationsEnabled,
+                        displayModes = customLayout.displayModes,
+                        mediaState = mediaState,
                         isHome = isHomePage,
                         isLoading = state.activeLiveState.isLoading,
                         canGoBack = state.activeLiveState.canGoBack && !isHomePage,
@@ -722,6 +742,17 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
             onToggleProcessCenterAnimations = { viewModel.setProcessCenterAnimationsEnabled(it) },
             onSetProcessCenterRetentionDays = { viewModel.setProcessCenterLogRetentionDays(it) },
             onOpenEnhancementCenter = { viewModel.openEnhancementCenter() },
+            blockingLogEntries = blockingLogEntries,
+            onSelectProtectionMode = { viewModel.setAdBlockProtectionMode(it) },
+            onSelectFilterUpdateFrequency = { viewModel.setFilterUpdateFrequency(it) },
+            onToggleCosmeticFiltering = { viewModel.setAdBlockCosmeticFiltering(it) },
+            onToggleTrackingProtection = { viewModel.setAdBlockTrackingProtection(it) },
+            onToggleRedirectBlocking = { viewModel.setAdBlockRedirectBlocking(it) },
+            onToggleExternalAppBlocking = { viewModel.setAdBlockExternalAppBlocking(it) },
+            onClearBlockingLog = { viewModel.clearBlockingLog() },
+            onToggleMediaAutoDetect = { viewModel.setMediaAutoDetectEnabled(it) },
+            onToggleMediaBackgroundPlay = { viewModel.setMediaBackgroundPlaybackEnabled(it) },
+            onToggleMediaMiniControls = { viewModel.setMediaMiniControlsEnabled(it) },
         )
 
         BrowserSheet.CUSTOM_LAYOUT -> CustomLayoutScreen(
@@ -796,6 +827,7 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
             isBackEnabled = !readerState.isOpen &&
                 !excluderViewerState.isOpen &&
                 !compareAndDeleteState.isOpen &&
+                !duplicateScannerState.isOpen &&
                 !enhancerState.isCenterOpen,
             onClose = { viewModel.libraryCoordinator.closeLibrary() },
             onSearchQueryChange = { q -> viewModel.libraryCoordinator.updateSearchQuery(q) },
@@ -831,6 +863,7 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
             onReFixClick = { viewModel.openReFix() },
             onExcluderViewerClick = { viewModel.openExcluderViewer() },
             onCompareAndDeleteClick = { viewModel.openCompareAndDelete() },
+            onDuplicateScannerClick = { viewModel.duplicateScannerCoordinator.openAndScan() },
             onQuickMoveFailedClick = { viewModel.openQuickMoveFailed() },
             onToggleSelectionMode = { viewModel.libraryCoordinator.toggleSelectionMode() },
             onExitSelectionMode = { viewModel.libraryCoordinator.exitSelectionMode() },
@@ -938,7 +971,58 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
         onDismiss = { viewModel.seriesMoveCasCoordinator.dismissDialogs() },
         onDismissSummary = { viewModel.seriesMoveCasCoordinator.dismissSummary() },
         onOpenSafFolderPicker = { viewModel.requestAddLibraryDirectory() },
+        onConfirmCasWithDuplicates = {
+            viewModel.seriesMoveCasCoordinator.confirmCreateAsSeries(
+                allowMergeExisting = false,
+                allowProceedWithDuplicates = true,
+            )
+        },
+        onDismissCasDuplicateWarning = {
+            viewModel.seriesMoveCasCoordinator.dismissCasDuplicateWarning()
+        },
+        onDismissPostCasPrompt = {
+            viewModel.seriesMoveCasCoordinator.dismissPostCasPrompt()
+        },
+        onOpenDuplicateScanner = {
+            viewModel.duplicateScannerCoordinator.openAndScan()
+        },
     )
+
+    if (duplicateScannerState.isOpen) {
+        com.example.ui.components.DuplicateScannerDialog(
+            state = duplicateScannerState,
+            onDismiss = { viewModel.duplicateScannerCoordinator.dismiss() },
+            onRescan = { viewModel.duplicateScannerCoordinator.openAndScan() },
+            onSelectFilter = { method -> viewModel.duplicateScannerCoordinator.setFilter(method) },
+            onToggleDeleteSelection = { id, group ->
+                viewModel.duplicateScannerCoordinator.toggleDeleteSelection(id, group)
+            },
+            onConfirmDeleteSelected = {
+                viewModel.duplicateScannerCoordinator.deleteSelectedDuplicates()
+            },
+            onDismissDeleteSummary = {
+                viewModel.duplicateScannerCoordinator.clearDeleteSummary()
+            },
+        )
+    }
+
+    if (mediaState.isExpandedSheetOpen) {
+        com.example.ui.components.BrowserMediaPlayerSheet(
+            state = mediaState,
+            onDismiss = { viewModel.mediaController.closeExpandedSheet() },
+            onTogglePlayPause = { viewModel.mediaController.togglePlayPause() },
+            onSeekTo = { pos -> viewModel.mediaController.seekTo(pos) },
+            onSkipPrevious = { viewModel.mediaController.skipPrevious() },
+            onSkipNext = { viewModel.mediaController.skipNext() },
+            onSetSpeed = { speed -> viewModel.mediaController.setSpeed(speed) },
+            onStop = { viewModel.mediaController.stop() },
+            onOpenSourceTab = { tabId ->
+                viewModel.mediaController.closeExpandedSheet()
+                viewModel.switchTab(tabId)
+            },
+            onPlayQueueItem = { idx -> viewModel.mediaController.playQueueItemAt(idx) },
+        )
+    }
 
     if (excluderViewerState.isOpen) {
         ExcluderMangaViewerScreen(
@@ -1049,6 +1133,7 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
                 viewModel.quickConverterCoordinator.moveQueuedFolder(id, delta)
             },
             onScanQueue = { viewModel.quickConverterCoordinator.startScanningQueue() },
+            onCancelScan = { viewModel.quickConverterCoordinator.cancelScan() },
             onBackToQueue = { viewModel.quickConverterCoordinator.backToQueueSetup() },
             onToggleItem = { id -> viewModel.quickConverterCoordinator.toggleItemSelected(id) },
             onSelectAll = { all -> viewModel.quickConverterCoordinator.setAllSelected(all) },

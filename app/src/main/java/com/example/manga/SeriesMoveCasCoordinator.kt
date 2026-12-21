@@ -88,6 +88,8 @@ data class SeriesMoveCasUiState(
     val casSeriesNameInput: String = "",
     val casValidationError: String? = null,
     val casDuplicateFolderWarning: ExistingSeriesFolderOption? = null,
+    val casSelectionDuplicates: List<CasDuplicateHit> = emptyList(),
+    val showPostCasScannerPrompt: Boolean = false,
     val progressCurrent: Int = 0,
     val progressTotal: Int = 0,
     val progressText: String = "",
@@ -199,6 +201,14 @@ class SeriesMoveCasCoordinator(
         _state.update { it.copy(summary = null) }
     }
 
+    fun dismissCasDuplicateWarning() {
+        _state.update { it.copy(casSelectionDuplicates = emptyList()) }
+    }
+
+    fun dismissPostCasPrompt() {
+        _state.update { it.copy(showPostCasScannerPrompt = false) }
+    }
+
     fun resolveConflict(action: BatchConflictAction, applyToAll: Boolean) {
         conflictDeferred?.complete(action to applyToAll)
         conflictDeferred = null
@@ -220,7 +230,10 @@ class SeriesMoveCasCoordinator(
         )
     }
 
-    fun confirmCreateAsSeries(allowMergeExisting: Boolean = false) {
+    fun confirmCreateAsSeries(
+        allowMergeExisting: Boolean = false,
+        allowProceedWithDuplicates: Boolean = false,
+    ) {
         val current = _state.value
         if (current.isProcessing) return
         val rootUri = current.selectedRootTreeUri
@@ -257,14 +270,33 @@ class SeriesMoveCasCoordinator(
             return
         }
 
-        _state.update {
-            it.copy(
-                isCasDialogOpen = false,
-                casValidationError = null,
-                casDuplicateFolderWarning = null,
-            )
-        }
         scope.launch {
+            if (!allowProceedWithDuplicates) {
+                val existingNames = withContext(Dispatchers.IO) {
+                    val rootTree = Uri.parse(rootUri)
+                    val rootDocId = DocumentsContract.getTreeDocumentId(rootTree)
+                    val rootDocUri = DocumentsContract.buildDocumentUriUsingTree(rootTree, rootDocId)
+                    listChildNamesLower(rootTree, rootDocUri).toList()
+                }
+                val dupHits = CbzDuplicateEngine.checkCasSelectionDuplicates(
+                    selectedNames = current.selectedChapters.map { it.fileName },
+                    existingConverterNames = existingNames,
+                )
+                if (dupHits.isNotEmpty()) {
+                    _state.update { it.copy(casSelectionDuplicates = dupHits) }
+                    return@launch
+                }
+            }
+
+            _state.update {
+                it.copy(
+                    isCasDialogOpen = false,
+                    casValidationError = null,
+                    casDuplicateFolderWarning = null,
+                    casSelectionDuplicates = emptyList(),
+                )
+            }
+
             val folderDocUri = withContext(Dispatchers.IO) {
                 findOrCreatePhysicalFolder(rootUri, validation.sanitizedFolderName)
             }
@@ -336,7 +368,9 @@ class SeriesMoveCasCoordinator(
                     supportsPause = true,
                     isDestructive = false,
                     dedupeKey = "${jobType.id}_${destFolderName.lowercase()}",
-                    resourceKeys = chapters.map { it.documentUri.toString() }.toSet(),
+                    resourceKeys = chapters.map { it.documentUri.toString() }.toSet() + destFolderName,
+                    lockMode = com.example.process.JobLockMode.WRITE,
+                    priority = com.example.process.JobPriority.NORMAL,
                     onCancelRequested = {
                         cancelled = true
                         conflictDeferred?.complete(BatchConflictAction.CANCEL to true)
@@ -489,11 +523,13 @@ class SeriesMoveCasCoordinator(
                 throw e
             }
 
+            val promptScanner = jobType == com.example.process.ProcessJobType.CAS && succeeded > 0 && !cancelled
             _state.update {
                 it.copy(
                     isProcessing = false,
                     activeConflict = null,
                     progressText = "",
+                    showPostCasScannerPrompt = promptScanner,
                     summary = SeriesBatchSummary(
                         operationLabel = operationLabel,
                         destinationSeriesName = destSeriesDisplayName,

@@ -51,6 +51,7 @@ import com.example.browser.BrowserActionRegistry
 import com.example.browser.BrowserActionSpec
 import com.example.browser.BrowserCustomLayoutConfig
 import com.example.browser.MiniProcessWidgetState
+import com.example.browser.NavItemDisplayMode
 import com.example.browser.NavigationProfileId
 import com.example.browser.ProcessWidgetDisplayMode
 
@@ -267,6 +268,7 @@ fun SmartNavigationLivePreviewBar(
  * - Haptic Feedback toggle & Hold Progress Indicator toggle
  * - Live summary ("Tap = ... • Hold = ...")
  */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun SelectedButtonConfigCard(
     buttonId: String,
@@ -283,6 +285,7 @@ fun SelectedButtonConfigCard(
     onToggleHaptics: (Boolean) -> Unit,
     onToggleHoldIndicator: (Boolean) -> Unit,
     onSelectProcessWidgetMode: (ProcessWidgetDisplayMode) -> Unit = {},
+    onSelectDisplayMode: (NavItemDisplayMode) -> Unit = {},
 ) {
     val spec = BrowserActionRegistry.find(buttonId) ?: return
     val index = config.bottomBarIds.indexOf(buttonId)
@@ -478,6 +481,42 @@ fun SelectedButtonConfigCard(
                                     )
                                 }
                             }
+                        }
+                    }
+                }
+            }
+
+            if (buttonId == BrowserActionId.PROCESS_CENTER.id || buttonId == BrowserActionId.MEDIA_PLAYER.id) {
+                val activeDisplayMode = config.displayModeFor(buttonId)
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.testTag("nav_item_display_mode_section"),
+                ) {
+                    Text(
+                        text = stringResource(R.string.nav_display_mode_label),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    androidx.compose.foundation.layout.FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        val modeLabels = listOf(
+                            NavItemDisplayMode.ICON_ONLY to R.string.nav_display_mode_icon_only,
+                            NavItemDisplayMode.MINI_WIDGET to R.string.nav_display_mode_mini_widget,
+                            NavItemDisplayMode.PROCESS_BAR to R.string.nav_display_mode_process_bar,
+                            NavItemDisplayMode.COMBINED_WIDGET to R.string.nav_display_mode_combined,
+                        )
+                        modeLabels.forEach { (mode, labelRes) ->
+                            FilterChip(
+                                selected = activeDisplayMode == mode,
+                                onClick = { onSelectDisplayMode(mode) },
+                                label = { Text(stringResource(labelRes), maxLines = 1) },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("nav_display_mode_chip_${mode.id}"),
+                            )
                         }
                     }
                 }

@@ -43,6 +43,26 @@ enum class ProcessWidgetDisplayMode(
 }
 
 /**
+ * Presentation mode decoupled from Short Tap / Long Press interaction bindings.
+ * Every slot can independently choose Icon Only, Mini Widget, Process Bar, or Combined Widget.
+ */
+enum class NavItemDisplayMode(
+    val id: String,
+    @StringRes val labelRes: Int,
+) {
+    ICON_ONLY("icon_only", R.string.nav_display_mode_icon_only),
+    MINI_WIDGET("mini_widget", R.string.nav_display_mode_mini_widget),
+    PROCESS_BAR("process_bar", R.string.nav_display_mode_process_bar),
+    COMBINED_WIDGET("combined_widget", R.string.nav_display_mode_combined),
+    ;
+
+    companion object {
+        fun fromId(raw: String?): NavItemDisplayMode =
+            entries.firstOrNull { it.id == raw?.trim()?.lowercase() } ?: ICON_ONLY
+    }
+}
+
+/**
  * Single Navigation Profile storing independent layout order, button visibility,
  * short/long press action mappings, widget display mode, and smart-press preferences.
  */

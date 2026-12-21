@@ -280,9 +280,16 @@ object BrowserWebViewFactory {
                     lastUserTouchElapsedMs = runtime.lastUserTouchElapsedMs,
                     nowElapsedMs = now,
                     isExplicitAppNavigation = runtime.isExplicitNavigationActive(now),
+                    isSiteEnabled = adBlockEngine.isEnabledForSite(runtime.currentPageUrl),
                 )
 
                 if (decision is NavigationDecision.Block) {
+                    adFilterController.blockingLog.record(
+                        rawUrl = decision.targetUrl,
+                        category = decision.reason.name,
+                        reason = "Blocked main-frame navigation",
+                        mode = popupRedirectGuard.protectionMode,
+                    )
                     callbacks.onPopupOrRedirectBlocked(runtime.tabId, decision)
                     return true
                 }
@@ -422,7 +429,16 @@ object BrowserWebViewFactory {
                 resultMsg: Message?,
             ): Boolean {
                 val hitExtra = view?.hitTestResult?.extra
-                val initialDecision = popupRedirectGuard.evaluateNewWindow(hitExtra)
+                val nowElapsed = SystemClock.uptimeMillis()
+                val isSiteEnabled = adBlockEngine.isEnabledForSite(runtime.currentPageUrl)
+                val initialDecision = popupRedirectGuard.evaluateNewWindow(
+                    targetUrl = hitExtra,
+                    isUserGesture = isUserGesture,
+                    currentPageUrl = runtime.currentPageUrl,
+                    isSiteEnabled = isSiteEnabled,
+                    lastUserTouchElapsedMs = runtime.lastUserTouchElapsedMs,
+                    nowElapsedMs = nowElapsed,
+                )
                 if (initialDecision !is NavigationDecision.Block) {
                     val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
                     val targetWebView = WebView(context)
@@ -448,6 +464,12 @@ object BrowserWebViewFactory {
 
                 // If we already know the link URL from hitTestResult, block immediately
                 if (!hitExtra.isNullOrBlank() && UrlUtils.isHttpOrHttps(hitExtra)) {
+                    adFilterController.blockingLog.record(
+                        rawUrl = initialDecision.targetUrl,
+                        category = "Popup",
+                        reason = "Blocked new window",
+                        mode = popupRedirectGuard.protectionMode,
+                    )
                     callbacks.onPopupOrRedirectBlocked(runtime.tabId, initialDecision)
                     return false
                 }

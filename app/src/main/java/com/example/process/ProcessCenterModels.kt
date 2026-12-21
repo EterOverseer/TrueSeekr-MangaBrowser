@@ -26,6 +26,10 @@ enum class ProcessJobType(
     IMPORT("IMPORT", "Import Backup", ProcessLogCategory.IMPORT_EXPORT, isHeavy = true),
     VALIDATION("VALIDATION", "Validation", ProcessLogCategory.SCAN, isHeavy = false),
     MANGA_IMAGE_ENHANCEMENT("MANGA_IMAGE_ENHANCEMENT", "Enhance", ProcessLogCategory.ENHANCE, isHeavy = true),
+    COMICINFO_EDIT("COMICINFO_EDIT", "ComicInfo Edit", ProcessLogCategory.CONVERT, isHeavy = true),
+    MODEL_DOWNLOAD("MODEL_DOWNLOAD", "Model Download", ProcessLogCategory.ENHANCE, isHeavy = false),
+    FILTER_UPDATE("FILTER_UPDATE", "Filter Update", ProcessLogCategory.SCAN, isHeavy = false),
+    CBZ_DUPLICATE_SCAN("CBZ_DUPLICATE_SCAN", "Duplicate Scan", ProcessLogCategory.SCAN, isHeavy = false),
     ;
 
     companion object {
@@ -35,8 +39,11 @@ enum class ProcessJobType(
 }
 
 enum class ProcessJobStatus(val id: String, val label: String) {
+    PENDING("PENDING", "Pending"),
     QUEUED("QUEUED", "Queued"),
+    WAITING_FOR_RESOURCE("WAITING_FOR_RESOURCE", "Waiting for Resource"),
     RUNNING("RUNNING", "Running"),
+    VERIFYING("VERIFYING", "Verifying"),
     PAUSE_REQUESTED("PAUSE_REQUESTED", "Pausing"),
     PAUSED("PAUSED", "Paused"),
     CANCEL_REQUESTED("CANCEL_REQUESTED", "Cancel Requested"),
@@ -45,13 +52,15 @@ enum class ProcessJobStatus(val id: String, val label: String) {
     COMPLETED_WITH_WARNINGS("COMPLETED_WITH_WARNINGS", "Completed with Warnings"),
     FAILED("FAILED", "Failed"),
     CANCELLED("CANCELLED", "Cancelled"),
+    INTERRUPTED("INTERRUPTED", "Interrupted"),
     NEEDS_ATTENTION("NEEDS_ATTENTION", "Needs Attention"),
     ;
 
     val isActive: Boolean
         get() = when (this) {
-            QUEUED, RUNNING, PAUSE_REQUESTED, PAUSED, CANCEL_REQUESTED, CANCELLING -> true
-            COMPLETED, COMPLETED_WITH_WARNINGS, FAILED, CANCELLED, NEEDS_ATTENTION -> false
+            PENDING, QUEUED, WAITING_FOR_RESOURCE, RUNNING, VERIFYING,
+            PAUSE_REQUESTED, PAUSED, CANCEL_REQUESTED, CANCELLING -> true
+            COMPLETED, COMPLETED_WITH_WARNINGS, FAILED, CANCELLED, INTERRUPTED, NEEDS_ATTENTION -> false
         }
 
     val isFinished: Boolean
@@ -171,7 +180,12 @@ data class ProcessJobRecord(
         }
 
     fun estimatedRemainingMs(nowUtcMs: Long = System.currentTimeMillis()): Long? {
-        if (!status.isActive || status == ProcessJobStatus.QUEUED || status == ProcessJobStatus.PAUSED) {
+        if (!status.isActive ||
+            status == ProcessJobStatus.PENDING ||
+            status == ProcessJobStatus.QUEUED ||
+            status == ProcessJobStatus.WAITING_FOR_RESOURCE ||
+            status == ProcessJobStatus.PAUSED
+        ) {
             return null
         }
         val start = startedAtUtcMs
@@ -302,6 +316,12 @@ data class ProcessCenterNotificationSummary(
     val completedItems: Int,
     val totalItems: Int,
     val progressPercent: Int?,
+    val primaryStage: String = "",
+    val primaryStatus: ProcessJobStatus = ProcessJobStatus.RUNNING,
+    val runningCount: Int = 0,
+    val queuedCount: Int = 0,
+    val currentFile: String = "",
+    val primaryJobType: ProcessJobType = ProcessJobType.SCAN,
 )
 
 data class ProcessCenterUiState(
@@ -321,27 +341,49 @@ data class ProcessCenterUiState(
     val unreadErrorCount: Int = 0,
     val lastCompletedBannerJobName: String = "",
     val feedbackMessage: String = "",
+    val activeLocks: List<JobResourceLock> = emptyList(),
+    val retryableJobIds: Set<String> = emptySet(),
+    val jobPriorities: Map<String, JobPriority> = emptyMap(),
+    val schedulerPolicy: JobConcurrencyPolicy = JobConcurrencyPolicy(),
 ) {
     val activeJobs: List<ProcessJobRecord>
-        get() = jobs.filter { it.status.isActive || it.status == ProcessJobStatus.NEEDS_ATTENTION }
-            .sortedWith(
-                compareByDescending<ProcessJobRecord> { it.status == ProcessJobStatus.RUNNING }
-                    .thenByDescending { it.status == ProcessJobStatus.NEEDS_ATTENTION }
-                    .thenByDescending { it.createdAtUtcMs },
-            )
+        get() = jobs.filter {
+            it.status.isActive ||
+                it.status == ProcessJobStatus.NEEDS_ATTENTION ||
+                it.status == ProcessJobStatus.INTERRUPTED
+        }.sortedWith(
+            compareByDescending<ProcessJobRecord> {
+                it.status == ProcessJobStatus.RUNNING || it.status == ProcessJobStatus.VERIFYING
+            }.thenByDescending {
+                it.status == ProcessJobStatus.NEEDS_ATTENTION || it.status == ProcessJobStatus.INTERRUPTED
+            }.thenByDescending { jobPriorities[it.jobId]?.weight ?: 50 }
+                .thenByDescending { it.createdAtUtcMs },
+        )
 
     val runningJobs: List<ProcessJobRecord>
-        get() = activeJobs.filter { it.status != ProcessJobStatus.QUEUED }
+        get() = activeJobs.filter {
+            it.status != ProcessJobStatus.PENDING &&
+                it.status != ProcessJobStatus.QUEUED &&
+                it.status != ProcessJobStatus.WAITING_FOR_RESOURCE
+        }
 
     val queuedJobs: List<ProcessJobRecord>
-        get() = jobs.filter { it.status == ProcessJobStatus.QUEUED }
-            .sortedBy { it.createdAtUtcMs }
+        get() = jobs.filter {
+            it.status == ProcessJobStatus.PENDING ||
+                it.status == ProcessJobStatus.QUEUED ||
+                it.status == ProcessJobStatus.WAITING_FOR_RESOURCE
+        }.sortedWith(
+            compareByDescending<ProcessJobRecord> { jobPriorities[it.jobId]?.weight ?: 50 }
+                .thenBy { it.createdAtUtcMs },
+        )
 
     val runningOrQueuedCount: Int
         get() = jobs.count { it.status.isActive }
 
     val needsAttentionCount: Int
-        get() = jobs.count { it.status == ProcessJobStatus.NEEDS_ATTENTION }
+        get() = jobs.count {
+            it.status == ProcessJobStatus.NEEDS_ATTENTION || it.status == ProcessJobStatus.INTERRUPTED
+        }
 
     val completedCount: Int
         get() = jobs.count {
@@ -350,13 +392,19 @@ data class ProcessCenterUiState(
 
     val historyJobs: List<ProcessJobRecord>
         get() = jobs.filter {
-            it.status.isFinished || it.status == ProcessJobStatus.NEEDS_ATTENTION
+            it.status.isFinished ||
+                it.status == ProcessJobStatus.NEEDS_ATTENTION ||
+                it.status == ProcessJobStatus.INTERRUPTED
         }.sortedByDescending { if (it.completedAtUtcMs > 0L) it.completedAtUtcMs else it.updatedAtUtcMs }
 
     val primaryActiveJob: ProcessJobRecord?
-        get() = activeJobs.firstOrNull { it.status == ProcessJobStatus.RUNNING }
-            ?: activeJobs.firstOrNull { it.status.isActive }
+        get() = activeJobs.firstOrNull {
+            it.status == ProcessJobStatus.RUNNING || it.status == ProcessJobStatus.VERIFYING
+        } ?: activeJobs.firstOrNull { it.status.isActive }
             ?: activeJobs.firstOrNull()
+
+    fun locksForJob(jobId: String): List<JobResourceLock> =
+        activeLocks.filter { it.ownerJobId == jobId }
 
     val overallProgressFraction: Float?
         get() {

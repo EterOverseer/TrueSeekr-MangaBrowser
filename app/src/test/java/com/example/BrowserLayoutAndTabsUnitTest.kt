@@ -259,10 +259,11 @@ class BrowserLayoutAndTabsUnitTest {
         assertEquals(3, ungrouped.tabs.size)
         assertTrue(ungrouped.tabs.all { it.groupId == null })
 
-        // Close group deletes only grouped tabs and keeps standalone tab2
+        // Close group removes only the group entity and keeps all member tabs ungrouped
         val (afterClose, closedIds) = TabGroupManager.closeGroup(draggedOut, 100L)
-        assertEquals(listOf(1L, 3L), closedIds.sorted())
-        assertEquals(listOf(2L), afterClose.tabs.map { it.id })
+        assertTrue(closedIds.isEmpty())
+        assertEquals(listOf(1L, 2L, 3L), afterClose.tabs.map { it.id }.sorted())
+        assertTrue(afterClose.tabs.all { it.groupId == null })
         assertTrue(afterClose.groups.isEmpty())
 
         // Normalize automatically prunes empty groups (e.g., if last member closed)

@@ -68,6 +68,20 @@ class AdFilterController private constructor(
     private val _dirtyCount = MutableStateFlow(0L)
     val dirtyCount: StateFlow<Long> = _dirtyCount.asStateFlow()
 
+    val blockingLog = BlockingLogBuffer(maxEntries = 150)
+
+    @Volatile
+    var protectionMode: AdBlockProtectionMode = AdBlockProtectionMode.AGGRESSIVE
+
+    @Volatile
+    var cosmeticFilteringEnabled: Boolean = true
+
+    @Volatile
+    var trackingProtectionEnabled: Boolean = true
+
+    @Volatile
+    var lastAutoUpdateCheckMs: Long = 0L
+
     private val filtersObserver = Observer<LinkedHashMap<String, Filter>> { map ->
         publishFilterMap(map)
     }
@@ -168,6 +182,12 @@ class AdFilterController private constructor(
         if (!fallbackEngine.isEnabledForSite(pageUrl)) return null
 
         if (fallbackEngine.isBlockedByCustomRule(pageUrl, requestUrl)) {
+            blockingLog.record(
+                rawUrl = requestUrl,
+                category = "Custom Rule",
+                reason = "Blocked by per-site rule",
+                mode = protectionMode,
+            )
             return WebResourceResponse(
                 "text/plain",
                 "utf-8",
@@ -183,6 +203,12 @@ class AdFilterController private constructor(
                 filter.shouldIntercept(requestUrl, pageUrl.orEmpty(), ResourceType.UNKNOWN)
             }
             if (result.shouldBlock) {
+                blockingLog.record(
+                    rawUrl = requestUrl,
+                    category = "Filter List",
+                    reason = "Matched active filter list",
+                    mode = protectionMode,
+                )
                 return result.resourceResponse ?: WebResourceResponse(
                     "text/plain",
                     "utf-8",
@@ -192,7 +218,13 @@ class AdFilterController private constructor(
             return null
         }
 
-        if (fallbackEngine.shouldBlockRequest(pageUrl, requestUrl, request.isForMainFrame)) {
+        if (trackingProtectionEnabled && fallbackEngine.shouldBlockRequest(pageUrl, requestUrl, request.isForMainFrame)) {
+            blockingLog.record(
+                rawUrl = requestUrl,
+                category = "Hosts/Tracker",
+                reason = "Matched built-in blocklist",
+                mode = protectionMode,
+            )
             return WebResourceResponse(
                 "text/plain",
                 "utf-8",
@@ -225,6 +257,7 @@ class AdFilterController private constructor(
     }
 
     fun performScript(view: WebView?, pageUrl: String?, fallbackEngine: AdBlockEngine) {
+        if (!cosmeticFilteringEnabled) return
         if (view == null || pageUrl.isNullOrBlank()) return
         if (!UrlUtils.isHttpOrHttps(pageUrl)) return
         if (!fallbackEngine.isEnabledForSite(pageUrl)) return
@@ -257,6 +290,51 @@ class AdFilterController private constructor(
                 }
             }
         }
+    }
+
+    /**
+     * Triggers a filter update tracked inside GlobalProcessCenter while keeping last-known-good
+     * downloaded filters intact if offline or download fails.
+     */
+    suspend fun updateAllFiltersWithProcessCenter(
+        processCenter: com.example.process.GlobalProcessCenter?,
+        reasonLabel: String = "Manual filter update",
+    ) {
+        val count = uiState.value.filters.size.coerceAtLeast(DEFAULT_FILTERS.size)
+        val pcJob = processCenter?.startJobOrNull(
+            com.example.process.JobSubmissionRequest(
+                type = com.example.process.ProcessJobType.FILTER_UPDATE,
+                displayName = reasonLabel,
+                sourceLocation = "Filter Lists",
+                destinationLocation = "Local Filter Cache",
+                totalItems = count,
+                supportsPause = false,
+                isDestructive = false,
+                dedupeKey = "adfilter_update_all",
+                resourceKeys = setOf("adfilter_cache"),
+                lockMode = com.example.process.JobLockMode.WRITE,
+                priority = com.example.process.JobPriority.LOW,
+            ),
+        )
+        updateAllFilters()
+        lastAutoUpdateCheckMs = System.currentTimeMillis()
+        pcJob?.let {
+            processCenter.completeJob(
+                jobId = it.jobId,
+                finalStatus = com.example.process.ProcessJobStatus.COMPLETED,
+                completedItems = count,
+                totalItems = count,
+                summaryMessage = "Triggered update for $count filter list(s) (keeps last-known-good on error)",
+            )
+        }
+    }
+
+    fun isAutoUpdateDue(frequency: FilterUpdateFrequency, nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (frequency == FilterUpdateFrequency.MANUAL) return false
+        val latestListUpdate = uiState.value.filters.maxOfOrNull { it.updateTimeMs } ?: 0L
+        val baseline = maxOf(latestListUpdate, lastAutoUpdateCheckMs)
+        if (baseline <= 0L) return true
+        return (nowMs - baseline) >= frequency.intervalMs
     }
 
     fun downloadFilter(filterId: String) {

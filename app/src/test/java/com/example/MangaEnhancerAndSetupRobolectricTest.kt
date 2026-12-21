@@ -394,7 +394,7 @@ class MangaEnhancerAndSetupRobolectricTest {
                 settings = com.example.data.backup.BackupSettingsRecord.fromSettings(state),
             ),
         )
-        assertEquals(6, com.example.data.backup.BrowserBackupSnapshot.CURRENT_VERSION)
+        assertEquals(7, com.example.data.backup.BrowserBackupSnapshot.CURRENT_VERSION)
         val parsed = com.example.data.backup.BrowserDataBackupCodec.decode(encoded)
         assertTrue(parsed is com.example.data.backup.BackupParseResult.Success)
         val restoredSettings = (parsed as com.example.data.backup.BackupParseResult.Success).snapshot.settings!!.applyOnto(com.example.data.prefs.BrowserSettingsState())

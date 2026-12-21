@@ -52,11 +52,17 @@ data class JobSubmissionRequest(
     val resourceKeys: Set<String> = emptySet(),
     val retryPayloadJson: String = "",
     val isExclusiveDatabaseJob: Boolean = false,
+    val lockMode: JobLockMode = JobLockMode.WRITE,
+    val priority: JobPriority? = null,
+    val allowQueueing: Boolean = false,
+    val onRetryRequested: (() -> Unit)? = null,
+    val onDispatched: (suspend (ProcessJobRecord) -> Unit)? = null,
     val onCancelRequested: (() -> Unit)? = null,
 )
 
 sealed interface JobSubmissionResult {
     data class Accepted(val job: ProcessJobRecord) : JobSubmissionResult
+    data class Queued(val job: ProcessJobRecord, val reason: String) : JobSubmissionResult
     data class DuplicateBlocked(val existingJobId: String, val reason: String) : JobSubmissionResult
     data class ResourceConflict(val conflictingResources: Set<String>, val reason: String) : JobSubmissionResult
     data class ConcurrencyLimitReached(val activeCount: Int, val reason: String) : JobSubmissionResult
@@ -84,8 +90,11 @@ class GlobalProcessCenter(
     val uiState: StateFlow<ProcessCenterUiState> = _uiState.asStateFlow()
 
     private val mutex = Mutex()
-    private val resourceLocks = ConcurrentHashMap<String, String>() // resourceKey -> jobId
+    val lockManager = JobResourceLockManager()
     private val cancelCallbacks = ConcurrentHashMap<String, () -> Unit>()
+    private val retryCallbacks = ConcurrentHashMap<String, () -> Unit>()
+    private val queuedSubmissions = ConcurrentHashMap<String, JobSubmissionRequest>()
+    private val jobPrioritiesMap = ConcurrentHashMap<String, JobPriority>()
     private val cancelFlags = ConcurrentHashMap<String, AtomicBoolean>()
     private val pauseFlags = ConcurrentHashMap<String, AtomicBoolean>()
     private val recoveryDone = AtomicBoolean(false)
@@ -96,13 +105,31 @@ class GlobalProcessCenter(
     @Volatile
     private var logRetentionDays: Int = 90
 
+    @Volatile
+    private var schedulerPolicy: JobConcurrencyPolicy = JobConcurrencyPolicy(
+        maxLargeArchiveJobs = maxConcurrentHeavyJobs.coerceAtLeast(1),
+    )
+
+    @Volatile
+    private var notificationsEnabled: Boolean = true
+
     fun applyPreferences(
         autoCollapseOnComplete: Boolean,
         logRetentionDays: Int,
+        policy: JobConcurrencyPolicy? = null,
+        notificationsEnabled: Boolean = this.notificationsEnabled,
     ) {
         this.autoCollapseOnComplete = autoCollapseOnComplete
         this.logRetentionDays = logRetentionDays.coerceIn(7, 365)
+        this.notificationsEnabled = notificationsEnabled
+        if (policy != null) {
+            this.schedulerPolicy = policy.normalized()
+            _uiState.update { it.copy(schedulerPolicy = this.schedulerPolicy) }
+        }
     }
+
+    fun currentPolicy(): JobConcurrencyPolicy = schedulerPolicy
+    fun areNotificationsEnabled(): Boolean = notificationsEnabled
 
     /**
      * Loads persisted jobs/logs and safely marks any unfinished jobs left behind by an
@@ -111,9 +138,15 @@ class GlobalProcessCenter(
     suspend fun initializeAndRecoverOnStartup() {
         if (!recoveryDone.compareAndSet(false, true)) return
         val now = clockUtcMs()
+        // Clear any stale locks from a previous process crash
+        lockManager.clearAll()
         val unfinished = runCatching { store.getUnfinishedJobsOnce() }.getOrDefault(emptyList())
         for (entity in unfinished) {
-            val recoveredStatus = ProcessJobStatus.NEEDS_ATTENTION
+            val recoveredStatus = if (entity.isDestructive) {
+                ProcessJobStatus.NEEDS_ATTENTION
+            } else {
+                ProcessJobStatus.INTERRUPTED
+            }
             val note = if (entity.isDestructive) {
                 "Interrupted before completion. Please verify files before retrying."
             } else {
@@ -121,7 +154,7 @@ class GlobalProcessCenter(
             }
             val updated = entity.copy(
                 status = recoveredStatus.id,
-                currentStage = "Needs Attention",
+                currentStage = recoveredStatus.label,
                 errorMessage = if (entity.errorMessage.isBlank()) note else entity.errorMessage,
                 updatedAtUtcMs = now,
                 cancelRequested = false,
@@ -152,83 +185,177 @@ class GlobalProcessCenter(
     suspend fun refreshSnapshotFromStore() {
         val jobs = runCatching { store.getAllJobsOnce().map(ProcessJobRecord::fromEntity) }.getOrDefault(emptyList())
         val logs = runCatching { store.getRecentLogsOnce(1000).map(ProcessActivityLogRecord::fromEntity) }.getOrDefault(emptyList())
+        val activeIds = jobs.filter { it.status.isActive }.map { it.jobId }.toSet()
+        lockManager.pruneStaleLocks(activeIds)
         _uiState.update { state ->
             state.copy(
                 jobs = jobs,
                 logs = logs,
+                activeLocks = lockManager.allLocks(),
+                retryableJobIds = retryCallbacks.keys.toSet(),
+                jobPriorities = jobPrioritiesMap.toMap(),
+                schedulerPolicy = schedulerPolicy,
             )
         }
         emitNotificationSummary()
     }
 
     /**
-     * Submits a new job synchronously into Room + UI state, enforcing deduplication,
-     * resource-level locking, and concurrency caps.
+     * Submits a new job into the centralized Global Job Scheduler (Room + UI state),
+     * enforcing deduplication, hierarchical read/write resource locking, exclusive
+     * database locking, priority ordering, and per-category concurrency caps.
+     *
+     * When [JobSubmissionRequest.allowQueueing] is true, over-capacity or conflicting
+     * jobs are placed in QUEUED / WAITING_FOR_RESOURCE and dispatched automatically
+     * once locks and concurrency slots become available.
      */
     suspend fun submitJob(request: JobSubmissionRequest): JobSubmissionResult = mutex.withLock {
         val currentJobs = _uiState.value.jobs
         val activeJobs = currentJobs.filter { it.status.isActive }
-
-        // 1. Exclusive DB lock (Backup Import)
-        val hasExclusiveRunning = activeJobs.any { it.type == ProcessJobType.IMPORT }
-        if (hasExclusiveRunning) {
-            return@withLock JobSubmissionResult.ConcurrencyLimitReached(
-                activeCount = activeJobs.size,
-                reason = "Wait for Backup Import to finish before starting another job.",
-            )
+        val runningJobs = activeJobs.filter {
+            it.status != ProcessJobStatus.PENDING &&
+                it.status != ProcessJobStatus.QUEUED &&
+                it.status != ProcessJobStatus.WAITING_FOR_RESOURCE
         }
-        if (request.isExclusiveDatabaseJob && activeJobs.isNotEmpty()) {
-            return@withLock JobSubmissionResult.ConcurrencyLimitReached(
-                activeCount = activeJobs.size,
-                reason = "Cannot restore backup while other background jobs are active.",
-            )
-        }
+        val activeIds = runningJobs.map { it.jobId }.toSet()
+        lockManager.pruneStaleLocks(activeIds)
 
-        // 2. Deduplication guard (prevents double-tap duplicate jobs)
+        val priority = request.priority ?: JobPriorityManager.defaultPriorityFor(request.type, schedulerPolicy)
+
+        // 1. Deduplication guard (prevents accidental duplicate jobs across active + queued)
         val normalizedDedupe = request.dedupeKey.trim()
         if (normalizedDedupe.isNotEmpty()) {
             val duplicate = activeJobs.firstOrNull { it.dedupeKey == normalizedDedupe }
             if (duplicate != null) {
                 return@withLock JobSubmissionResult.DuplicateBlocked(
                     existingJobId = duplicate.jobId,
-                    reason = "${duplicate.displayName} is already running.",
+                    reason = "${duplicate.displayName} is already active (${duplicate.status.label}).",
                 )
             }
         }
 
-        // 3. File/resource locking (prevents conflicting edits on same files/folders)
-        val cleanResources = request.resourceKeys
-            .map { it.trim().lowercase() }
+        // 2. Determine whether job can start immediately or must queue / wait for resource
+        val exclusiveBlocker = when {
+            runningJobs.any { it.type == ProcessJobType.IMPORT } ->
+                "Wait for Backup Import to finish before starting another job."
+            request.isExclusiveDatabaseJob && runningJobs.isNotEmpty() ->
+                "Cannot restore backup while other background jobs are active."
+            else -> null
+        }
+
+        val normalizedResources = request.resourceKeys
+            .map { lockManager.normalizeKey(it) }
             .filter { it.isNotEmpty() }
             .toSet()
-        if (cleanResources.isNotEmpty()) {
-            val conflicts = cleanResources.filter { key ->
-                val holder = resourceLocks[key]
-                holder != null && activeJobs.any { it.jobId == holder }
-            }.toSet()
-            if (conflicts.isNotEmpty()) {
-                return@withLock JobSubmissionResult.ResourceConflict(
-                    conflictingResources = conflicts,
-                    reason = "Some selected files are already being modified by another job.",
-                )
-            }
+
+        val tempJobId = "job_${clockUtcMs()}_${UUID.randomUUID().toString().take(8)}"
+        val lockCheck = if (normalizedResources.isNotEmpty()) {
+            lockManager.checkConflicts(
+                jobId = tempJobId,
+                resources = normalizedResources,
+                mode = request.lockMode,
+                activeJobIds = activeIds,
+            )
+        } else {
+            LockAcquisitionResult(acquired = true)
         }
 
-        // 4. Concurrency limit for heavy jobs
-        if (request.type.isHeavy) {
-            val activeHeavyCount = activeJobs.count { it.type.isHeavy }
-            if (activeHeavyCount >= maxConcurrentHeavyJobs) {
-                return@withLock JobSubmissionResult.ConcurrencyLimitReached(
-                    activeCount = activeHeavyCount,
-                    reason = "Maximum concurrent jobs ($maxConcurrentHeavyJobs) reached. Wait for a job to finish.",
+        val categoryLimit = schedulerPolicy.limitFor(request.type)
+        val activeSameCategory = runningJobs.count { it.type == request.type }
+        val activeHeavyCount = runningJobs.count { it.type.isHeavy }
+        val concurrencyBlocker = when {
+            exclusiveBlocker != null -> exclusiveBlocker
+            activeSameCategory >= categoryLimit ->
+                "Maximum concurrent ${request.type.label} jobs ($categoryLimit) reached."
+            request.type.isHeavy && activeHeavyCount >= maxConcurrentHeavyJobs ->
+                "Maximum concurrent jobs ($maxConcurrentHeavyJobs) reached. Wait for a job to finish."
+            else -> null
+        }
+
+        val canRunNow = concurrencyBlocker == null && lockCheck.acquired
+
+        if (!canRunNow) {
+            if (!request.allowQueueing) {
+                return@withLock when {
+                    exclusiveBlocker != null ->
+                        JobSubmissionResult.ConcurrencyLimitReached(runningJobs.size, exclusiveBlocker)
+                    !lockCheck.acquired ->
+                        JobSubmissionResult.ResourceConflict(
+                            conflictingResources = lockCheck.conflictingResources,
+                            reason = "Some selected files or folders are locked by another active job.",
+                        )
+                    else ->
+                        JobSubmissionResult.ConcurrencyLimitReached(
+                            activeCount = activeHeavyCount.coerceAtLeast(activeSameCategory),
+                            reason = concurrencyBlocker ?: "Concurrency limit reached.",
+                        )
+                }
+            }
+
+            // Enqueue in the centralized scheduler queue
+            val now = clockUtcMs()
+            val queuedStatus = if (!lockCheck.acquired) {
+                ProcessJobStatus.WAITING_FOR_RESOURCE
+            } else {
+                ProcessJobStatus.QUEUED
+            }
+            val waitReason = when {
+                !lockCheck.acquired -> "Waiting for resource lock (${lockCheck.conflictingResources.size} conflict)"
+                else -> concurrencyBlocker ?: "Queued"
+            }
+            val queuedRecord = ProcessJobRecord(
+                jobId = tempJobId,
+                type = request.type,
+                displayName = request.displayName.trim().ifBlank { request.type.label },
+                description = request.description,
+                sourceLocation = request.sourceLocation,
+                destinationLocation = request.destinationLocation,
+                createdAtUtcMs = now,
+                startedAtUtcMs = 0L,
+                updatedAtUtcMs = now,
+                status = queuedStatus,
+                currentStage = waitReason,
+                progressPercent = if (request.totalItems > 0) 0 else null,
+                completedItems = 0,
+                totalItems = request.totalItems.coerceAtLeast(0),
+                supportsPause = request.supportsPause,
+                isDestructive = request.isDestructive,
+                retryPayloadJson = request.retryPayloadJson,
+                dedupeKey = normalizedDedupe,
+            )
+            queuedSubmissions[tempJobId] = request
+            jobPrioritiesMap[tempJobId] = priority
+            cancelFlags[tempJobId] = AtomicBoolean(false)
+            pauseFlags[tempJobId] = AtomicBoolean(false)
+            request.onCancelRequested?.let { cb -> cancelCallbacks[tempJobId] = cb }
+            request.onRetryRequested?.let { cb -> retryCallbacks[tempJobId] = cb }
+            runCatching { store.upsertJob(queuedRecord.toEntity()) }
+            _uiState.update { state ->
+                state.copy(
+                    jobs = listOf(queuedRecord) + state.jobs.filterNot { it.jobId == tempJobId },
+                    isHidden = false,
+                    activeLocks = lockManager.allLocks(),
+                    retryableJobIds = retryCallbacks.keys.toSet(),
+                    jobPriorities = jobPrioritiesMap.toMap(),
                 )
             }
+            emitNotificationSummary()
+            logEventInternal(
+                jobId = tempJobId,
+                type = request.type,
+                severity = ProcessLogSeverity.INFO,
+                sourceRef = request.sourceLocation,
+                destinationRef = request.destinationLocation,
+                description = "Queued: ${queuedRecord.displayName} ($waitReason)",
+                result = queuedStatus.label,
+                technicalDetails = "priority=${priority.label}, lockMode=${request.lockMode.label}",
+            )
+            return@withLock JobSubmissionResult.Queued(queuedRecord, waitReason)
         }
 
         val now = clockUtcMs()
-        val jobId = "job_${now}_${UUID.randomUUID().toString().take(8)}"
         val record = ProcessJobRecord(
-            jobId = jobId,
+            jobId = tempJobId,
             type = request.type,
             displayName = request.displayName.trim().ifBlank { request.type.label },
             description = request.description,
@@ -248,21 +375,34 @@ class GlobalProcessCenter(
             dedupeKey = normalizedDedupe,
         )
 
-        cleanResources.forEach { key -> resourceLocks[key] = jobId }
-        cancelFlags[jobId] = AtomicBoolean(false)
-        pauseFlags[jobId] = AtomicBoolean(false)
-        request.onCancelRequested?.let { cb -> cancelCallbacks[jobId] = cb }
+        if (normalizedResources.isNotEmpty()) {
+            lockManager.tryAcquire(
+                jobId = tempJobId,
+                resources = normalizedResources,
+                mode = request.lockMode,
+                activeJobIds = activeIds + tempJobId,
+                nowUtcMs = now,
+            )
+        }
+        jobPrioritiesMap[tempJobId] = priority
+        cancelFlags[tempJobId] = AtomicBoolean(false)
+        pauseFlags[tempJobId] = AtomicBoolean(false)
+        request.onCancelRequested?.let { cb -> cancelCallbacks[tempJobId] = cb }
+        request.onRetryRequested?.let { cb -> retryCallbacks[tempJobId] = cb }
 
         runCatching { store.upsertJob(record.toEntity()) }
         _uiState.update { state ->
             state.copy(
-                jobs = listOf(record) + state.jobs.filterNot { it.jobId == jobId },
+                jobs = listOf(record) + state.jobs.filterNot { it.jobId == tempJobId },
                 isHidden = false,
+                activeLocks = lockManager.allLocks(),
+                retryableJobIds = retryCallbacks.keys.toSet(),
+                jobPriorities = jobPrioritiesMap.toMap(),
             )
         }
         emitNotificationSummary()
         logEventInternal(
-            jobId = jobId,
+            jobId = tempJobId,
             type = request.type,
             severity = ProcessLogSeverity.INFO,
             sourceRef = request.sourceLocation,
@@ -272,7 +412,8 @@ class GlobalProcessCenter(
             technicalDetails = buildString {
                 if (request.totalItems > 0) append("totalItems=${request.totalItems} ")
                 if (request.supportsPause) append("pausable=true ")
-                if (request.isDestructive) append("destructive=true")
+                if (request.isDestructive) append("destructive=true ")
+                append("priority=${priority.label} lockMode=${request.lockMode.label}")
             }.trim(),
         )
         JobSubmissionResult.Accepted(record)
@@ -280,11 +421,15 @@ class GlobalProcessCenter(
 
     /**
      * Convenience helper for coordinators that should never throw or block if they only
-     * want to report progress into Process Center. Returns null if rejected.
+     * want to report progress into Process Center. Returns null if rejected or queued.
      */
     suspend fun startJobOrNull(request: JobSubmissionRequest): ProcessJobRecord? =
         when (val result = submitJob(request)) {
             is JobSubmissionResult.Accepted -> result.job
+            is JobSubmissionResult.Queued -> {
+                showFeedback(result.reason)
+                null
+            }
             is JobSubmissionResult.DuplicateBlocked -> {
                 showFeedback(result.reason)
                 null
@@ -298,6 +443,69 @@ class GlobalProcessCenter(
                 null
             }
         }
+
+    /**
+     * Upgrades or adds resource locks for an already running job (for example when
+     * Quick CBZ Converter transitions from READ-locked scanning to WRITE-locked conversion).
+     */
+    suspend fun acquireAdditionalLocks(
+        jobId: String,
+        resources: Set<String>,
+        mode: JobLockMode,
+    ): LockAcquisitionResult = mutex.withLock {
+        val activeIds = _uiState.value.jobs.filter {
+            it.status.isActive &&
+                it.status != ProcessJobStatus.PENDING &&
+                it.status != ProcessJobStatus.QUEUED &&
+                it.status != ProcessJobStatus.WAITING_FOR_RESOURCE
+        }.map { it.jobId }.toSet()
+        val res = lockManager.upgradeOrAddLocks(
+            jobId = jobId,
+            resources = resources,
+            mode = mode,
+            activeJobIds = activeIds + jobId,
+            nowUtcMs = clockUtcMs(),
+        )
+        if (res.acquired) {
+            _uiState.update { it.copy(activeLocks = lockManager.allLocks()) }
+        }
+        res
+    }
+
+    /**
+     * Transitions a job status safely using [JobStateMachine].
+     */
+    suspend fun transitionJobStatus(
+        jobId: String,
+        targetStatus: ProcessJobStatus,
+        stageLabel: String? = null,
+    ) {
+        updateJob(jobId) { existing ->
+            val next = JobStateMachine.coerceTransition(existing.status, targetStatus)
+            existing.copy(
+                status = next,
+                currentStage = stageLabel ?: existing.currentStage,
+            )
+        }
+    }
+
+    fun registerRetryHandler(jobId: String, handler: () -> Unit) {
+        retryCallbacks[jobId] = handler
+        _uiState.update { it.copy(retryableJobIds = retryCallbacks.keys.toSet()) }
+    }
+
+    fun requestRetry(jobId: String): Boolean {
+        val job = _uiState.value.jobs.firstOrNull { it.jobId == jobId } ?: return false
+        val canRetry = job.status == ProcessJobStatus.FAILED ||
+            job.status == ProcessJobStatus.INTERRUPTED ||
+            job.status == ProcessJobStatus.NEEDS_ATTENTION ||
+            job.status == ProcessJobStatus.CANCELLED
+        if (!canRetry) return false
+        val handler = retryCallbacks[jobId] ?: return false
+        showFeedback("Retrying ${job.displayName}…")
+        handler.invoke()
+        return true
+    }
 
     fun registerCancelCallback(jobId: String, callback: () -> Unit) {
         cancelCallbacks[jobId] = callback
@@ -405,23 +613,35 @@ class GlobalProcessCenter(
     fun requestCancel(jobId: String) {
         val job = _uiState.value.jobs.firstOrNull { it.jobId == jobId } ?: return
         if (!job.status.isActive) return
+        val wasQueuedOnly = job.status == ProcessJobStatus.PENDING ||
+            job.status == ProcessJobStatus.QUEUED ||
+            job.status == ProcessJobStatus.WAITING_FOR_RESOURCE
         cancelFlags.getOrPut(jobId) { AtomicBoolean(false) }.set(true)
         pauseFlags[jobId]?.set(false)
+        queuedSubmissions.remove(jobId)
         cancelCallbacks[jobId]?.invoke()
         scope.launch {
-            updateJob(jobId) {
-                it.copy(
-                    status = ProcessJobStatus.CANCEL_REQUESTED,
-                    currentStage = "Cancelling safely",
-                    cancelRequested = true,
+            if (wasQueuedOnly) {
+                completeJob(
+                    jobId = jobId,
+                    finalStatus = ProcessJobStatus.CANCELLED,
+                    summaryMessage = "Cancelled queued job: ${job.displayName}",
+                )
+            } else {
+                updateJob(jobId) {
+                    it.copy(
+                        status = JobStateMachine.coerceTransition(it.status, ProcessJobStatus.CANCEL_REQUESTED),
+                        currentStage = "Cancelling safely",
+                        cancelRequested = true,
+                    )
+                }
+                logEvent(
+                    jobId = jobId,
+                    severity = ProcessLogSeverity.WARNING,
+                    description = "Cancellation requested: ${job.displayName}",
+                    result = "Cancel Requested",
                 )
             }
-            logEvent(
-                jobId = jobId,
-                severity = ProcessLogSeverity.WARNING,
-                description = "Cancellation requested: ${job.displayName}",
-                result = "Cancel Requested",
-            )
         }
     }
 
@@ -551,6 +771,87 @@ class GlobalProcessCenter(
                 if (finished.errorMessage.isNotBlank()) " | error=${finished.errorMessage}" else "",
         )
         emitNotificationSummary()
+        dispatchEligibleQueuedJobs()
+    }
+
+    /**
+     * Automatically dispatches eligible QUEUED / WAITING_FOR_RESOURCE jobs in priority order
+     * once locks and concurrency capacity are available.
+     */
+    private suspend fun dispatchEligibleQueuedJobs() {
+        val toDispatch = mutableListOf<Pair<ProcessJobRecord, suspend (ProcessJobRecord) -> Unit>>()
+        mutex.withLock {
+            val currentJobs = _uiState.value.jobs
+            val runningJobs = currentJobs.filter {
+                it.status.isActive &&
+                    it.status != ProcessJobStatus.PENDING &&
+                    it.status != ProcessJobStatus.QUEUED &&
+                    it.status != ProcessJobStatus.WAITING_FOR_RESOURCE
+            }.toMutableList()
+            if (runningJobs.any { it.type == ProcessJobType.IMPORT }) return@withLock
+
+            val candidates = currentJobs.filter {
+                it.status == ProcessJobStatus.PENDING ||
+                    it.status == ProcessJobStatus.QUEUED ||
+                    it.status == ProcessJobStatus.WAITING_FOR_RESOURCE
+            }.sortedWith(
+                compareByDescending<ProcessJobRecord> { jobPrioritiesMap[it.jobId]?.weight ?: 50 }
+                    .thenBy { it.createdAtUtcMs },
+            )
+
+            for (candidate in candidates) {
+                val req = queuedSubmissions[candidate.jobId] ?: continue
+                if (req.isExclusiveDatabaseJob && runningJobs.isNotEmpty()) continue
+                val activeIds = runningJobs.map { it.jobId }.toSet()
+                val categoryLimit = schedulerPolicy.limitFor(req.type)
+                val sameCat = runningJobs.count { it.type == req.type }
+                val heavyCount = runningJobs.count { it.type.isHeavy }
+                if (sameCat >= categoryLimit) continue
+                if (req.type.isHeavy && heavyCount >= maxConcurrentHeavyJobs) continue
+
+                val resources = req.resourceKeys.map { lockManager.normalizeKey(it) }.filter { it.isNotEmpty() }.toSet()
+                val lockRes = if (resources.isNotEmpty()) {
+                    lockManager.tryAcquire(
+                        jobId = candidate.jobId,
+                        resources = resources,
+                        mode = req.lockMode,
+                        activeJobIds = activeIds + candidate.jobId,
+                        nowUtcMs = clockUtcMs(),
+                    )
+                } else {
+                    LockAcquisitionResult(acquired = true)
+                }
+                if (!lockRes.acquired) continue
+
+                queuedSubmissions.remove(candidate.jobId)
+                val now = clockUtcMs()
+                val started = candidate.copy(
+                    status = ProcessJobStatus.RUNNING,
+                    startedAtUtcMs = now,
+                    updatedAtUtcMs = now,
+                    currentStage = "Starting",
+                )
+                runCatching { store.upsertJob(started.toEntity()) }
+                runningJobs.add(started)
+                _uiState.update { state ->
+                    state.copy(
+                        jobs = state.jobs.map { if (it.jobId == started.jobId) started else it },
+                        activeLocks = lockManager.allLocks(),
+                    )
+                }
+                req.onDispatched?.let { callback ->
+                    toDispatch.add(started to callback)
+                }
+            }
+        }
+        if (toDispatch.isNotEmpty()) {
+            emitNotificationSummary()
+            toDispatch.forEach { (record, callback) ->
+                scope.launch(Dispatchers.IO) {
+                    callback(record)
+                }
+            }
+        }
     }
 
     suspend fun logEvent(
@@ -805,22 +1106,38 @@ class GlobalProcessCenter(
     }
 
     private fun releaseResourcesForJob(jobId: String) {
-        val toRemove = resourceLocks.entries.filter { it.value == jobId }.map { it.key }
-        toRemove.forEach { resourceLocks.remove(it, jobId) }
+        lockManager.releaseForJob(jobId)
+        queuedSubmissions.remove(jobId)
         cancelCallbacks.remove(jobId)
         cancelFlags.remove(jobId)
         pauseFlags.remove(jobId)
+        _uiState.update {
+            it.copy(
+                activeLocks = lockManager.allLocks(),
+                retryableJobIds = retryCallbacks.keys.toSet(),
+            )
+        }
     }
 
     private fun emitNotificationSummary() {
         val listener = onNotificationSummaryChanged ?: return
         val snapshot = _uiState.value
         val active = snapshot.jobs.filter { it.status.isActive }
+        val running = active.filter {
+            it.status != ProcessJobStatus.PENDING &&
+                it.status != ProcessJobStatus.QUEUED &&
+                it.status != ProcessJobStatus.WAITING_FOR_RESOURCE
+        }
+        val queued = active.filter {
+            it.status == ProcessJobStatus.PENDING ||
+                it.status == ProcessJobStatus.QUEUED ||
+                it.status == ProcessJobStatus.WAITING_FOR_RESOURCE
+        }
         val primary = snapshot.primaryActiveJob
         val overallPct = snapshot.overallProgressFraction?.let { (it * 100f).toInt().coerceIn(0, 100) }
         listener(
             ProcessCenterNotificationSummary(
-                hasActiveJobs = active.isNotEmpty(),
+                hasActiveJobs = notificationsEnabled && active.isNotEmpty(),
                 activeCount = active.size,
                 primaryJobId = primary?.jobId.orEmpty(),
                 primaryTitle = primary?.displayName.orEmpty(),
@@ -828,6 +1145,12 @@ class GlobalProcessCenter(
                 completedItems = primary?.completedItems ?: 0,
                 totalItems = primary?.totalItems ?: 0,
                 progressPercent = if (active.size > 1) overallPct else primary?.progressPercent,
+                primaryStage = primary?.currentStage.orEmpty(),
+                primaryStatus = primary?.status ?: ProcessJobStatus.RUNNING,
+                runningCount = running.size,
+                queuedCount = queued.size,
+                currentFile = primary?.currentFile.orEmpty(),
+                primaryJobType = primary?.type ?: ProcessJobType.SCAN,
             ),
         )
     }

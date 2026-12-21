@@ -1,0 +1,1950 @@
+follow this prompt & set new picture as Main Icon APP & delete old icon app newicon app name "Trueseekr.png" : "# BUG FIX & FEATURE ENHANCEMENT PROMPT
+# TrueSeekr Browser — Tab Management & Re-Fix
+
+## PROJECT CONTEXT
+
+You are modifying the EXISTING Android application named TrueSeekr Browser.
+
+This is an existing application with established architecture, navigation, tab management, Manga Library, Re-Fix, ExcluderManga, Global Process Center, and Backup/Restore systems.
+
+Your task is to fix existing bugs and implement the requested improvements.
+
+**STRICT RULES:**
+
+- Do NOT create a new Android project.
+- Do NOT rebuild existing features from scratch unless technically necessary.
+- Do NOT create duplicate tab-management systems.
+- Do NOT remove existing functionality.
+- Inspect the existing implementation before modifying it.
+- Preserve existing UI design, navigation, and user preferences.
+- All changes must work in the actual application, not just in mock UI.
+
+---
+
+# FEATURE 1 — FIX GROUP CLOSING BEHAVIOR
+
+## Current Problem
+
+When the user closes a Tab Group, the application also closes the tab associated with it.
+
+This is incorrect.
+
+## Required Behavior
+
+When the user closes a Tab Group:
+
+- Close/remove only the selected Tab Group.
+- Do NOT automatically close its tabs.
+- Preserve all tabs that belonged to that group.
+- Move those tabs into the appropriate ungrouped/default tab state.
+- Keep their URLs, navigation history, WebView state where supported, and other tab data.
+- Preserve unrelated Tab Groups.
+- Preserve unrelated tabs.
+
+Closing a group must be a group-management operation, not a tab-closing operation.
+
+## Important
+
+Inspect the existing relationship between:
+
+- Tab Groups.
+- Individual Tabs.
+- Active Tab.
+- Tab Group IDs.
+- Tab persistence.
+- Tab restoration.
+
+Make sure removing a group does not accidentally cascade-delete its tabs through database relationships, state-management logic, or cleanup functions.
+
+If a group is currently empty, closing it should simply remove the group.
+
+Test all relevant cases.
+
+---
+
+# FEATURE 2 — FIX RE-FIX
+
+## Current Problem
+
+Re-Fix does not work correctly even though ExcluderManga contains image files.
+
+The user may have files such as:
+
+- PNG
+- JPG
+- JPEG
+- WEBP
+
+There may also be other supported image formats.
+
+The application currently fails to detect or process some existing files.
+
+## 2.1 Inspect the Existing Implementation
+
+Before modifying code, investigate:
+
+1. Re-Fix scanning logic.
+2. ExcluderManga directory structure.
+3. Recursive directory scanning.
+4. File extension filtering.
+5. MIME type detection.
+6. Image decoder implementation.
+7. CBZ rebuilding implementation.
+8. Chapter-folder detection.
+9. Existing error handling.
+10. Global Process Center integration.
+
+Find the actual root cause.
+
+Do not assume the problem is only an extension-filtering issue.
+
+Check whether files are ignored because of:
+
+- Uppercase extensions.
+- Incorrect MIME types.
+- Missing file extensions.
+- Nested directories.
+- Unsupported decoder formats.
+- SAF URI handling.
+- Permission problems.
+- Incorrect path handling.
+- File-size limitations.
+- Corrupted image detection.
+- Scanner filtering logic.
+
+Fix the root cause rather than adding superficial workarounds.
+
+## 2.2 Supported Image Formats
+
+Implement a robust image-format detection and decoding system.
+
+At minimum, investigate and support:
+
+| Format | Required Handling |
+|---|---|
+| JPG | Support |
+| JPEG | Support |
+| PNG | Support |
+| WEBP | Support |
+| GIF | Investigate static-frame extraction support |
+| BMP | Investigate support |
+| TIFF / TIF | Investigate support |
+| AVIF | Investigate Android decoder compatibility |
+| HEIC / HEIF | Investigate Android decoder compatibility |
+
+Additional formats may be supported if the existing Android libraries or safe dependencies permit them.
+
+Important:
+
+- Do not assume that every format is natively supported by Android.
+- Verify actual decoder compatibility.
+- Use appropriate decoding libraries when necessary.
+- Preserve image orientation.
+- Handle uppercase and lowercase extensions.
+- Do not trust file extensions alone.
+- Use file signatures or decoder inspection where appropriate.
+- Reject unsupported or genuinely corrupted images with clear error messages.
+
+Do not silently ignore files.
+
+Display a useful summary of supported, unsupported, and corrupted files.
+
+## 2.3 Recursive Scanning
+
+Re-Fix must recursively scan ExcluderManga and its subdirectories.
+
+Example:
+
+ExcluderManga/
+- Manga_A/
+  - 001/
+    - 001.png
+    - 002.jpg
+  - 002/
+    - 001.webp
+- Manga_B/
+  - page01.jpg
+  - page02.png
+
+The scanner must discover images regardless of reasonable folder depth.
+
+Avoid scanning the same file more than once.
+
+Use bounded memory and avoid loading every image into RAM during scanning.
+
+## 2.4 Chapter Detection and Rebuilding
+
+Preserve the existing Re-Fix chapter-reconstruction requirements.
+
+If the original archive contains separate chapter folders such as:
+
+- 001
+- 002
+- 003
+
+Re-Fix should reconstruct separate CBZ files for those chapters rather than merging everything into one archive.
+
+If images are directly inside the root folder without chapter subfolders, handle them as one appropriate output unit.
+
+Preserve the correct page order.
+
+Use natural numeric sorting where appropriate.
+
+Examples:
+
+1.jpg
+2.jpg
+10.jpg
+
+Correct order:
+
+1.jpg → 2.jpg → 10.jpg
+
+Do not use simple alphabetical sorting when it produces incorrect page order.
+
+## 2.5 Output Verification
+
+After rebuilding each CBZ:
+
+- Verify archive integrity.
+- Verify image count.
+- Verify page ordering.
+- Verify every page can be decoded.
+- Verify the CBZ can be opened by the existing reader.
+- Preserve relevant metadata when available.
+
+Only mark a rebuilt file as successful after verification.
+
+## 2.6 Original File Safety
+
+Preserve the existing Re-Fix safety behavior:
+
+- Never automatically delete source files after rebuilding.
+- If a rebuilt CBZ passes verification, allow the user to choose whether to delete the original source.
+- If rebuilding fails, preserve the source files.
+- Show a clear red warning for unrecoverable files.
+- Never silently delete files.
+
+## 2.7 Background Processing
+
+Integrate Re-Fix with the existing Global Job Scheduler and Global Process Center.
+
+Do not create another background-processing system.
+
+Scanning and rebuilding must be able to continue in the background when appropriate.
+
+Display scanning and processing progress.
+
+If the existing centralized Job Scheduler is not yet implemented, inspect the current architecture and integrate using the existing job-management mechanism without creating duplicate systems.
+
+---
+
+# FEATURE 3 — TAB DRAG AND DROP
+
+## Current Problem
+
+The user wants to reorder tabs by pressing and holding a tab and dragging it.
+
+Currently, long-press behavior does not provide the expected drag-and-drop experience.
+
+## Required Behavior
+
+When the user presses and holds a tab:
+
+- Enter drag-and-drop mode.
+- Allow the user to move the tab horizontally.
+- Display a clear visual indication that the tab is being dragged.
+- Show the insertion position.
+- Update the tab order when released.
+- Persist the new order.
+
+The interaction should feel natural and responsive.
+
+## Dragging Rules
+
+1. A short tap must continue to activate/select the tab.
+2. A long press must initiate dragging.
+3. Dragging must not accidentally open or close the tab.
+4. Dragging must not accidentally activate unrelated actions.
+5. The active tab must remain correctly identified after reordering.
+6. The WebView associated with each tab must remain attached to the correct tab.
+7. Navigation history and tab state must remain intact.
+8. Tab Groups must retain their correct relationships.
+
+## Group Compatibility
+
+Inspect the existing Tab Group design.
+
+Implement sensible drag behavior consistent with the existing UI.
+
+If tabs are grouped:
+
+- Do not silently destroy group membership.
+- Do not move tabs between groups unexpectedly.
+- Preserve group integrity.
+- Support reordering within a group where appropriate.
+
+If moving a tab between groups is not currently supported, do not invent an incompatible interaction.
+
+The implementation must remain compatible with the existing Tab Group architecture.
+
+## UI Requirements
+
+- Use smooth drag feedback.
+- Prevent accidental clicks during drag.
+- Handle edge scrolling if the tab strip exceeds available width.
+- Support a large number of tabs.
+- Avoid unnecessary layout rebuilding.
+- Keep the existing tab bar design.
+
+---
+
+# FEATURE 4 — RESTORE RECENTLY CLOSED TABS
+
+## Current Behavior
+
+The top-right "+" button is used to create a new tab.
+
+The user wants an additional interaction:
+
+**Long-press the existing "+" button to restore a previously closed tab.**
+
+Do not create a separate restore button.
+
+## Required Interaction
+
+### Short Tap on +
+
+Keep existing behavior:
+
+- Create a new tab.
+
+### Long Press on +
+
+Restore a recently closed tab.
+
+## Recently Closed Tab History
+
+Implement a Recently Closed Tabs history using the existing tab architecture.
+
+Store enough information to restore a tab correctly:
+
+- URL.
+- Page title.
+- Favicon where available.
+- Tab ID or restoration metadata.
+- Previous group relationship where appropriate.
+- Navigation history where supported.
+- Previous tab position.
+- Timestamp of closure.
+
+When restoring:
+
+1. Recreate the tab.
+2. Restore its URL.
+3. Restore its position where possible.
+4. Restore its group relationship only if that group still exists.
+5. Restore navigation history where supported.
+6. Activate the restored tab.
+
+If the previous group no longer exists, restore the tab as an ungrouped tab.
+
+## History Behavior
+
+- Keep a reasonable configurable or internally defined history limit.
+- Remove the oldest entries when the limit is exceeded.
+- Avoid retaining unnecessary large WebView objects.
+- Persist restoration metadata across application restarts where practical.
+- Do not store passwords, authentication secrets, or sensitive session data in recently closed tab history.
+- Handle invalid or inaccessible URLs safely.
+
+If no recently closed tabs exist:
+
+- Show a small, clear message.
+- Do not create an empty or broken tab.
+- Do not crash.
+
+## Long-Press Interaction
+
+The "+" button must distinguish:
+
+- Short tap → New Tab.
+- Long press → Restore Recently Closed Tab.
+
+Avoid triggering both actions from the same gesture.
+
+If multiple recently closed tabs exist, restore the most recently closed tab first.
+
+Consider an optional selection interface for viewing the restoration history, but keep the primary long-press action simple and immediate.
+
+---
+
+# 5. GLOBAL PROCESS CENTER AND BACKGROUND INTEGRATION
+
+All long-running operations introduced or modified in this task must use the existing Global Process Center and background-processing architecture.
+
+Specifically:
+
+- Re-Fix scanning.
+- Re-Fix rebuilding.
+- Other long-running operations discovered during the audit.
+
+Do not create duplicate job systems.
+
+Preserve existing process logs, progress reporting, cancellation behavior, and recovery functionality.
+
+---
+
+# 6. BACKUP / RESTORE INTEGRATION
+
+Every new persistent setting or user preference introduced by these changes must be included in the existing Backup/Restore system.
+
+Examples:
+
+- Tab ordering preferences.
+- Relevant tab-management preferences.
+- Recently closed tab history, if included by the existing backup policy.
+- Re-Fix configuration.
+- Any new supported-format preferences.
+- New feature settings.
+
+Do not export passwords, authentication secrets, or sensitive session data.
+
+Preserve backward compatibility with existing backup files.
+
+Do not replace the existing Backup/Restore implementation.
+
+---
+
+# 7. TESTING REQUIREMENTS
+
+Perform real tests against the existing application.
+
+## Group Closing Tests
+
+- Close a group containing multiple tabs.
+- Verify all tabs remain open.
+- Verify tabs become ungrouped appropriately.
+- Verify unrelated groups remain unchanged.
+- Verify empty-group behavior.
+- Verify persistence after restart.
+
+## Re-Fix Tests
+
+Create test cases containing:
+
+- PNG.
+- JPG.
+- JPEG.
+- WEBP.
+- Uppercase extensions.
+- Mixed image formats.
+- Nested folders.
+- Multiple chapter folders.
+- Numeric page filenames.
+- Unsupported formats.
+- Corrupted images.
+- Empty directories.
+
+Verify:
+
+- Recursive detection.
+- Correct image decoding.
+- Correct chapter separation.
+- Correct page ordering.
+- Valid CBZ generation.
+- Original files remain safe.
+- Failed files are reported correctly.
+
+## Tab Drag Tests
+
+- Short tap selects a tab.
+- Long press starts dragging.
+- Drag changes tab order.
+- Active tab remains correct.
+- Tab Group relationships remain correct.
+- Tab state and navigation history remain intact.
+- Order persists after restart.
+
+## Recently Closed Tab Tests
+
+- Short tap "+" creates a new tab.
+- Long press "+" restores the most recently closed tab.
+- Restored URL is correct.
+- Tab order is restored where possible.
+- Group relationship is handled correctly.
+- Multiple closed tabs restore in the correct order.
+- Empty history is handled safely.
+- Restoration works after application restart.
+
+## Regression Tests
+
+Run:
+
+- Build.
+- Unit tests.
+- Integration tests where available.
+- Lint.
+- Existing project checks.
+
+Do not remove existing tests to obtain a successful result.
+
+---
+
+# 8. IMPLEMENTATION WORKFLOW
+
+Execute in this order:
+
+PHASE 1 — Inspect existing architecture and identify root causes.
+
+PHASE 2 — Fix Group Closing Behavior.
+
+PHASE 3 — Diagnose and Fix Re-Fix.
+
+PHASE 4 — Implement Tab Drag and Drop.
+
+PHASE 5 — Implement Recently Closed Tab Restoration.
+
+PHASE 6 — Integrate persistence, Global Process Center, and Backup/Restore.
+
+PHASE 7 — Run all tests and regression checks.
+
+Do not skip the root-cause investigation.
+
+Do not implement fake or placeholder functionality.
+
+Do not report success merely because the project compiles.
+
+If a feature cannot be completed due to an actual technical limitation, explain the limitation precisely and identify what remains.
+
+Continue autonomously without asking for unnecessary confirmations.
+
+---
+
+# 9. FINAL ACCEPTANCE CRITERIA
+
+The task is complete only when:
+
+1. Closing a Tab Group does not close its tabs.
+2. Re-Fix correctly detects and processes supported image formats.
+3. Re-Fix recursively scans nested directories.
+4. Re-Fix reconstructs chapter folders correctly.
+5. Re-Fix preserves original files until the user explicitly chooses otherwise.
+6. Long-pressing a tab enables drag-and-drop reordering.
+7. Short-tapping a tab still activates it normally.
+8. Short-tapping "+" creates a new tab.
+9. Long-pressing "+" restores the most recently closed tab.
+10. Recently closed tab metadata persists appropriately.
+11. Global Process Center integration remains intact.
+12. Backup/Restore compatibility is preserved.
+13. Existing TrueSeekr Browser functionality continues working.
+
+**FINAL PRIORITY: Fix the actual underlying bugs, preserve user data, and integrate improvements into the existing application architecture. Do not create superficial UI changes that do not work.**" 
+, after finished follow this 2nd prompt : "# MASTER DEVELOPMENT PROMPT
+## TrueSeekr Browser — Advanced Ad & Popup Blocking, Integrated Media Player, and Persistent Navigation Mini Widgets
+
+You are working on the EXISTING TrueSeekr Browser Android application.
+
+Your task is to inspect, improve, and integrate three major feature systems into the existing codebase:
+
+1. Advanced Ad & Popup Blocking System
+2. Browser Integrated Media Player with Background Audio/Video Playback
+3. Persistent Modular Navigation Mini Widget System
+
+This is an existing application enhancement project, NOT a greenfield application.
+
+You MUST inspect the existing source code, architecture, navigation implementation, WebView configuration, media handling, Global Process Center, Custom Design system, Custom Navigation Layout, and Backup/Restore implementation before making changes.
+
+Do not create a separate demo application, disconnected prototype, fake UI, placeholder implementation, or duplicate subsystem.
+
+The final result must be functional, integrated, testable, and maintainable.
+
+---
+
+# PART 1 — NON-NEGOTIABLE DEVELOPMENT RULES
+
+## 1.1 Existing Codebase Preservation
+
+Before modifying anything:
+
+- Inspect the complete existing project structure.
+- Identify the current application architecture and architectural conventions.
+- Locate existing Navigation Bar components and their configuration system.
+- Locate WebView initialization and WebChromeClient/WebViewClient implementations.
+- Locate existing tab management and tab lifecycle handling.
+- Locate existing media handling and Android lifecycle integration.
+- Locate Global Process Center and its job management infrastructure.
+- Locate Custom Navigation Layout and its gesture handling.
+- Locate existing Settings and Backup/Restore architecture.
+
+Reuse existing components and infrastructure wherever possible.
+
+Do not:
+- Replace existing systems unnecessarily.
+- Create a second Global Process Center.
+- Create a second Backup/Restore system.
+- Create another independent Navigation Bar.
+- Break existing tab management.
+- Introduce duplicate settings or conflicting configuration sources.
+- Claim a feature works when only its UI exists.
+
+Maintain compatibility with existing functionality.
+
+## 1.2 Implementation Discipline
+
+Work autonomously through all implementation phases.
+
+Do not stop to request approval for ordinary implementation decisions.
+
+Stop and request clarification only when:
+- An important product decision cannot reasonably be inferred.
+- A required external credential or permission is unavailable.
+- An irreversible operation requires explicit user approval.
+- An existing architectural limitation prevents safe implementation.
+
+Do not repeatedly provide progress-only messages.
+
+At each stage, report actual changes, test results, and unresolved issues.
+
+## 1.3 Backup/Restore Requirements
+
+Every new persistent setting, preference, layout, configuration, filter-list metadata, and relevant user-defined rule must integrate into the existing Backup/Restore system.
+
+Requirements:
+- Preserve backward compatibility with older backups.
+- Restore defaults for missing fields.
+- Validate imported configurations.
+- Avoid overwriting unrelated existing settings.
+- Include Navigation Widget configuration and gesture assignments.
+- Include Ad Blocking preferences, enabled lists, update frequency, and site exceptions.
+- Include Media Player preferences and user-defined behavior.
+- Do not export passwords, authentication tokens, cookies, session secrets, or private credentials.
+
+Large filter-list binaries and downloaded media must not automatically be embedded in JSON backups.
+
+Instead, back up the required identifiers, versions, configuration metadata, and download/recovery information.
+
+---
+
+# PART 2 — ADVANCED AD & POPUP BLOCKING SYSTEM
+
+## 2.1 Main Objective
+
+The current problem is unwanted popups, redirects, advertising tabs, and intrusive website behavior.
+
+Build a stronger multi-layer blocking system rather than relying only on WebView popup settings.
+
+The blocking system must apply globally to all websites by default.
+
+The user must be able to adjust blocking strength and filter update frequency.
+
+Default blocking level: AGGRESSIVE.
+
+Available modes:
+
+### Balanced
+- Block obvious malicious or unwanted popups.
+- Block common advertising and tracking requests.
+- Preserve website compatibility.
+- Minimize false positives.
+
+### Aggressive (Default)
+- Strong popup and redirect protection.
+- Strong advertising and tracking protection.
+- Block common intrusive scripts and third-party advertising resources.
+- Apply appropriate cosmetic filtering.
+- Preserve legitimate user-initiated navigation and downloads.
+
+### Maximum
+- Apply the strongest available filtering.
+- Use stricter redirect and popup heuristics.
+- Block more aggressive advertising and tracking patterns.
+- Clearly communicate that some websites may malfunction.
+- Provide a quick way to temporarily allow a blocked action.
+
+Never claim that any mode guarantees 100% blocking.
+
+## 2.2 Multi-Layer Blocking Architecture
+
+Implement the following layers.
+
+### Layer A — Network Request Filtering
+
+Investigate and implement a maintained filtering engine compatible with Android WebView.
+
+Evaluate:
+- EasyList
+- EasyPrivacy
+- AdGuard Base Filter
+- AdGuard Tracking Protection Filter
+
+Use only compatible rules and syntax supported by the actual selected filtering engine.
+
+Do not claim full uBlock Origin compatibility unless the implementation genuinely supports it.
+
+The engine should:
+- Match request URLs against filter rules.
+- Identify advertising, tracking, analytics, and unwanted resources.
+- Support domain-based blocking.
+- Support third-party request classification where available.
+- Support exception rules.
+- Support document-specific exclusions where technically supported.
+- Cache compiled rules for performance.
+- Avoid repeatedly parsing the entire filter list for every request.
+
+Investigate the practical coverage and limitations of Android WebView APIs.
+
+In particular:
+- WebViewClient.shouldInterceptRequest()
+- Redirect behavior
+- Subresource requests
+- Main-frame requests
+- Service Worker requests
+- WebSocket limitations
+- JavaScript-generated requests
+- Cross-origin restrictions
+
+Do not assume shouldInterceptRequest() can intercept every network operation or every redirect.
+
+Document any uncovered request categories.
+
+Do not introduce a VPNService-based DNS filter without explicit user consent.
+
+### Layer B — Popup and Redirect Protection
+
+This is the highest-priority area because unwanted popup behavior is the user's immediate problem.
+
+Inspect and improve:
+- WebChromeClient.onCreateWindow()
+- JavaScript window.open()
+- target="_blank"
+- Multiple-window behavior
+- Automatic popup tabs
+- Pop-under behavior
+- Click-triggered advertising windows
+- Unexpected redirect chains
+- JavaScript location changes
+- Unwanted external application launches
+- Malicious or deceptive navigation attempts
+
+Implement a centralized PopupController.
+
+The controller should distinguish:
+
+1. Legitimate user-initiated new windows.
+2. Expected links opened in a new tab.
+3. Automatic advertising popups.
+4. Suspicious redirect chains.
+5. External application launch attempts.
+
+Apply gesture and navigation heuristics when available.
+
+Never indiscriminately block all new-window requests.
+
+Preserve:
+- User-initiated external links.
+- Legitimate downloads.
+- Login flows.
+- Payment redirects.
+- Authentication callbacks.
+- Legitimate web application navigation.
+
+Provide a temporary allow action when a legitimate popup is incorrectly blocked.
+
+### Layer C — Cosmetic Filtering
+
+Where technically feasible, hide remaining advertising elements using carefully controlled CSS/DOM filtering.
+
+Requirements:
+- Use compatible cosmetic filter rules.
+- Avoid excessive JavaScript injection.
+- Avoid breaking website layout unnecessarily.
+- Apply changes safely.
+- Handle dynamically loaded page content where possible.
+- Respect cross-origin and isolated-frame limitations.
+
+Do not claim universal cosmetic filtering coverage.
+
+### Layer D — Tracking Protection
+
+Where supported:
+- Block known tracking endpoints.
+- Apply privacy filter lists.
+- Reduce unnecessary third-party tracking requests.
+- Avoid unnecessary browsing-data collection.
+
+Do not collect or transmit browsing history, page content, or private user data to external services.
+
+### Layer E — Safe Browsing
+
+Preserve Android Safe Browsing where supported.
+
+Treat malware/phishing protection as a separate security layer, not as a replacement for advertising protection.
+
+## 2.3 Filter List Manager
+
+Create an integrated Filter List Manager.
+
+Users should be able to:
+- View installed filter lists.
+- Enable or disable individual lists.
+- View filter-list descriptions.
+- View list versions.
+- View last update timestamps.
+- Update lists manually.
+- Select automatic update frequency.
+- See download progress.
+- Retry failed updates.
+- View the last successful update.
+- Continue using the last known-good filter lists offline.
+
+Update frequency options:
+- Daily
+- Weekly
+- Manual only
+
+Use Weekly as the default update frequency unless an existing project convention dictates otherwise.
+
+Implementation requirements:
+- Download only from trusted official or established filter-list sources.
+- Validate downloaded content.
+- Verify checksums or signatures where available.
+- Reject malformed or suspicious updates.
+- Preserve the last known-good version if an update fails.
+- Avoid downloading unchanged lists unnecessarily.
+- Do not silently replace valid rules with corrupted data.
+
+All filter-list downloads and update operations must integrate with the existing Global Process Center if they are long-running operations.
+
+## 2.4 Site Exceptions
+
+Support:
+- Allowlist for an individual website.
+- Temporary allow for a blocked popup.
+- Temporary disable blocking for the current site.
+- Restore default protection.
+- Clear site-specific exceptions.
+
+The default scope must be ALL SITES.
+
+Do not require users to manually activate protection for every website.
+
+## 2.5 Blocking Log
+
+Provide a useful blocking history.
+
+Display:
+- Blocked domain or request.
+- Blocking category.
+- Active filtering mode.
+- Relevant filter rule when available.
+- Associated website/tab.
+- Timestamp.
+
+Allow users to:
+- View recent blocked requests.
+- Clear blocking history.
+- Temporarily allow a request/domain.
+- Report a false positive.
+
+Avoid logging sensitive query parameters, authentication tokens, or private URL data unnecessarily.
+
+## 2.6 Ad Blocking Settings
+
+Integrate with the existing Settings architecture.
+
+Provide:
+- Enable/Disable Ad Blocking.
+- Blocking Mode: Balanced / Aggressive / Maximum.
+- Filter List Manager.
+- Automatic Update Frequency.
+- Site Allowlist.
+- Popup Protection.
+- Redirect Protection.
+- Tracking Protection.
+- Cosmetic Filtering.
+- Blocking Log.
+- Temporary Allow controls.
+
+The settings must persist correctly and integrate with Backup/Restore.
+
+---
+
+# PART 3 — BROWSER INTEGRATED MEDIA PLAYER
+
+## 3.1 Main Objective
+
+Create an integrated browser media player for audio and video content originating from websites.
+
+The player must support background playback where the underlying website, media format, and Android platform permit it.
+
+This must be a real media-control implementation, not a decorative player UI.
+
+The design direction is:
+
+BROWSER INTEGRATED PLAYER — DESIGN C
+
+The player should feel like a natural extension of TrueSeekr Browser rather than a separate music application.
+
+## 3.2 Navigation Integration
+
+Add a configurable Music Player Navigation Item.
+
+Important:
+- This item must NOT be enabled by default.
+- It must be available in Custom Navigation Layout.
+- Users can add it whenever they want.
+- Users can remove or hide it through existing layout customization.
+- Do not force it into the default Navigation Bar.
+
+When opened:
+- If media is playing, display the current Now Playing interface.
+- If nothing is playing, display a useful Empty State.
+- Do not automatically create fake media entries.
+
+## 3.3 Mini Player
+
+Implement a compact Mini Player.
+
+The Mini Player should display:
+- Media artwork or video thumbnail where available.
+- Media title.
+- Website/source name.
+- Playback state.
+- Current playback position when available.
+- Play/Pause control.
+- Expand control.
+
+Behavior:
+- Tap the Mini Player to open Expanded Player.
+- Playback should continue when the Mini Player is hidden.
+- Playback should not stop merely because the user switches tabs.
+- Handle media completion and errors properly.
+- Do not display stale media information.
+
+## 3.4 Expanded Player
+
+Implement a complete player interface.
+
+Include:
+- Artwork/video thumbnail.
+- Media title.
+- Website/source name.
+- Play/Pause.
+- Previous/Next where supported.
+- Seek bar.
+- Current time and duration.
+- Volume control where supported.
+- Playback speed.
+- Queue.
+- Source Tab action.
+- Picture-in-Picture action where supported.
+- Appropriate loading, buffering, unavailable, and error states.
+
+Playback speed options:
+- 0.5x
+- 0.75x
+- 1.0x
+- 1.25x
+- 1.5x
+- 1.75x
+- 2.0x
+
+Do not display controls that cannot actually be supported by the active playback implementation.
+
+For example, Previous/Next should only be enabled when a meaningful media queue or compatible media session exists.
+
+## 3.5 Background Audio and Video
+
+Implement background playback for supported website media.
+
+Requirements:
+- Audio should continue when the user switches applications where supported.
+- Audio should continue when the screen is locked where supported.
+- Media should not stop simply because the browser activity enters the background.
+- Handle Android audio focus.
+- Handle interruptions from calls and other audio applications.
+- Support pause/resume behavior.
+- Handle media completion.
+- Handle app process recreation appropriately.
+- Maintain media session state.
+
+Important technical requirement:
+
+Android WebView does not automatically guarantee reliable background playback for every website.
+
+You MUST investigate the actual capabilities and limitations of the existing WebView architecture.
+
+Evaluate appropriate Android APIs and architecture, including:
+- MediaSession / MediaSessionCompat or the appropriate modern Android media-session API.
+- Android foreground media playback service where required.
+- WebView media lifecycle.
+- WebChromeClient media integration.
+- Audio focus.
+- Media notification.
+- Lock-screen controls.
+- Android Picture-in-Picture APIs.
+
+Do not blindly extract media URLs and attempt to play every website video in a separate player.
+
+Some websites rely on DRM, Media Source Extensions, encrypted streams, site-specific JavaScript, or browser-managed playback.
+
+Preserve normal WebView playback for unsupported cases.
+
+If a media source cannot be controlled independently, report that limitation honestly.
+
+## 3.6 Background Video Behavior
+
+Background Video means:
+- Video playback may continue with audio when the browser is backgrounded, if supported.
+- Lock-screen audio controls should remain available where possible.
+- The player should preserve its playback state.
+- The user can return to the source tab.
+
+Picture-in-Picture must be treated as a separate feature.
+
+Do not claim that video imagery remains visible when the screen is locked.
+
+## 3.7 Android Media Notification
+
+Provide Android media notification integration.
+
+Where supported, show:
+- Media title.
+- Source/application name.
+- Artwork.
+- Play/Pause.
+- Appropriate media-session actions.
+
+Follow Android foreground service and notification requirements for the target SDK.
+
+Do not add unrelated notification actions.
+
+The notification must control actual media playback.
+
+## 3.8 Media and Tab Lifecycle
+
+The player must be independent from temporary tab visibility.
+
+Requirements:
+- Switching tabs must not automatically terminate media.
+- Switching between the browser and other applications must preserve playback where supported.
+- Returning to the browser must restore the player state.
+- Closing a source tab must have a clearly defined behavior.
+- If the media source becomes unavailable, show an appropriate error.
+- Prevent multiple uncontrolled playback sessions.
+- Handle multiple tabs attempting to play audio.
+
+Implement a predictable media-session ownership policy.
+
+Do not allow background tabs to create unlimited competing audio sessions.
+
+## 3.9 Media Player Settings
+
+Add settings for:
+- Background Playback.
+- Background Audio.
+- Background Video.
+- Picture-in-Picture.
+- Mini Player visibility.
+- Resume behavior.
+- Tab switching behavior.
+- Audio focus behavior.
+- Playback speed preference.
+
+Default:
+- Music Player Navigation Item: disabled.
+- Background playback: enabled only when the user explicitly enables the feature or existing product conventions require an opt-in.
+- Mini Player: available when the player is enabled.
+
+Integrate all persistent settings with Backup/Restore.
+
+---
+
+# PART 4 — PERSISTENT MODULAR NAVIGATION MINI WIDGET SYSTEM
+
+## 4.1 Main Objective
+
+Upgrade the existing Navigation system to support persistent Mini Widgets.
+
+The Navigation Bar must not be restricted to icon-only items.
+
+Users must be able to choose how each Navigation Item is displayed.
+
+Most importantly:
+
+WIDGET VISIBILITY MUST BE INDEPENDENT FROM PROCESS OR MEDIA ACTIVITY.
+
+If a widget is enabled, it remains visible even when:
+- No process is running.
+- No media is playing.
+- The browser is idle.
+- The user switches tabs.
+- The app returns from the background.
+
+Do not automatically add or remove widgets based on activity.
+
+Show a meaningful Idle or Empty State instead.
+
+## 4.2 Modular Navigation Item Architecture
+
+Treat each Navigation Item as two independent systems:
+
+1. Presentation
+2. Interaction
+
+Presentation controls what the item looks like.
+
+Interaction controls what happens when the user touches it.
+
+Never bind the widget's display mode to its assigned action.
+
+Example:
+
+A user may display a Process Widget but configure:
+- Short Tap = Open Music Player.
+- Long Press = Open Global Process Center.
+
+This configuration must work correctly.
+
+Another user may display a Music Widget but configure:
+- Short Tap = Open Global Process Center.
+- Long Press = Open Music Player.
+
+This must also work.
+
+## 4.3 Supported Display Modes
+
+Every compatible Navigation Item should support the following display modes.
+
+### Mode A — Icon Only
+
+Traditional compact icon.
+
+### Mode B — Mini Widget
+
+Display compact information and optional controls.
+
+Examples:
+- Current media.
+- Process status.
+- Download information.
+- Active tab information.
+
+### Mode C — Process Bar
+
+Display:
+- Process name.
+- Progress percentage when available.
+- Progress indicator.
+- Job status.
+
+Example:
+
+Quick CBZ Converter — 68%
+
+A process with indeterminate progress must display an indeterminate indicator rather than a fabricated percentage.
+
+### Mode D — Combined Widget
+
+Display multiple compact data sources in one item.
+
+Example:
+- Current media playback.
+- Current background process.
+- Download progress.
+
+Combined widgets must remain readable and must not overload the Navigation Bar.
+
+## 4.4 Persistent Widget Behavior
+
+All configured widgets remain visible.
+
+When no relevant data exists:
+- Display Idle.
+- Display No Active Process.
+- Display No Media Playing.
+- Display a neutral placeholder state.
+
+Do not hide or remove the widget.
+
+When activity starts:
+- Update the widget's content.
+- Update its progress.
+- Update its status.
+- Preserve its position and dimensions unless the user explicitly changes its layout.
+
+When activity ends:
+- Return to Idle or Empty State.
+- Keep the widget visible.
+
+## 4.5 Short Tap and Long Press
+
+Every Navigation Item must support independently configurable actions.
+
+Short Tap:
+- One user-defined action.
+
+Long Press:
+- One user-defined action.
+
+The default Long Press Action should be Unassigned unless an existing project convention explicitly defines otherwise.
+
+Do not force the same action for both gestures.
+
+Possible actions include:
+
+### Process Actions
+- Open Global Process Center.
+- Open Active Jobs.
+- Open Process History.
+- Open Process Settings.
+
+### Media Actions
+- Open Music Player.
+- Open Expanded Player.
+- Toggle Playback.
+- Open Current Source Tab.
+- Open Media Settings.
+
+### Browser Actions
+- Open New Tab.
+- Restore Recently Closed Tab.
+- Open Tab Manager.
+- Open Home.
+- Navigate Back.
+- Navigate Forward.
+
+### Custom Actions
+- Any compatible action already supported by the existing application.
+
+The action system must be extensible.
+
+## 4.6 Gesture Priority and Reliability
+
+Implement reliable gesture recognition.
+
+Requirements:
+- Distinguish Short Tap from Long Press.
+- Avoid triggering Short Tap after Long Press.
+- Avoid duplicate action execution.
+- Avoid accidental activation while dragging.
+- Support Android touch and accessibility behavior.
+- Preserve existing navigation gestures where possible.
+
+If an item supports Drag & Drop:
+- Long press must first enter the appropriate drag interaction when the user is performing a reorder gesture.
+- The user must still be able to execute its configured Long Press Action when not dragging.
+- Use a deliberate, reliable gesture arbitration mechanism.
+- Do not make drag and long-press actions conflict unpredictably.
+
+Consider using an existing drag handle or a configurable drag gesture if necessary.
+
+Document the gesture behavior clearly.
+
+## 4.7 Drag & Drop
+
+Support Navigation Item reordering.
+
+Requirements:
+- Drag & Drop between positions.
+- Persist the new order.
+- Preserve item configuration.
+- Preserve Short Tap and Long Press assignments.
+- Support mixed Icon and Widget layouts.
+- Prevent invalid layouts.
+- Provide visual drag feedback.
+
+Do not recreate the Navigation Bar when reordering.
+
+## 4.8 Custom Navigation Layout Integration
+
+Extend the existing Custom Navigation Layout system.
+
+Add controls for:
+- Add Navigation Item.
+- Remove Navigation Item.
+- Select Display Mode.
+- Select Widget Type.
+- Configure Widget Content.
+- Configure Short Tap Action.
+- Configure Long Press Action.
+- Reorder Items.
+- Reset an individual item.
+- Reset the complete layout.
+
+Provide Live Preview.
+
+The preview must reflect the actual selected configuration.
+
+Avoid creating a separate configuration page that duplicates existing Custom Navigation settings.
+
+## 4.9 Navigation Widget Configuration Example
+
+A valid configuration could look conceptually like this:
+
+Presentation:
+- Type: Process Widget
+
+Short Tap:
+- Open Music Player
+
+Long Press:
+- Open Global Process Center
+
+Another valid configuration:
+
+Presentation:
+- Type: Combined Widget
+
+Short Tap:
+- Open Global Process Center
+
+Long Press:
+- Open Music Player
+
+The implementation must support these combinations without hard-coded dependencies.
+
+## 4.10 Future Extensibility
+
+Design the architecture so future widgets can be added without rewriting the Navigation system.
+
+Potential future widgets:
+- Download Manager.
+- Network Monitor.
+- Storage Monitor.
+- Active Tab Information.
+- Battery Information.
+- Additional browser tools.
+
+Do not implement unrelated future widgets unless necessary for the architecture.
+
+---
+
+# PART 5 — DESIGN REQUIREMENTS
+
+## 5.1 Existing Design Preservation
+
+Use the application's existing design language, themes, typography, colors, spacing, and component conventions.
+
+Do not redesign the entire application.
+
+Do not introduce unrelated visual changes.
+
+## 5.2 Media Player Design
+
+Use the Browser Integrated Player concept.
+
+The interface should contain:
+
+### Mini Player
+- Compact artwork.
+- Media title.
+- Source name.
+- Playback state.
+- Play/Pause.
+- Expand action.
+
+### Expanded Player
+- Large artwork or video thumbnail.
+- Title and source.
+- Seek bar.
+- Playback controls.
+- Speed control.
+- Queue.
+- Source Tab action.
+- Picture-in-Picture where supported.
+
+Use a bottom-sheet or equivalent integrated presentation if compatible with the existing architecture.
+
+Avoid unnecessarily replacing the existing browser screen.
+
+## 5.3 Navigation Widget Design
+
+Widget dimensions and content must adapt to the existing Navigation layout.
+
+Avoid:
+- Unnecessary extra Navigation Bars.
+- Duplicate bars.
+- Excessive height.
+- Text overflow.
+- Unreadable tiny progress indicators.
+- Inconsistent spacing.
+
+Reuse existing Bar height customization mechanisms.
+
+Do not create a new HighThickness Bar.
+
+---
+
+# PART 6 — GLOBAL PROCESS CENTER INTEGRATION
+
+All long-running tasks introduced by these features must integrate with the existing Global Process Center.
+
+Relevant tasks include:
+- Filter-list downloads.
+- Filter-list updates.
+- Filter-list compilation.
+- Large rule database updates.
+- Any other long-running maintenance operation.
+
+Requirements:
+- Use the existing job infrastructure.
+- Report real progress.
+- Report real status.
+- Handle cancellation safely where supported.
+- Handle failures and retries.
+- Persist relevant job metadata.
+- Recover safely after process death.
+- Avoid duplicate concurrent operations.
+
+Do not create a second process manager.
+
+Media playback is not a normal cancellable background job. Keep media session lifecycle separate from job scheduling while allowing Navigation widgets to display its state.
+
+---
+
+# PART 7 — PERFORMANCE, PRIVACY, AND SECURITY
+
+## 7.1 Performance
+
+Optimize:
+- Filter matching.
+- Rule compilation.
+- Memory consumption.
+- WebView request handling.
+- Navigation widget updates.
+- Media session updates.
+- Background playback lifecycle.
+
+Do not re-render the entire browser UI for every progress update.
+
+Use efficient state observation and lifecycle-aware updates.
+
+## 7.2 Privacy
+
+- Do not send browsing history to external services.
+- Do not upload page contents.
+- Do not collect unnecessary media information.
+- Do not introduce telemetry without explicit consent.
+- Do not use external cloud services for local ad blocking.
+- Filter-list updates may require internet access, but normal blocking must work offline using installed lists.
+
+## 7.3 Battery and Memory
+
+- Avoid unnecessary background polling.
+- Use event-driven updates where possible.
+- Avoid keeping unused WebViews alive indefinitely.
+- Handle Android memory pressure.
+- Release unused media and filtering resources safely.
+- Do not interrupt active playback without a valid lifecycle or resource reason.
+
+---
+
+# PART 8 — TESTING AND ACCEPTANCE CRITERIA
+
+Do not consider a feature complete merely because the UI compiles.
+
+Test actual behavior.
+
+## 8.1 Ad and Popup Blocking Tests
+
+Test:
+- JavaScript window.open.
+- target="_blank".
+- Automatic popups.
+- Click-triggered popups.
+- Redirect chains.
+- Pop-under behavior.
+- Third-party advertising requests.
+- Tracking requests.
+- Cosmetic filtering.
+- Legitimate new tabs.
+- Downloads.
+- Login flows.
+- Payment redirects.
+- Web application navigation.
+- Site allowlist.
+- Temporary allow.
+- Filter-list update failure.
+- Offline filtering.
+- Corrupted filter-list rejection.
+- False-positive recovery.
+
+Verify that Balanced, Aggressive, and Maximum produce meaningfully different behavior.
+
+## 8.2 Media Player Tests
+
+Test:
+- Play/Pause.
+- Seek.
+- Playback speed.
+- Queue behavior.
+- Tab switching.
+- Switching applications.
+- Screen locking.
+- Unlocking.
+- Audio focus interruption.
+- Incoming call interruption where testable.
+- Media notification controls.
+- Lock-screen controls.
+- Picture-in-Picture.
+- Source tab navigation.
+- Media completion.
+- Unsupported media sources.
+- Multiple tabs attempting playback.
+- Process recreation.
+- Background playback permission and service behavior.
+
+Do not claim unsupported website media or DRM playback works.
+
+## 8.3 Navigation Widget Tests
+
+Test:
+- Icon Only.
+- Mini Widget.
+- Process Bar.
+- Combined Widget.
+- Persistent visibility with no active process.
+- Persistent visibility with no active media.
+- Transition from Idle to Active.
+- Transition from Active to Idle.
+- Short Tap.
+- Long Press.
+- Short Tap and Long Press using different actions.
+- Drag & Drop.
+- Mixed widget layouts.
+- Configuration persistence.
+- Live Preview.
+- Backup/Restore.
+- Accessibility behavior.
+
+Explicitly test these combinations:
+
+Test A:
+- Process Widget displayed.
+- Short Tap opens Music Player.
+- Long Press opens Global Process Center.
+
+Test B:
+- Music Widget displayed.
+- Short Tap opens Global Process Center.
+- Long Press opens Music Player.
+
+Test C:
+- Combined Widget displayed permanently.
+- No process and no media.
+- Widget remains visible and shows Idle states.
+
+## 8.4 Regression Tests
+
+Verify that existing functionality remains operational:
+- Browser navigation.
+- Tab management.
+- Tab groups.
+- Downloads.
+- Global Process Center.
+- Existing Custom Design.
+- Existing Custom Navigation Layout.
+- Existing settings.
+- Existing Backup/Restore.
+- Existing Manga Library features.
+- Existing CBZ workflows.
+- Existing background tasks.
+
+Do not sacrifice existing Manga Library or Manga processing functionality for these additions.
+
+---
+
+# PART 9 — IMPLEMENTATION PHASES
+
+Follow these phases in order.
+
+## Phase 0 — Codebase Audit
+
+Inspect:
+- Existing project architecture.
+- WebView configuration.
+- Popup handling.
+- Navigation implementation.
+- Media handling.
+- Android lifecycle.
+- Global Process Center.
+- Custom Navigation Layout.
+- Backup/Restore.
+
+Produce a concise technical audit identifying:
+- Existing reusable components.
+- Missing functionality.
+- Root causes of current popup problems.
+- Relevant platform limitations.
+- Files and modules requiring changes.
+
+Do not begin a large rewrite before understanding the current implementation.
+
+## Phase 1 — Advanced Blocking Foundation
+
+Implement:
+- Filter engine evaluation and integration.
+- PopupController.
+- Redirect protection.
+- Blocking modes.
+- Filter List Manager.
+- Site exceptions.
+- Blocking Log.
+- Settings integration.
+
+Run tests before moving on.
+
+## Phase 2 — Media Player Foundation
+
+Implement:
+- Media state architecture.
+- Browser Integrated Player UI.
+- Mini Player.
+- Expanded Player.
+- Media session.
+- Background playback service where required.
+- Notification controls.
+- Audio focus.
+- Tab lifecycle handling.
+- Picture-in-Picture where supported.
+
+Verify actual background playback behavior.
+
+## Phase 3 — Persistent Navigation Widgets
+
+Implement:
+- Modular Navigation Item architecture.
+- Presentation/action separation.
+- Icon Mode.
+- Mini Widget Mode.
+- Process Bar Mode.
+- Combined Mode.
+- Persistent Idle states.
+- Independent Short Tap and Long Press.
+- Drag & Drop.
+- Custom Navigation integration.
+- Live Preview.
+
+Run gesture and configuration tests.
+
+## Phase 4 — Integration
+
+Integrate all three systems with:
+- Existing Navigation.
+- Existing Global Process Center.
+- Existing Settings.
+- Existing Custom Design.
+- Existing Backup/Restore.
+- Existing Android lifecycle management.
+
+Verify that no duplicate infrastructure has been introduced.
+
+## Phase 5 — Full Validation
+
+Run:
+- Build.
+- Type checking where applicable.
+- Unit tests.
+- Instrumentation tests where available.
+- UI tests where available.
+- Regression tests.
+- Background playback tests.
+- WebView popup and redirect tests.
+- Backup/Restore compatibility tests.
+
+Fix discovered issues.
+
+Do not hide failing tests.
+
+## Phase 6 — Final Report
+
+Provide a concise but technically complete report containing:
+
+1. Features implemented.
+2. Existing components reused.
+3. New modules and architecture.
+4. Files modified.
+5. Build results.
+6. Unit test results.
+7. Instrumentation/UI test results.
+8. Actual popup-blocking capabilities.
+9. Actual media playback capabilities.
+10. Known Android/WebView limitations.
+11. Backup/Restore integration status.
+12. Remaining issues.
+13. Any permissions or user decisions still required.
+
+Separate:
+- Fully implemented.
+- Partially implemented.
+- Blocked by platform limitations.
+- Not implemented.
+
+Never label an untested feature as completed.
+
+---
+
+# FINAL EXECUTION INSTRUCTION
+
+Start with Phase 0.
+
+Inspect the real existing codebase before proposing code changes.
+
+Then implement the phases in sequence, reusing existing architecture wherever possible.
+
+Prioritize correctness, real functionality, privacy, compatibility, and maintainability over superficial UI completion.
+
+Do not create mock implementations.
+
+Do not silently skip difficult requirements.
+
+If an Android WebView limitation prevents a requested behavior, explain the limitation and implement the strongest safe alternative that the existing architecture supports.
+
+Continue working autonomously until all feasible implementation and validation work is complete or a genuine external dependency, credential, permission, or user decision is required." ,follow this prompt "# ADDITIONAL FEATURE — CBZ DUPLICATE SCANNER & CAS DUPLICATE PROTECTION
+
+Implement a dedicated Duplicate Scanner exclusively inside the existing CBZ Converter Path interface.
+
+This feature must operate ONLY within the CBZ Converter Path and its nested subdirectories.
+
+It must never scan, modify, move, or delete files outside this designated directory.
+
+## 1. UI Integration
+
+Add a button named:
+
+**Duplicate Scanner**
+
+Place it inside the existing CBZ Converter interface.
+
+Do not add this button to:
+- General Manga Library folders.
+- MangaFolder.
+- ExcluderManga.
+- Other application directories.
+
+The button must only be visible when the user is browsing the CBZ Converter Path.
+
+Reuse the existing UI and navigation architecture.
+
+## 2. Duplicate Detection Methods
+
+Support multiple detection methods.
+
+### A. Exact Filename Detection
+- Detect identical filenames.
+- Handle case differences where appropriate.
+- Handle common download suffixes such as `(1)`, `(2)`, `Copy`, and similar naming patterns.
+- Treat normalized filename matches as potential duplicates, not proof of identical content.
+
+### B. Exact File Content Detection
+- Use SHA-256 hashes to identify byte-identical CBZ files.
+- Files with different filenames but identical content must be grouped together.
+- Use file size as an initial optimization, not as final proof of duplication.
+
+### C. Manga Page Content Detection
+For CBZ files that are not byte-identical:
+
+- Inspect archive contents.
+- Compare page counts.
+- Compare normalized page filenames and ordering where appropriate.
+- Compute page-level cryptographic hashes.
+- Identify identical page images even if their filenames or archive metadata differ.
+- Detect archives containing the same page sequence.
+
+### D. Visual Similarity Detection
+
+Where feasible, use perceptual image hashes to identify visually similar pages.
+
+Support image formats already supported by the existing Manga Library.
+
+Do not automatically classify visually similar images as exact duplicates.
+
+### E. Similar Manga Filename Detection
+
+Detect potentially similar manga titles and chapter names.
+
+Examples:
+- Manga Vol 01.cbz
+- Manga Volume 01.cbz
+- Manga_01_Copy.cbz
+
+Use similarity matching and normalized metadata where available.
+
+Important:
+Similar filenames must be classified as POTENTIAL DUPLICATES, not confirmed duplicates.
+
+Different chapters, editions, translations, and resolutions must not be incorrectly merged.
+
+## 3. Scan Scope and Safety
+
+The scanner must:
+- Scan recursively inside CBZ Converter Path.
+- Include supported CBZ files.
+- Never follow filesystem links outside the allowed root.
+- Validate canonical paths before file operations.
+- Respect Android Storage Access Framework permissions.
+- Avoid scanning unrelated application directories.
+- Avoid modifying files during detection.
+- Handle unreadable and corrupted archives safely.
+
+Every destructive operation must verify that its target remains inside CBZ Converter Path.
+
+## 4. Duplicate Results Interface
+
+Group detected duplicates by confidence and detection method.
+
+Each result should show:
+- Filename.
+- Relative path.
+- File size.
+- Last modified date where available.
+- Page count.
+- SHA-256 status.
+- Duplicate classification.
+- Similarity information where available.
+
+Provide comparison details:
+- Exact file match.
+- Exact page sequence match.
+- Partial page overlap.
+- Visual similarity.
+- Filename similarity only.
+
+Allow users to inspect archive contents and preview representative manga pages before deciding.
+
+## 5. Keep / Delete Workflow
+
+Users must explicitly choose which file to retain.
+
+Support:
+- Keep this file.
+- Select duplicates for removal.
+- Compare files.
+- Preview pages.
+- Select multiple duplicate groups.
+- Cancel before deletion.
+
+Never automatically delete files based only on filename similarity.
+
+Never automatically delete a file merely because another file has a similar title.
+
+Require explicit confirmation before destructive deletion.
+
+If safe deletion or recovery is not supported by the active storage provider, clearly explain that limitation before proceeding.
+
+Report:
+- Number of files selected for deletion.
+- Total storage expected to be recovered.
+- Files successfully deleted.
+- Files that failed to delete.
+- Files skipped because their status changed.
+
+Revalidate file identity and content immediately before deletion to prevent deleting a file that changed after scanning.
+
+## 6. CAS Duplicate Protection
+
+The existing Create As Series (CAS) workflow must be audited.
+
+Before CAS:
+- Check whether selected CBZ files contain exact duplicates.
+- Check whether selected files overlap with existing files inside CBZ Converter Path.
+- Warn about potential duplicate chapters.
+- Display duplicate information before creating the new series.
+
+Do not silently discard selected files.
+
+Do not automatically delete originals during CAS.
+
+After CAS:
+- Offer an optional Duplicate Scanner operation.
+- Allow users to inspect duplicate groups.
+- Allow users to choose which files to retain.
+- Require explicit confirmation before deleting any file.
+
+Keep CAS's existing purpose and metadata behavior intact.
+
+CAS must continue to:
+- Create the requested physical series.
+- Update ComicInfo.xml Series fields.
+- Preserve unrelated ComicInfo.xml metadata.
+- Preserve existing file ordering and archive integrity.
+
+Do not change CAS into an automatic destructive deduplication process.
+
+## 7. Global Process Center Integration
+
+Duplicate scanning may involve many large CBZ archives.
+
+Integrate it with the existing Global Process Center.
+
+Use a dedicated job type such as:
+
+CBZ_DUPLICATE_SCAN
+
+Provide:
+- Queued state.
+- Scanning progress.
+- Current directory.
+- Files inspected.
+- Archives inspected.
+- Duplicate groups found.
+- Verification progress.
+- Completion summary.
+- Error handling.
+- Cancellation.
+- Recovery after process interruption where safe.
+
+Do not create another process manager.
+
+Persist scan metadata only as appropriate. Revalidate file state before any destructive action.
+
+## 8. Backup/Restore
+
+Include relevant user preferences in the existing Backup/Restore system.
+
+Do not include large CBZ files or duplicate scan binary data in configuration backups.
+
+Preserve compatibility with existing backups.
+
+## 9. Testing
+
+Test at minimum:
+
+1. Same filename and identical content.
+2. Different filenames and identical content.
+3. Similar filenames but different chapters.
+4. Different archive metadata but identical page images.
+5. Same chapter with different image resolution.
+6. Partially overlapping page sequences.
+7. Corrupted CBZ.
+8. Unreadable CBZ.
+9. Nested folders.
+10. Duplicate files created by download suffixes.
+11. CAS with duplicate selections.
+12. CAS with an existing duplicate in the destination.
+13. Deletion confirmation.
+14. File modification between scan and deletion.
+15. Storage permission failure.
+16. Scan cancellation and recovery.
+
+Verify that no operation ever affects files outside CBZ Converter Path.
+
+## 10. Acceptance Criteria
+
+The feature is complete only when:
+
+- Duplicate Scanner appears exclusively in CBZ Converter Path.
+- Recursive scanning works.
+- Exact duplicate detection is accurate.
+- Similarity detection does not cause automatic deletion.
+- Users can compare and preview results.
+- CAS warns about duplicates.
+- CAS does not silently delete original files.
+- Deletion requires explicit confirmation.
+- Global Process Center integration works.
+- Backup/Restore integration works.
+- Build and relevant tests pass.
+
+Do not implement a fake duplicate scanner or a filename-only solution while claiming full content comparison."

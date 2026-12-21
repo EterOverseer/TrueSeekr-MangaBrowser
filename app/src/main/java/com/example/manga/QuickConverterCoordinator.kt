@@ -146,7 +146,11 @@ data class QuickConverterUiState(
     val scanError: String? = null,
 ) {
     val isJobActiveInBackground: Boolean
-        get() = stage == QuickConverterStage.CONVERTING
+        get() = stage == QuickConverterStage.SCANNING_SOURCE ||
+            stage == QuickConverterStage.CONVERTING
+
+    val isScanningInBackground: Boolean
+        get() = stage == QuickConverterStage.SCANNING_SOURCE
 
     val selectedCount: Int
         get() = previewItems.count { it.selected }
@@ -177,6 +181,12 @@ class QuickConverterCoordinator(
 
     @Volatile
     private var cancelRequested = false
+
+    @Volatile
+    private var activeParentProcessJobId: String? = null
+
+    @Volatile
+    private var lastScanProgressEmitMs = 0L
 
     fun openQueueSetup() {
         val current = _state.value
@@ -236,6 +246,7 @@ class QuickConverterCoordinator(
     fun closeOrMinimizeSheet() {
         val current = _state.value
         if (current.isJobActiveInBackground) {
+            // Leaving the screen during scanning OR conversion NEVER cancels background work.
             _state.update {
                 it.copy(
                     isSheetOpen = false,
@@ -243,9 +254,88 @@ class QuickConverterCoordinator(
                 )
             }
         } else {
+            finishParentJobIfIdle("Quick Converter closed before conversion")
             scanJob?.cancel()
             cleanupCoverCache()
             _state.value = QuickConverterUiState(isSheetOpen = false)
+        }
+    }
+
+    fun cancelScan() {
+        cancelRequested = true
+        val parentId = activeParentProcessJobId
+        scanJob?.cancel()
+        if (!parentId.isNullOrBlank()) {
+            processCenter?.requestCancel(parentId)
+            scope.launch(Dispatchers.IO) {
+                processCenter?.completeJob(
+                    jobId = parentId,
+                    finalStatus = com.example.process.ProcessJobStatus.CANCELLED,
+                    summaryMessage = "Quick Converter scan cancelled",
+                )
+            }
+            activeParentProcessJobId = null
+        }
+        cleanupCoverCache()
+        _state.update { cur ->
+            cur.copy(
+                stage = QuickConverterStage.QUEUE_SETUP,
+                currentScanningFolderName = "",
+                currentFileLabel = "",
+                scanVisitedCount = 0,
+                ignoredNonZipCount = 0,
+                previewItems = emptyList(),
+            )
+        }
+    }
+
+    private fun finishParentJobIfIdle(summary: String) {
+        val parentId = activeParentProcessJobId ?: return
+        activeParentProcessJobId = null
+        scope.launch(Dispatchers.IO) {
+            processCenter?.completeJob(
+                jobId = parentId,
+                finalStatus = com.example.process.ProcessJobStatus.CANCELLED,
+                summaryMessage = summary,
+            )
+        }
+    }
+
+    private fun persistScanSummaryCache(
+        items: List<QuickConverterPreviewItem>,
+        ignoredNonZip: Int,
+        sourceFolders: List<LibraryDirectoryEntry>,
+    ) {
+        try {
+            val file = File(context.filesDir, "quick_converter_scan_cache.json")
+            val arr = org.json.JSONArray()
+            items.take(5000).forEach { item ->
+                arr.put(
+                    org.json.JSONObject().apply {
+                        put("id", item.id)
+                        put("sourceFolderId", item.sourceFolderId)
+                        put("sourceFolderName", item.sourceFolderName)
+                        put("documentUri", item.documentUri.toString())
+                        put("canonicalDocKey", item.canonicalDocKey)
+                        put("zipFileName", item.zipFileName)
+                        put("relativeSourcePath", item.relativeSourcePath)
+                        put("sizeBytes", item.sizeBytes)
+                        put("seriesName", item.seriesName)
+                        put("chapterNumber", item.chapterNumber.orEmpty())
+                        put("selected", item.selected)
+                        put("scanWarning", item.scanWarning.orEmpty())
+                    },
+                )
+            }
+            val root = org.json.JSONObject().apply {
+                put("savedAtUtcMs", System.currentTimeMillis())
+                put("ignoredNonZip", ignoredNonZip)
+                put("folderCount", sourceFolders.size)
+                put("itemCount", items.size)
+                put("items", arr)
+            }
+            file.writeText(root.toString(), Charsets.UTF_8)
+        } catch (_: Throwable) {
         }
     }
 
@@ -306,6 +396,7 @@ class QuickConverterCoordinator(
     }
 
     fun backToQueueSetup() {
+        finishParentJobIfIdle("Quick Converter returned to setup")
         scanJob?.cancel()
         cleanupCoverCache()
         _state.update { cur ->
@@ -329,6 +420,7 @@ class QuickConverterCoordinator(
         if (queued.isEmpty()) return
 
         scanJob?.cancel()
+        cancelRequested = false
         cleanupCoverCache()
         _state.update {
             it.copy(
@@ -345,41 +437,145 @@ class QuickConverterCoordinator(
             )
         }
 
-        scanJob = scope.launch {
+        scanJob = scope.launch(Dispatchers.IO) {
             val settings = repository.settings.first()
             val outputUri = settings.converterOutputUri.trim()
             val excluderUri = settings.excluderMangaUri.trim()
             val outputDisplay = SafLibrarySaver.formatTreeDisplayName(context, outputUri)
             val coverDir = File(context.cacheDir, "quick_converter_covers").apply { mkdirs() }
 
+            // Register ONE unified parent CBZ_CONVERSION job covering Scanning -> Filtering -> Conversion -> Verification -> Cleanup
+            val parentJob = processCenter?.startJobOrNull(
+                com.example.process.JobSubmissionRequest(
+                    type = com.example.process.ProcessJobType.CBZ_CONVERSION,
+                    displayName = "Quick CBZ Converter (${queued.size} folder${if (queued.size == 1) "" else "s"})",
+                    sourceLocation = queued.joinToString(", ") { it.displayName },
+                    destinationLocation = outputDisplay,
+                    supportsPause = true,
+                    dedupeKey = "quick_converter_batch",
+                    resourceKeys = queued.map { it.treeUri }.toSet(),
+                    lockMode = com.example.process.JobLockMode.READ,
+                    priority = com.example.process.JobPriority.HIGH,
+                    onCancelRequested = {
+                        cancelRequested = true
+                        scanJob?.cancel()
+                    },
+                ),
+            )
+            activeParentProcessJobId = parentJob?.jobId
+            if (parentJob != null) {
+                processCenter?.updateProgress(
+                    jobId = parentJob.jobId,
+                    currentStage = "Scanning",
+                    currentFile = queued.firstOrNull()?.displayName.orEmpty(),
+                )
+            }
+
             try {
                 val allItems = mutableListOf<QuickConverterPreviewItem>()
                 val seenDocKeys = HashSet<String>()
                 var totalIgnoredNonZip = 0
                 var totalVisited = 0
+                var inaccessibleFolders = 0
 
                 for (folder in queued) {
+                    if (cancelRequested || (parentJob != null && processCenter?.isCancelRequested(parentJob.jobId) == true)) {
+                        throw CancellationException("Quick Converter scan cancelled")
+                    }
                     coroutineContext.ensureActive()
-                    if (!SafLibrarySaver.hasReadTreePermission(context, folder.treeUri)) continue
+                    if (!SafLibrarySaver.hasReadTreePermission(context, folder.treeUri)) {
+                        inaccessibleFolders++
+                        parentJob?.let { pj ->
+                            processCenter?.logEvent(
+                                jobId = pj.jobId,
+                                severity = com.example.process.ProcessLogSeverity.WARNING,
+                                sourceRef = folder.treeUri,
+                                description = "Skipped inaccessible folder: ${folder.displayName} (permission missing)",
+                            )
+                        }
+                        continue
+                    }
                     _state.update { it.copy(currentScanningFolderName = folder.displayName) }
+                    parentJob?.let { pj ->
+                        processCenter?.updateProgress(
+                            jobId = pj.jobId,
+                            currentStage = "Scanning",
+                            currentFile = folder.displayName,
+                        )
+                    }
 
-                    val scanRes = scanFolderZipsRecursively(
-                        sourceFolder = folder,
-                        outputTreeUriString = outputUri,
-                        coverCacheDir = coverDir,
-                        seenCanonicalKeys = seenDocKeys,
-                        onZipVisited = { _, relPath ->
-                            totalVisited++
-                            _state.update {
-                                it.copy(
-                                    scanVisitedCount = totalVisited,
-                                    currentFileLabel = "${folder.displayName}/$relPath",
-                                )
-                            }
-                        },
-                    )
+                    val scanRes = try {
+                        scanFolderZipsRecursively(
+                            sourceFolder = folder,
+                            outputTreeUriString = outputUri,
+                            coverCacheDir = coverDir,
+                            seenCanonicalKeys = seenDocKeys,
+                            onZipVisited = { _, relPath ->
+                                if (cancelRequested || (parentJob != null && processCenter?.isCancelRequested(parentJob.jobId) == true)) {
+                                    throw CancellationException("Quick Converter scan cancelled")
+                                }
+                                totalVisited++
+                                val label = "${folder.displayName}/$relPath"
+                                _state.update {
+                                    it.copy(
+                                        scanVisitedCount = totalVisited,
+                                        currentFileLabel = label,
+                                    )
+                                }
+                                val nowMs = System.currentTimeMillis()
+                                if (parentJob != null && (totalVisited == 1 || totalVisited % 5 == 0 || nowMs - lastScanProgressEmitMs >= 200L)) {
+                                    lastScanProgressEmitMs = nowMs
+                                    scope.launch(Dispatchers.IO) {
+                                        processCenter?.updateProgress(
+                                            jobId = parentJob.jobId,
+                                            completedItems = totalVisited,
+                                            currentStage = "Scanning ($totalVisited found)",
+                                            currentFile = label,
+                                        )
+                                    }
+                                }
+                            },
+                        )
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        inaccessibleFolders++
+                        parentJob?.let { pj ->
+                            processCenter?.logEvent(
+                                jobId = pj.jobId,
+                                severity = com.example.process.ProcessLogSeverity.WARNING,
+                                sourceRef = folder.treeUri,
+                                description = "Folder scan error in ${folder.displayName}: ${e.message}",
+                            )
+                        }
+                        FolderScanOutcome(emptyList(), 0)
+                    }
                     allItems.addAll(scanRes.items)
                     totalIgnoredNonZip += scanRes.ignoredNonZipCount
+                }
+
+                // Filtering stage
+                parentJob?.let { pj ->
+                    processCenter?.updateProgress(
+                        jobId = pj.jobId,
+                        completedItems = allItems.size,
+                        totalItems = allItems.size,
+                        currentStage = "Filtering",
+                        currentFile = "${allItems.size} eligible archives",
+                    )
+                }
+
+                persistScanSummaryCache(allItems, totalIgnoredNonZip, queued)
+
+                parentJob?.let { pj ->
+                    processCenter?.updateProgress(
+                        jobId = pj.jobId,
+                        completedItems = 0,
+                        totalItems = allItems.size,
+                        currentStage = "Awaiting Confirmation",
+                        currentFile = "${allItems.size} ready (${totalIgnoredNonZip} ignored)",
+                        progressPercent = 0,
+                    )
                 }
 
                 _state.update {
@@ -392,12 +588,33 @@ class QuickConverterCoordinator(
                         previewItems = allItems,
                         currentFileLabel = "",
                         currentScanningFolderName = "",
-                        scanError = null,
+                        scanError = if (inaccessibleFolders > 0 && allItems.isEmpty()) {
+                            "Skipped $inaccessibleFolders inaccessible folder(s). Check storage permissions."
+                        } else {
+                            null
+                        },
                     )
                 }
             } catch (e: CancellationException) {
+                parentJob?.let { pj ->
+                    processCenter?.completeJob(
+                        jobId = pj.jobId,
+                        finalStatus = com.example.process.ProcessJobStatus.CANCELLED,
+                        summaryMessage = "Quick Converter scan cancelled",
+                    )
+                }
+                if (activeParentProcessJobId == parentJob?.jobId) activeParentProcessJobId = null
                 throw e
             } catch (e: Exception) {
+                parentJob?.let { pj ->
+                    processCenter?.completeJob(
+                        jobId = pj.jobId,
+                        finalStatus = com.example.process.ProcessJobStatus.FAILED,
+                        errorMessage = e.message.orEmpty(),
+                        summaryMessage = "Quick Converter scan failed",
+                    )
+                }
+                if (activeParentProcessJobId == parentJob?.jobId) activeParentProcessJobId = null
                 _state.update {
                     it.copy(
                         stage = QuickConverterStage.PREVIEW,
@@ -562,7 +779,7 @@ class QuickConverterCoordinator(
             )
         }
 
-        convertJob = scope.launch {
+        convertJob = scope.launch(Dispatchers.IO) {
             val jobRootDir = File(
                 context.cacheDir,
                 "quick_converter_work/${System.currentTimeMillis()}",
@@ -575,23 +792,50 @@ class QuickConverterCoordinator(
             val processedByFolder = HashMap<String, Int>()
             var deletedSources = 0
 
-            val pcJob = processCenter?.startJobOrNull(
-                com.example.process.JobSubmissionRequest(
-                    type = com.example.process.ProcessJobType.CBZ_CONVERSION,
-                    displayName = "Quick Converter (${selectedItems.size})",
-                    sourceLocation = initialFolders.joinToString(", ") { it.folderName },
-                    destinationLocation = SafLibrarySaver.formatTreeDisplayName(context, outputTreeUriString),
+            val existingParentId = activeParentProcessJobId
+            val pcJob = if (!existingParentId.isNullOrBlank() && processCenter != null) {
+                processCenter.acquireAdditionalLocks(
+                    jobId = existingParentId,
+                    resources = selectedItems.map { it.documentUri.toString() }.toSet() + outputTreeUriString,
+                    mode = com.example.process.JobLockMode.WRITE,
+                )
+                processCenter.registerCancelCallback(existingParentId) {
+                    cancelRequested = true
+                    MangaBackgroundWorkCoordinator.requestCancel()
+                }
+                processCenter.updateProgress(
+                    jobId = existingParentId,
+                    completedItems = 0,
+                    failedItems = 0,
+                    skippedItems = 0,
                     totalItems = selectedItems.size,
-                    supportsPause = true,
-                    isDestructive = deleteSourceAfterVerified,
-                    dedupeKey = "quick_converter_batch",
-                    resourceKeys = selectedItems.map { it.documentUri.toString() }.toSet(),
-                    onCancelRequested = {
-                        cancelRequested = true
-                        MangaBackgroundWorkCoordinator.requestCancel()
-                    },
-                ),
-            )
+                    currentStage = "Conversion",
+                    currentFile = firstLabel,
+                    progressPercent = 0,
+                )
+                processCenter.uiState.value.jobs.firstOrNull { it.jobId == existingParentId }
+            } else {
+                processCenter?.startJobOrNull(
+                    com.example.process.JobSubmissionRequest(
+                        type = com.example.process.ProcessJobType.CBZ_CONVERSION,
+                        displayName = "Quick Converter (${selectedItems.size})",
+                        sourceLocation = initialFolders.joinToString(", ") { it.folderName },
+                        destinationLocation = SafLibrarySaver.formatTreeDisplayName(context, outputTreeUriString),
+                        totalItems = selectedItems.size,
+                        supportsPause = true,
+                        isDestructive = deleteSourceAfterVerified,
+                        dedupeKey = "quick_converter_batch",
+                        resourceKeys = selectedItems.map { it.documentUri.toString() }.toSet() + outputTreeUriString,
+                        lockMode = com.example.process.JobLockMode.WRITE,
+                        priority = com.example.process.JobPriority.HIGH,
+                        onCancelRequested = {
+                            cancelRequested = true
+                            MangaBackgroundWorkCoordinator.requestCancel()
+                        },
+                    ),
+                )
+            }
+            activeParentProcessJobId = pcJob?.jobId
 
             try {
                 for ((index, item) in selectedItems.withIndex()) {
@@ -1297,6 +1541,9 @@ class QuickConverterCoordinator(
                 }
                 throw e
             } finally {
+                if (activeParentProcessJobId == pcJob?.jobId) {
+                    activeParentProcessJobId = null
+                }
                 MangaBackgroundWorkCoordinator.releaseJob(context, jobId)
                 jobRootDir.deleteRecursively()
             }

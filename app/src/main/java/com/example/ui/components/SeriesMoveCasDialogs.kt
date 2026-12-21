@@ -63,6 +63,10 @@ fun SeriesMoveCasDialogs(
     onDismiss: () -> Unit,
     onDismissSummary: () -> Unit,
     onOpenSafFolderPicker: () -> Unit = {},
+    onConfirmCasWithDuplicates: () -> Unit = {},
+    onDismissCasDuplicateWarning: () -> Unit = {},
+    onDismissPostCasPrompt: () -> Unit = {},
+    onOpenDuplicateScanner: () -> Unit = {},
 ) {
     // 1. Move to existing physical Series folder picker
     if (state.isMovePickerOpen) {
@@ -422,6 +426,88 @@ fun SeriesMoveCasDialogs(
                     modifier = Modifier.testTag("batch_summary_close_button"),
                 ) {
                     Text(stringResource(R.string.action_close))
+                }
+            },
+        )
+    }
+
+    // 6. Pre-CAS duplicate warning dialog (never discards or deletes originals)
+    if (state.casSelectionDuplicates.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = onDismissCasDuplicateWarning,
+            title = { Text(stringResource(R.string.cas_dup_warning_title)) },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 260.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = stringResource(
+                            R.string.cas_dup_warning_body,
+                            state.casSelectionDuplicates.size,
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    HorizontalDivider()
+                    state.casSelectionDuplicates.take(12).forEach { hit ->
+                        Text(
+                            text = "• ${hit.fileName} — ${hit.reason}" +
+                                (hit.existingMatch?.let { " ($it)" } ?: ""),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = onConfirmCasWithDuplicates,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("cas_dup_proceed_button"),
+                ) {
+                    Text(stringResource(R.string.cas_dup_continue))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = onDismissCasDuplicateWarning,
+                    modifier = Modifier.minimumInteractiveComponentSize(),
+                ) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            },
+        )
+    }
+
+    // 7. Post-CAS optional Duplicate Scanner prompt (shown after summary closes)
+    if (state.showPostCasScannerPrompt && state.summary == null && !state.isProcessing) {
+        AlertDialog(
+            onDismissRequest = onDismissPostCasPrompt,
+            title = { Text(stringResource(R.string.cas_post_prompt_title)) },
+            text = { Text(stringResource(R.string.cas_post_prompt_body)) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDismissPostCasPrompt()
+                        onOpenDuplicateScanner()
+                    },
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("cas_post_open_scanner_button"),
+                ) {
+                    Text(stringResource(R.string.cas_post_prompt_scan))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = onDismissPostCasPrompt,
+                    modifier = Modifier.minimumInteractiveComponentSize(),
+                ) {
+                    Text(stringResource(R.string.cas_post_prompt_later))
                 }
             },
         )

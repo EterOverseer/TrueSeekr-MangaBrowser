@@ -350,6 +350,9 @@ class MangaEnhancementManager(
                             isDestructive = false,
                             dedupeKey = "enhance_${chapter.chapterKey}",
                             resourceKeys = setOf(chapter.documentUri.toString()),
+                            lockMode = com.example.process.JobLockMode.WRITE,
+                            priority = com.example.process.JobPriority.HIGH,
+                            allowQueueing = true,
                             onCancelRequested = {
                                 cancelJobForCandidate(candidateId)
                             },
@@ -357,6 +360,7 @@ class MangaEnhancementManager(
                     )
                     val jobId = when (submitted) {
                         is JobSubmissionResult.Accepted -> submitted.job.jobId
+                        is JobSubmissionResult.Queued -> submitted.job.jobId
                         is JobSubmissionResult.DuplicateBlocked -> {
                             setStatus(submitted.reason)
                             continue
@@ -366,7 +370,6 @@ class MangaEnhancementManager(
                             continue
                         }
                         is JobSubmissionResult.ConcurrencyLimitReached -> {
-                            // Still accept into our serial enhancement queue with synthetic jobId
                             "enh_q_${candidateId}"
                         }
                         null -> "enh_local_${candidateId}"

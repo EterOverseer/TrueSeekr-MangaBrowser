@@ -420,7 +420,7 @@ class MangaImageEnhancerUnitTest {
 
     @Test
     fun backupCodec_versionIsBumpedToV6AndMigratesLegacyV5() {
-        assertEquals(6, BrowserBackupSnapshot.CURRENT_VERSION)
+        assertEquals(7, BrowserBackupSnapshot.CURRENT_VERSION)
         // Legacy v5 backup still imports cleanly with compatibility warning
         val v5Json = """{"format":"trueseekr_browser_backup","version":5,"settings":{"homepageUrl":"https://example.org"}}"""
         val v5Parsed = BrowserDataBackupCodec.decode(v5Json)

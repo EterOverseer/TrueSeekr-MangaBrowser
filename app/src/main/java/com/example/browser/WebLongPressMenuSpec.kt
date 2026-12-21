@@ -272,6 +272,9 @@ object WebLongPressMenuSpec {
         DetectedImageType.GIF -> "image/gif"
         DetectedImageType.WEBP -> "image/webp"
         DetectedImageType.AVIF -> "image/avif"
+        DetectedImageType.BMP -> "image/bmp"
+        DetectedImageType.TIFF -> "image/tiff"
+        DetectedImageType.HEIC -> "image/heic"
         DetectedImageType.OTHER -> "application/octet-stream"
     }
 

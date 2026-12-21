@@ -303,6 +303,9 @@ class MangaLibraryCoordinator(
                     displayName = "Scan ${displayName.ifBlank { "Library" }}",
                     sourceLocation = effectiveUri,
                     dedupeKey = "library_scan_${resolvedId.orEmpty()}",
+                    resourceKeys = if (effectiveUri.isNotBlank()) setOf(effectiveUri) else emptySet(),
+                    lockMode = com.example.process.JobLockMode.READ,
+                    priority = com.example.process.JobPriority.LOW,
                     onCancelRequested = { scanJob?.cancel() },
                 ),
             )

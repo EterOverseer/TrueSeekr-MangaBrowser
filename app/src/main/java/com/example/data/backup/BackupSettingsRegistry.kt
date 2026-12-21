@@ -115,6 +115,18 @@ object BackupSettingsRegistry {
         "processWidgetDisplayModeId",
         "enhancerConfigJson",
         "enhancerModelsMetadataJson",
+        "schedulerPolicyJson",
+        "schedulerNotificationsEnabled",
+        "schedulerIncludeHistoryInBackup",
+        "adBlockProtectionMode",
+        "filterUpdateFrequency",
+        "adBlockCosmeticFiltering",
+        "adBlockTrackingProtection",
+        "adBlockRedirectBlocking",
+        "adBlockExternalAppBlocking",
+        "mediaAutoDetectEnabled",
+        "mediaBackgroundPlaybackEnabled",
+        "mediaMiniControlsEnabled",
     )
 
     private val barHeightDescriptors: List<BackupSettingDescriptor> =
@@ -455,6 +467,114 @@ object BackupSettingsRegistry {
                 state.copy(enhancerModelsMetadataJson = v)
             },
         ),
+        BackupSettingDescriptor(
+            backupKey = "schedulerPolicyJson",
+            prefKeyName = "scheduler_policy_json",
+            extract = { it.schedulerPolicyJson },
+            apply = { state, raw ->
+                val v = raw as? String ?: return@BackupSettingDescriptor state
+                state.copy(schedulerPolicyJson = v)
+            },
+        ),
+        BackupSettingDescriptor(
+            backupKey = "schedulerNotificationsEnabled",
+            prefKeyName = "scheduler_notifications_enabled",
+            extract = { it.schedulerNotificationsEnabled },
+            apply = { state, raw ->
+                val v = asBooleanOrNull(raw) ?: return@BackupSettingDescriptor state
+                state.copy(schedulerNotificationsEnabled = v)
+            },
+        ),
+        BackupSettingDescriptor(
+            backupKey = "schedulerIncludeHistoryInBackup",
+            prefKeyName = "scheduler_include_history_in_backup",
+            extract = { it.schedulerIncludeHistoryInBackup },
+            apply = { state, raw ->
+                val v = asBooleanOrNull(raw) ?: return@BackupSettingDescriptor state
+                state.copy(schedulerIncludeHistoryInBackup = v)
+            },
+        ),
+        BackupSettingDescriptor(
+            backupKey = "adBlockProtectionMode",
+            prefKeyName = "adblock_protection_mode",
+            extract = { it.adBlockProtectionMode },
+            apply = { state, raw ->
+                val v = raw as? String ?: return@BackupSettingDescriptor state
+                state.copy(adBlockProtectionMode = com.example.browser.AdBlockProtectionMode.fromId(v).id)
+            },
+        ),
+        BackupSettingDescriptor(
+            backupKey = "filterUpdateFrequency",
+            prefKeyName = "adblock_filter_update_frequency",
+            extract = { it.filterUpdateFrequency },
+            apply = { state, raw ->
+                val v = raw as? String ?: return@BackupSettingDescriptor state
+                state.copy(filterUpdateFrequency = com.example.browser.FilterUpdateFrequency.fromId(v).id)
+            },
+        ),
+        BackupSettingDescriptor(
+            backupKey = "adBlockCosmeticFiltering",
+            prefKeyName = "adblock_cosmetic_filtering",
+            extract = { it.adBlockCosmeticFiltering },
+            apply = { state, raw ->
+                val v = asBooleanOrNull(raw) ?: return@BackupSettingDescriptor state
+                state.copy(adBlockCosmeticFiltering = v)
+            },
+        ),
+        BackupSettingDescriptor(
+            backupKey = "adBlockTrackingProtection",
+            prefKeyName = "adblock_tracking_protection",
+            extract = { it.adBlockTrackingProtection },
+            apply = { state, raw ->
+                val v = asBooleanOrNull(raw) ?: return@BackupSettingDescriptor state
+                state.copy(adBlockTrackingProtection = v)
+            },
+        ),
+        BackupSettingDescriptor(
+            backupKey = "adBlockRedirectBlocking",
+            prefKeyName = "adblock_redirect_blocking",
+            extract = { it.adBlockRedirectBlocking },
+            apply = { state, raw ->
+                val v = asBooleanOrNull(raw) ?: return@BackupSettingDescriptor state
+                state.copy(adBlockRedirectBlocking = v)
+            },
+        ),
+        BackupSettingDescriptor(
+            backupKey = "adBlockExternalAppBlocking",
+            prefKeyName = "adblock_external_app_blocking",
+            extract = { it.adBlockExternalAppBlocking },
+            apply = { state, raw ->
+                val v = asBooleanOrNull(raw) ?: return@BackupSettingDescriptor state
+                state.copy(adBlockExternalAppBlocking = v)
+            },
+        ),
+        BackupSettingDescriptor(
+            backupKey = "mediaAutoDetectEnabled",
+            prefKeyName = "media_auto_detect",
+            extract = { it.mediaAutoDetectEnabled },
+            apply = { state, raw ->
+                val v = asBooleanOrNull(raw) ?: return@BackupSettingDescriptor state
+                state.copy(mediaAutoDetectEnabled = v)
+            },
+        ),
+        BackupSettingDescriptor(
+            backupKey = "mediaBackgroundPlaybackEnabled",
+            prefKeyName = "media_background_play",
+            extract = { it.mediaBackgroundPlaybackEnabled },
+            apply = { state, raw ->
+                val v = asBooleanOrNull(raw) ?: return@BackupSettingDescriptor state
+                state.copy(mediaBackgroundPlaybackEnabled = v)
+            },
+        ),
+        BackupSettingDescriptor(
+            backupKey = "mediaMiniControlsEnabled",
+            prefKeyName = "media_mini_controls",
+            extract = { it.mediaMiniControlsEnabled },
+            apply = { state, raw ->
+                val v = asBooleanOrNull(raw) ?: return@BackupSettingDescriptor state
+                state.copy(mediaMiniControlsEnabled = v)
+            },
+        ),
     ) + barHeightDescriptors
 
     fun registeredPrefKeyNames(): Set<String> = descriptors.map { it.prefKeyName }.toSet()
@@ -515,6 +635,18 @@ object BackupSettingsRegistry {
         record.processWidgetDisplayModeId?.let { raw["processWidgetDisplayModeId"] = it }
         record.enhancerConfigJson?.let { raw["enhancerConfigJson"] = it }
         record.enhancerModelsMetadataJson?.let { raw["enhancerModelsMetadataJson"] = it }
+        record.schedulerPolicyJson?.let { raw["schedulerPolicyJson"] = it }
+        record.schedulerNotificationsEnabled?.let { raw["schedulerNotificationsEnabled"] = it }
+        record.schedulerIncludeHistoryInBackup?.let { raw["schedulerIncludeHistoryInBackup"] = it }
+        record.adBlockProtectionMode?.let { raw["adBlockProtectionMode"] = it }
+        record.filterUpdateFrequency?.let { raw["filterUpdateFrequency"] = it }
+        record.adBlockCosmeticFiltering?.let { raw["adBlockCosmeticFiltering"] = it }
+        record.adBlockTrackingProtection?.let { raw["adBlockTrackingProtection"] = it }
+        record.adBlockRedirectBlocking?.let { raw["adBlockRedirectBlocking"] = it }
+        record.adBlockExternalAppBlocking?.let { raw["adBlockExternalAppBlocking"] = it }
+        record.mediaAutoDetectEnabled?.let { raw["mediaAutoDetectEnabled"] = it }
+        record.mediaBackgroundPlaybackEnabled?.let { raw["mediaBackgroundPlaybackEnabled"] = it }
+        record.mediaMiniControlsEnabled?.let { raw["mediaMiniControlsEnabled"] = it }
         record.extraValues.forEach { (k, v) ->
             if (k !in raw && v != null) {
                 val barSpec = BarHeightRegistry.specs.firstOrNull { it.backupKey == k }
@@ -577,6 +709,18 @@ object BackupSettingsRegistry {
             processWidgetDisplayModeId = clean["processWidgetDisplayModeId"] as? String,
             enhancerConfigJson = clean["enhancerConfigJson"] as? String,
             enhancerModelsMetadataJson = clean["enhancerModelsMetadataJson"] as? String,
+            schedulerPolicyJson = clean["schedulerPolicyJson"] as? String,
+            schedulerNotificationsEnabled = asBooleanOrNull(clean["schedulerNotificationsEnabled"]),
+            schedulerIncludeHistoryInBackup = asBooleanOrNull(clean["schedulerIncludeHistoryInBackup"]),
+            adBlockProtectionMode = clean["adBlockProtectionMode"] as? String,
+            filterUpdateFrequency = clean["filterUpdateFrequency"] as? String,
+            adBlockCosmeticFiltering = asBooleanOrNull(clean["adBlockCosmeticFiltering"]),
+            adBlockTrackingProtection = asBooleanOrNull(clean["adBlockTrackingProtection"]),
+            adBlockRedirectBlocking = asBooleanOrNull(clean["adBlockRedirectBlocking"]),
+            adBlockExternalAppBlocking = asBooleanOrNull(clean["adBlockExternalAppBlocking"]),
+            mediaAutoDetectEnabled = asBooleanOrNull(clean["mediaAutoDetectEnabled"]),
+            mediaBackgroundPlaybackEnabled = asBooleanOrNull(clean["mediaBackgroundPlaybackEnabled"]),
+            mediaMiniControlsEnabled = asBooleanOrNull(clean["mediaMiniControlsEnabled"]),
             extraValues = extras,
         )
     }

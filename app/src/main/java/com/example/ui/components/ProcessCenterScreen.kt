@@ -31,12 +31,16 @@ import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FolderCopy
 import androidx.compose.material.icons.rounded.HourglassTop
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Terminal
@@ -217,14 +221,17 @@ fun ProcessCenterScreen(
                     when (state.selectedTab) {
                         ProcessPanelTab.ACTIVE -> ProcessJobsListSection(
                             jobs = state.runningJobs,
+                            state = state,
                             emptyIcon = Icons.Rounded.Terminal,
                             emptyText = stringResource(R.string.pc_active_empty),
                             expandedJobId = state.expandedJobId,
                             compactRows = compactRows,
                             listTestTag = "pc_active_jobs_list",
+                            showSchedulerSummary = false,
                             onToggleExpand = { processCenter.toggleExpandedJob(it) },
                             onPauseJob = { processCenter.requestPause(it) },
                             onResumeJob = { processCenter.requestResume(it) },
+                            onRetryJob = { processCenter.requestRetry(it) },
                             onRequestCancelJob = { job ->
                                 if (job.isDestructive || job.totalItems > 1) {
                                     pendingCancelJob = job
@@ -237,14 +244,17 @@ fun ProcessCenterScreen(
 
                         ProcessPanelTab.QUEUE -> ProcessJobsListSection(
                             jobs = state.queuedJobs,
+                            state = state,
                             emptyIcon = Icons.Rounded.HourglassTop,
                             emptyText = stringResource(R.string.pc_queue_empty),
                             expandedJobId = state.expandedJobId,
                             compactRows = compactRows,
                             listTestTag = "pc_queue_jobs_list",
+                            showSchedulerSummary = true,
                             onToggleExpand = { processCenter.toggleExpandedJob(it) },
                             onPauseJob = { processCenter.requestPause(it) },
                             onResumeJob = { processCenter.requestResume(it) },
+                            onRetryJob = { processCenter.requestRetry(it) },
                             onRequestCancelJob = { job ->
                                 if (job.isDestructive || job.totalItems > 1) {
                                     pendingCancelJob = job
@@ -339,63 +349,118 @@ fun ProcessCenterScreen(
 @Composable
 private fun ProcessJobsListSection(
     jobs: List<ProcessJobRecord>,
+    state: ProcessCenterUiState,
     emptyIcon: ImageVector,
     emptyText: String,
     expandedJobId: String?,
     compactRows: Boolean,
     listTestTag: String,
+    showSchedulerSummary: Boolean,
     onToggleExpand: (String) -> Unit,
     onPauseJob: (String) -> Unit,
     onResumeJob: (String) -> Unit,
+    onRetryJob: (String) -> Unit,
     onRequestCancelJob: (ProcessJobRecord) -> Unit,
     onOpenLogsForJob: (String) -> Unit,
 ) {
-    if (jobs.isEmpty()) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .testTag(listTestTag),
-            contentAlignment = Alignment.Center,
-        ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+    Column(modifier = Modifier.fillMaxSize()) {
+        if (showSchedulerSummary) {
+            val policy = state.schedulerPolicy
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 10.dp)
+                    .testTag("pc_scheduler_summary_strip"),
             ) {
-                Icon(
-                    imageVector = emptyIcon,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-                    modifier = Modifier.size(40.dp),
-                )
-                Text(
-                    text = emptyText,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Lock,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = "Scheduler • Locks: ${state.activeLocks.size} • Max Heavy: ${policy.maxLargeArchiveJobs} • Light: ${policy.maxIndependentLightJobs}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
-        return
-    }
 
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .testTag(listTestTag),
-        contentPadding = PaddingValues(bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(if (compactRows) 8.dp else 12.dp),
-    ) {
-        items(jobs, key = { it.jobId }) { job ->
-            val isExpanded = expandedJobId == job.jobId
-            ProcessJobCard(
-                job = job,
-                isExpanded = isExpanded,
-                compact = compactRows,
-                onToggleExpand = { onToggleExpand(job.jobId) },
-                onPause = { onPauseJob(job.jobId) },
-                onResume = { onResumeJob(job.jobId) },
-                onCancel = { onRequestCancelJob(job) },
-                onViewLogs = { onOpenLogsForJob(job.jobId) },
-            )
+        if (jobs.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .testTag(listTestTag),
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(
+                        imageVector = emptyIcon,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                        modifier = Modifier.size(40.dp),
+                    )
+                    Text(
+                        text = emptyText,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            return@Column
+        }
+
+        LazyColumn(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .testTag(listTestTag),
+            contentPadding = PaddingValues(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compactRows) 8.dp else 12.dp),
+        ) {
+            items(jobs, key = { it.jobId }) { job ->
+                val isExpanded = expandedJobId == job.jobId
+                val jobLocks = state.locksForJob(job.jobId)
+                val jobPriority = state.jobPriorities[job.jobId]
+                val canRetry = job.jobId in state.retryableJobIds && (
+                    job.status == ProcessJobStatus.FAILED ||
+                        job.status == ProcessJobStatus.INTERRUPTED ||
+                        job.status == ProcessJobStatus.NEEDS_ATTENTION ||
+                        job.status == ProcessJobStatus.CANCELLED
+                    )
+                ProcessJobCard(
+                    job = job,
+                    isExpanded = isExpanded,
+                    compact = compactRows,
+                    priorityLabel = jobPriority?.name,
+                    lockCount = jobLocks.size,
+                    lockModeSummary = jobLocks.joinToString("/") { it.mode.name.take(1) }.ifBlank { "" },
+                    canRetry = canRetry,
+                    onToggleExpand = { onToggleExpand(job.jobId) },
+                    onPause = { onPauseJob(job.jobId) },
+                    onResume = { onResumeJob(job.jobId) },
+                    onRetry = { onRetryJob(job.jobId) },
+                    onCancel = { onRequestCancelJob(job) },
+                    onViewLogs = { onOpenLogsForJob(job.jobId) },
+                )
+            }
         }
     }
 }
@@ -405,9 +470,14 @@ private fun ProcessJobCard(
     job: ProcessJobRecord,
     isExpanded: Boolean,
     compact: Boolean,
+    priorityLabel: String? = null,
+    lockCount: Int = 0,
+    lockModeSummary: String = "",
+    canRetry: Boolean = false,
     onToggleExpand: () -> Unit,
     onPause: () -> Unit,
     onResume: () -> Unit,
+    onRetry: () -> Unit = {},
     onCancel: () -> Unit,
     onViewLogs: () -> Unit,
 ) {
@@ -465,6 +535,17 @@ private fun ProcessJobCard(
                             if (job.currentStage.isNotBlank()) {
                                 append(" • ")
                                 append(job.currentStage)
+                            }
+                            if (!priorityLabel.isNullOrBlank()) {
+                                append(" • ")
+                                append(priorityLabel)
+                            }
+                            if (lockCount > 0) {
+                                append(" • ")
+                                append("$lockCount Lock")
+                                if (lockModeSummary.isNotBlank()) {
+                                    append(" ($lockModeSummary)")
+                                }
                             }
                         },
                         style = MaterialTheme.typography.labelSmall,
@@ -626,6 +707,22 @@ private fun ProcessJobCard(
                                 Text(stringResource(R.string.pc_action_resume))
                             }
                         }
+                        if (canRetry) {
+                            OutlinedButton(
+                                onClick = onRetry,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("pc_job_retry_${job.jobId}"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(stringResource(R.string.pc_action_retry))
+                            }
+                        }
                         if (job.status.isActive && job.status != ProcessJobStatus.CANCEL_REQUESTED && job.status != ProcessJobStatus.CANCELLING) {
                             OutlinedButton(
                                 onClick = onCancel,
@@ -664,4 +761,8 @@ private fun jobTypeIcon(type: ProcessJobType): ImageVector = when (type) {
     ProcessJobType.IMPORT -> Icons.Rounded.UploadFile
     ProcessJobType.VALIDATION -> Icons.Rounded.Search
     ProcessJobType.MANGA_IMAGE_ENHANCEMENT -> Icons.Rounded.AutoAwesome
+    ProcessJobType.COMICINFO_EDIT -> Icons.Rounded.Description
+    ProcessJobType.MODEL_DOWNLOAD -> Icons.Rounded.Download
+    ProcessJobType.FILTER_UPDATE -> Icons.Rounded.Refresh
+    ProcessJobType.CBZ_DUPLICATE_SCAN -> Icons.Rounded.Search
 }
