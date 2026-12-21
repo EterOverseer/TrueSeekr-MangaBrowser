@@ -247,6 +247,7 @@ data class ProcessJobRecord(
             status == ProcessJobStatus.PENDING ||
             status == ProcessJobStatus.QUEUED ||
             status == ProcessJobStatus.WAITING_FOR_RESOURCE ||
+            status == ProcessJobStatus.WAITING_FOR_USER ||
             status == ProcessJobStatus.PAUSED
         ) {
             return null

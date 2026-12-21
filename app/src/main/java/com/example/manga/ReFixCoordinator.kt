@@ -177,7 +177,7 @@ class ReFixCoordinator(
             ?.firstOrNull { job ->
                 job.type == com.example.process.ProcessJobType.RE_FIX &&
                     job.status == com.example.process.ProcessJobStatus.WAITING_FOR_USER &&
-                    job.checkpointJson.contains("\"kind\":\"refix\"")
+                    runCatching { JSONObject(job.checkpointJson).optString("kind") == "refix" }.getOrDefault(false)
             } ?: return false
         return try {
             val checkpoint = JSONObject(waitingJob.checkpointJson)
@@ -216,6 +216,9 @@ class ReFixCoordinator(
             )
             processCenter.registerWorkflowContinueHandler(waitingJob.jobId) {
                 _state.update { it.copy(isSheetOpen = true) }
+            }
+            processCenter.registerCancelCallback(waitingJob.jobId) {
+                _state.update { it.copy(processJobId = null, isSheetOpen = false) }
             }
             true
         } catch (_: Throwable) {
@@ -421,6 +424,9 @@ class ReFixCoordinator(
                     scanPcJob?.let { job ->
                         processCenter?.registerWorkflowContinueHandler(job.jobId) {
                             _state.update { current -> current.copy(isSheetOpen = true) }
+                        }
+                        processCenter?.registerCancelCallback(job.jobId) {
+                            _state.update { current -> current.copy(processJobId = null, isSheetOpen = false) }
                         }
                     }
                     _state.update {

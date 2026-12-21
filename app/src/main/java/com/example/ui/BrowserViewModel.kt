@@ -635,6 +635,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             processCenter.initializeAndRecoverOnStartup()
             // Re-register durable user-checkpoint actions after Process Center has restored Room jobs.
             reFixCoordinator.restoreWaitingWorkflowOnStartup()
+            quickMoveFailedCoordinator.restoreWaitingWorkflowOnStartup()
+            compareAndDeleteCoordinator.restoreWaitingWorkflowOnStartup()
+            duplicateScannerCoordinator.restoreWaitingWorkflowOnStartup()
             viewModelScope.launch {
                 repository.settings.collect { latest ->
                     val latestPolicy = com.example.process.JobConcurrencyPolicy.fromJson(latest.schedulerPolicyJson)
