@@ -626,13 +626,6 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
             }
         }
 
-        SnackbarHost(
-            hostState = snackbarHostState,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(bottom = 64.dp),
-        )
     }
 
     when (state.activeSheet) {
@@ -1305,4 +1298,13 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
             onImportBackup = { viewModel.requestImportBackup() },
         )
     }
+    // Keep transient feedback above all full-screen sheets and dialogs.
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = 64.dp),
+        )
+
 }
