@@ -2945,22 +2945,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun openReFix() {
-        if (!_directoryHealth.value.isExcluderReady) {
-            _events.tryEmit(
-                BrowserUiEvent.ShowMessage(
-                    appContext.getString(R.string.excluder_manga_required_notice),
-                ),
-            )
-            return
-        }
-        if (!_directoryHealth.value.isConverterPathReady) {
-            _events.tryEmit(
-                BrowserUiEvent.ShowMessage(
-                    appContext.getString(R.string.cbz_reformat_pick_folder_prompt),
-                ),
-            )
-            return
-        }
+        // ReFixCoordinator re-reads settings and validates current SAF grants on every open.
+        // Do not gate this action using the asynchronously refreshed directoryHealth cache.
         reFixCoordinator.openOrReopen()
     }
 
