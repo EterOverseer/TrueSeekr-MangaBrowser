@@ -547,6 +547,13 @@ fun MangaLibraryScreen(
                                                 color = MaterialTheme.colorScheme.error,
                                             )
                                         }
+                                        if (!state.isConverterPathReady) {
+                                            Text(
+                                                text = stringResource(R.string.cbz_reformat_pick_folder_prompt),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.error,
+                                            )
+                                        }
                                     }
                                 },
                                 leadingIcon = {
@@ -581,7 +588,7 @@ fun MangaLibraryScreen(
                                         contentDescription = null,
                                     )
                                 },
-                                enabled = state.isExcluderReady && state.isConverterPathReady,
+                                enabled = true,
                                 onClick = {
                                     overflowMenuExpanded = false
                                     onReFixClick()
