@@ -899,6 +899,41 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
 
     // Compare & Delete is now consolidated inside DuplicateScannerDialog (Duplicate Manager).
 
+    BrowserOverlayDialogs(
+        viewModel = viewModel,
+        snackbarHostState = snackbarHostState,
+    )
+}
+@Composable
+private fun BrowserOverlayDialogs(
+    viewModel: BrowserViewModel,
+    snackbarHostState: SnackbarHostState,
+) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val mangaState by viewModel.mangaState.collectAsStateWithLifecycle()
+    val readerState by viewModel.readerState.collectAsStateWithLifecycle()
+    val seriesPresets by viewModel.seriesPresets.collectAsStateWithLifecycle()
+    val mangaTags by viewModel.mangaTags.collectAsStateWithLifecycle()
+    val quickConverterState by viewModel.quickConverterState.collectAsStateWithLifecycle()
+    val seriesEditState by viewModel.seriesEditState.collectAsStateWithLifecycle()
+    val cbzReformatState by viewModel.cbzReformatState.collectAsStateWithLifecycle()
+    val reFixState by viewModel.reFixState.collectAsStateWithLifecycle()
+    val excluderViewerState by viewModel.excluderViewerState.collectAsStateWithLifecycle()
+    val compareAndDeleteState by viewModel.compareAndDeleteState.collectAsStateWithLifecycle()
+    val quickMoveFailedState by viewModel.quickMoveFailedState.collectAsStateWithLifecycle()
+    val seriesMoveCasState by viewModel.seriesMoveCasState.collectAsStateWithLifecycle()
+    val enhancerState by viewModel.enhancerState.collectAsStateWithLifecycle()
+    val mediaState by viewModel.mediaState.collectAsStateWithLifecycle()
+    val duplicateScannerState by viewModel.duplicateScannerState.collectAsStateWithLifecycle()
+    val longPressTarget by viewModel.longPressTarget.collectAsStateWithLifecycle()
+    val directoryDialogState by viewModel.directoryDialogState.collectAsStateWithLifecycle()
+    val pendingImportConfirmation by viewModel.pendingImportConfirmation.collectAsStateWithLifecycle()
+    val directoryHealth by viewModel.directoryHealth.collectAsStateWithLifecycle()
+    val showInitialSetup by viewModel.showInitialSetup.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    val copiedLinkMsg = androidx.compose.ui.res.stringResource(R.string.long_press_copied_msg)
+
     QuickMoveFailedDialog(
         state = quickMoveFailedState,
         onConfirmMove = { viewModel.quickMoveFailedCoordinator.confirmMoveFailedFiles() },
@@ -1298,6 +1333,7 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
             onImportBackup = { viewModel.requestImportBackup() },
         )
     }
+
     // Keep transient feedback above all full-screen sheets and dialogs.
     Box(
         modifier = Modifier.fillMaxSize(),
@@ -1311,5 +1347,4 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
                 .padding(bottom = 64.dp),
         )
     }
-
 }
