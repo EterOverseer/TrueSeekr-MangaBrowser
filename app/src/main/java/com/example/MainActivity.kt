@@ -826,7 +826,6 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
             directoryDialogState = directoryDialogState,
             isBackEnabled = !readerState.isOpen &&
                 !excluderViewerState.isOpen &&
-                !compareAndDeleteState.isOpen &&
                 !duplicateScannerState.isOpen &&
                 !enhancerState.isCenterOpen,
             onClose = { viewModel.libraryCoordinator.closeLibrary() },
@@ -863,7 +862,11 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
             onReFixClick = { viewModel.openReFix() },
             onExcluderViewerClick = { viewModel.openExcluderViewer() },
             onCompareAndDeleteClick = { viewModel.openCompareAndDelete() },
-            onDuplicateScannerClick = { viewModel.duplicateScannerCoordinator.openAndScan() },
+            onDuplicateScannerClick = {
+                viewModel.duplicateScannerCoordinator.openAndScan(
+                    initialTab = com.example.manga.DuplicateManagerTab.DUPLICATES_IN_PATH,
+                )
+            },
             onQuickMoveFailedClick = { viewModel.openQuickMoveFailed() },
             onToggleSelectionMode = { viewModel.libraryCoordinator.toggleSelectionMode() },
             onExitSelectionMode = { viewModel.libraryCoordinator.exitSelectionMode() },
@@ -872,8 +875,18 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
             onMoveSelectedClick = { viewModel.openMoveSelectedCbz() },
             onCasSelectedClick = { viewModel.openCasSelectedCbz() },
             onEnhanceSelectedClick = { viewModel.openEnhanceSelectedCbz() },
-            compareAndDeleteActiveInBackground = compareAndDeleteState.isJobActiveInBackground,
-            onReopenCompareAndDelete = { viewModel.compareAndDeleteCoordinator.reopen() },
+            compareAndDeleteActiveInBackground = duplicateScannerState.isJobActiveInBackground ||
+                compareAndDeleteState.isJobActiveInBackground,
+            onReopenCompareAndDelete = {
+                if (compareAndDeleteState.isJobActiveInBackground && !duplicateScannerState.isJobActiveInBackground) {
+                    viewModel.duplicateScannerCoordinator.reopen()
+                    viewModel.duplicateScannerCoordinator.selectTab(
+                        com.example.manga.DuplicateManagerTab.COMPARE_WITH_LIBRARY,
+                    )
+                } else {
+                    viewModel.duplicateScannerCoordinator.reopen()
+                }
+            },
             quickMoveFailedActiveInBackground = quickMoveFailedState.isJobActiveInBackground,
             onReopenQuickMoveFailed = { viewModel.quickMoveFailedCoordinator.reopen() },
             enhancerActiveInBackground = enhancerState.isEnhancing,
@@ -891,30 +904,7 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
         )
     }
 
-    if (compareAndDeleteState.isOpen) {
-        CompareAndDeleteScreen(
-            state = compareAndDeleteState,
-            isBackEnabled = !readerState.isOpen,
-            onClose = { viewModel.compareAndDeleteCoordinator.close() },
-            onRescan = { viewModel.compareAndDeleteCoordinator.openAndStartScan() },
-            onSelectFilter = { filter -> viewModel.compareAndDeleteCoordinator.selectFilter(filter) },
-            onToggleSelectItem = { item -> viewModel.compareAndDeleteCoordinator.toggleSelectItem(item) },
-            onToggleSelectAllExact = { viewModel.compareAndDeleteCoordinator.toggleSelectAllExact() },
-            onPreviewItem = { item -> viewModel.compareAndDeleteCoordinator.openPreview(item) },
-            onDismissPreview = { viewModel.compareAndDeleteCoordinator.dismissPreview() },
-            onRequestDelete = { viewModel.compareAndDeleteCoordinator.requestDeleteSelected() },
-            onConfirmDelete = { viewModel.compareAndDeleteCoordinator.confirmDeleteSelectedVerifiedSources() },
-            onDismissDeleteConfirm = { viewModel.compareAndDeleteCoordinator.dismissDeleteConfirm() },
-            onDismissDeleteSummary = { viewModel.compareAndDeleteCoordinator.dismissDeleteSummary() },
-            onCancelActive = {
-                if (compareAndDeleteState.isDeleting) {
-                    viewModel.compareAndDeleteCoordinator.cancelActiveDelete()
-                } else {
-                    viewModel.compareAndDeleteCoordinator.cancelActiveScan()
-                }
-            },
-        )
-    }
+    // Compare & Delete is now consolidated inside DuplicateScannerDialog (Duplicate Manager).
 
     QuickMoveFailedDialog(
         state = quickMoveFailedState,
@@ -991,17 +981,55 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
     if (duplicateScannerState.isOpen) {
         com.example.ui.components.DuplicateScannerDialog(
             state = duplicateScannerState,
+            compareState = compareAndDeleteState,
             onDismiss = { viewModel.duplicateScannerCoordinator.dismiss() },
-            onRescan = { viewModel.duplicateScannerCoordinator.openAndScan() },
-            onSelectFilter = { method -> viewModel.duplicateScannerCoordinator.setFilter(method) },
+            onRescan = { viewModel.duplicateScannerCoordinator.openAndScan(forceRescan = true) },
+            onCancelScan = { viewModel.duplicateScannerCoordinator.cancelActiveScan() },
+            onSelectTab = { tab ->
+                viewModel.duplicateScannerCoordinator.selectTab(tab)
+                if (tab == com.example.manga.DuplicateManagerTab.COMPARE_WITH_LIBRARY &&
+                    !compareAndDeleteState.isScanning &&
+                    !compareAndDeleteState.isDeleting &&
+                    compareAndDeleteState.results.isEmpty()
+                ) {
+                    viewModel.compareAndDeleteCoordinator.openAndStartScan()
+                }
+            },
+            onSelectCategoryFilter = { category ->
+                viewModel.duplicateScannerCoordinator.setCategoryFilter(category)
+            },
+            onAutoSelect = { viewModel.duplicateScannerCoordinator.runAutoSelect() },
+            onClearSelection = { viewModel.duplicateScannerCoordinator.clearSelection() },
+            onKeepItem = { id, group ->
+                viewModel.duplicateScannerCoordinator.keepOnlyInGroup(id, group)
+            },
             onToggleDeleteSelection = { id, group ->
                 viewModel.duplicateScannerCoordinator.toggleDeleteSelection(id, group)
             },
+            onOpenPreview = { group -> viewModel.duplicateScannerCoordinator.openPreview(group) },
+            onDismissPreview = { viewModel.duplicateScannerCoordinator.dismissPreview() },
             onConfirmDeleteSelected = {
                 viewModel.duplicateScannerCoordinator.deleteSelectedDuplicates()
             },
             onDismissDeleteSummary = {
                 viewModel.duplicateScannerCoordinator.clearDeleteSummary()
+            },
+            onCompareStartOrRescan = { viewModel.compareAndDeleteCoordinator.openAndStartScan() },
+            onCompareSelectFilter = { filter -> viewModel.compareAndDeleteCoordinator.selectFilter(filter) },
+            onCompareToggleSelect = { item -> viewModel.compareAndDeleteCoordinator.toggleSelectItem(item) },
+            onCompareToggleSelectAllExact = { viewModel.compareAndDeleteCoordinator.toggleSelectAllExact() },
+            onComparePreviewItem = { item -> viewModel.compareAndDeleteCoordinator.openPreview(item) },
+            onCompareDismissPreview = { viewModel.compareAndDeleteCoordinator.dismissPreview() },
+            onCompareRequestDelete = { viewModel.compareAndDeleteCoordinator.requestDeleteSelected() },
+            onCompareConfirmDelete = { viewModel.compareAndDeleteCoordinator.confirmDeleteSelectedVerifiedSources() },
+            onCompareDismissDeleteConfirm = { viewModel.compareAndDeleteCoordinator.dismissDeleteConfirm() },
+            onCompareDismissDeleteSummary = { viewModel.compareAndDeleteCoordinator.dismissDeleteSummary() },
+            onCompareCancelActive = {
+                if (compareAndDeleteState.isDeleting) {
+                    viewModel.compareAndDeleteCoordinator.cancelActiveDelete()
+                } else {
+                    viewModel.compareAndDeleteCoordinator.cancelActiveScan()
+                }
             },
         )
     }
@@ -1246,6 +1274,8 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
             pending = pending,
             onConfirmMerge = { viewModel.confirmApplyBackupImport(ImportMode.MERGE) },
             onConfirmReplace = { viewModel.confirmApplyBackupImport(ImportMode.REPLACE) },
+            onRemapPath = { itemId -> viewModel.requestRemapBackupPath(itemId) },
+            onRemapRoot = { viewModel.requestRemapBackupRoot() },
             onDismiss = { viewModel.dismissImportBackupConfirm() },
         )
     }

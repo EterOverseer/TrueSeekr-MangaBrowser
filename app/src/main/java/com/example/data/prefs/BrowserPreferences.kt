@@ -76,6 +76,8 @@ data class BrowserSettingsState(
     val mediaAutoDetectEnabled: Boolean = true,
     val mediaBackgroundPlaybackEnabled: Boolean = true,
     val mediaMiniControlsEnabled: Boolean = true,
+    val refixScanLimitsEncoded: String = "",
+    val duplicateAutoSelectConfigEncoded: String = "",
 ) {
     fun barHeightFor(block: BrowserBarBlock): Int =
         BarHeightRegistry.clamp(
@@ -139,6 +141,8 @@ class BrowserPreferences(private val context: Context) {
         val MEDIA_AUTO_DETECT = booleanPreferencesKey("media_auto_detect")
         val MEDIA_BACKGROUND_PLAY = booleanPreferencesKey("media_background_play")
         val MEDIA_MINI_CONTROLS = booleanPreferencesKey("media_mini_controls")
+        val REFIX_SCAN_LIMITS = stringPreferencesKey("refix_scan_limits")
+        val DUPLICATE_AUTO_SELECT_CONFIG = stringPreferencesKey("duplicate_auto_select_config")
 
         val ALL_DECLARED_KEY_NAMES: Set<String> = setOf(
             ACTIVE_TAB_ID.name,
@@ -189,6 +193,8 @@ class BrowserPreferences(private val context: Context) {
             MEDIA_AUTO_DETECT.name,
             MEDIA_BACKGROUND_PLAY.name,
             MEDIA_MINI_CONTROLS.name,
+            REFIX_SCAN_LIMITS.name,
+            DUPLICATE_AUTO_SELECT_CONFIG.name,
         ) + BAR_HEIGHT_KEYS.values.map { it.name }
     }
 
@@ -255,6 +261,8 @@ class BrowserPreferences(private val context: Context) {
             mediaAutoDetectEnabled = prefs[Keys.MEDIA_AUTO_DETECT] ?: true,
             mediaBackgroundPlaybackEnabled = prefs[Keys.MEDIA_BACKGROUND_PLAY] ?: true,
             mediaMiniControlsEnabled = prefs[Keys.MEDIA_MINI_CONTROLS] ?: true,
+            refixScanLimitsEncoded = prefs[Keys.REFIX_SCAN_LIMITS].orEmpty(),
+            duplicateAutoSelectConfigEncoded = prefs[Keys.DUPLICATE_AUTO_SELECT_CONFIG].orEmpty(),
         )
     }
 
@@ -463,6 +471,14 @@ class BrowserPreferences(private val context: Context) {
 
     suspend fun setMediaMiniControlsEnabled(enabled: Boolean) {
         context.browserDataStore.edit { it[Keys.MEDIA_MINI_CONTROLS] = enabled }
+    }
+
+    suspend fun setRefixScanLimitsEncoded(encoded: String) {
+        context.browserDataStore.edit { it[Keys.REFIX_SCAN_LIMITS] = encoded }
+    }
+
+    suspend fun setDuplicateAutoSelectConfigEncoded(encoded: String) {
+        context.browserDataStore.edit { it[Keys.DUPLICATE_AUTO_SELECT_CONFIG] = encoded }
     }
 
     companion object {

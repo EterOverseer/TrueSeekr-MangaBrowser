@@ -127,6 +127,8 @@ object BackupSettingsRegistry {
         "mediaAutoDetectEnabled",
         "mediaBackgroundPlaybackEnabled",
         "mediaMiniControlsEnabled",
+        "refixScanLimitsEncoded",
+        "duplicateAutoSelectConfigEncoded",
     )
 
     private val barHeightDescriptors: List<BackupSettingDescriptor> =
@@ -575,6 +577,24 @@ object BackupSettingsRegistry {
                 state.copy(mediaMiniControlsEnabled = v)
             },
         ),
+        BackupSettingDescriptor(
+            backupKey = "refixScanLimitsEncoded",
+            prefKeyName = "refix_scan_limits",
+            extract = { it.refixScanLimitsEncoded },
+            apply = { state, raw ->
+                val v = raw as? String ?: return@BackupSettingDescriptor state
+                state.copy(refixScanLimitsEncoded = v)
+            },
+        ),
+        BackupSettingDescriptor(
+            backupKey = "duplicateAutoSelectConfigEncoded",
+            prefKeyName = "duplicate_auto_select_config",
+            extract = { it.duplicateAutoSelectConfigEncoded },
+            apply = { state, raw ->
+                val v = raw as? String ?: return@BackupSettingDescriptor state
+                state.copy(duplicateAutoSelectConfigEncoded = v)
+            },
+        ),
     ) + barHeightDescriptors
 
     fun registeredPrefKeyNames(): Set<String> = descriptors.map { it.prefKeyName }.toSet()
@@ -647,6 +667,8 @@ object BackupSettingsRegistry {
         record.mediaAutoDetectEnabled?.let { raw["mediaAutoDetectEnabled"] = it }
         record.mediaBackgroundPlaybackEnabled?.let { raw["mediaBackgroundPlaybackEnabled"] = it }
         record.mediaMiniControlsEnabled?.let { raw["mediaMiniControlsEnabled"] = it }
+        record.refixScanLimitsEncoded?.let { raw["refixScanLimitsEncoded"] = it }
+        record.duplicateAutoSelectConfigEncoded?.let { raw["duplicateAutoSelectConfigEncoded"] = it }
         record.extraValues.forEach { (k, v) ->
             if (k !in raw && v != null) {
                 val barSpec = BarHeightRegistry.specs.firstOrNull { it.backupKey == k }
@@ -721,6 +743,8 @@ object BackupSettingsRegistry {
             mediaAutoDetectEnabled = asBooleanOrNull(clean["mediaAutoDetectEnabled"]),
             mediaBackgroundPlaybackEnabled = asBooleanOrNull(clean["mediaBackgroundPlaybackEnabled"]),
             mediaMiniControlsEnabled = asBooleanOrNull(clean["mediaMiniControlsEnabled"]),
+            refixScanLimitsEncoded = clean["refixScanLimitsEncoded"] as? String,
+            duplicateAutoSelectConfigEncoded = clean["duplicateAutoSelectConfigEncoded"] as? String,
             extraValues = extras,
         )
     }

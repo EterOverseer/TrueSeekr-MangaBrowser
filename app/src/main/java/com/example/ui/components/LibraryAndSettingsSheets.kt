@@ -648,14 +648,27 @@ fun ImportBackupConfirmDialog(
     pending: PendingImportConfirmation,
     onConfirmMerge: () -> Unit,
     onConfirmReplace: () -> Unit,
+    onRemapPath: (String) -> Unit = {},
+    onRemapRoot: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     val s = pending.summary
+    val plan = pending.smartPathPlan
+    var showPathDetails by remember {
+        mutableStateOf(plan?.hasProblemPaths == true)
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.backup_import_confirm_title)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
                 Text(
                     text = stringResource(R.string.backup_import_confirm_file, pending.fileName),
                     style = MaterialTheme.typography.titleSmall,
@@ -702,7 +715,136 @@ fun ImportBackupConfirmDialog(
                     ),
                     style = MaterialTheme.typography.bodyMedium,
                 )
-                if (pending.directoriesNeedingReconnectionCount > 0) {
+
+                if (plan != null && plan.hasAnySavedPaths) {
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                    Surface(
+                        color = if (plan.hasProblemPaths) {
+                            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f)
+                        } else {
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("smart_path_restore_card"),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "Smart Path Restore",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    text = "${plan.validCount}/${plan.items.size} ready",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (plan.hasProblemPaths) {
+                                        MaterialTheme.colorScheme.error
+                                    } else {
+                                        MaterialTheme.colorScheme.primary
+                                    },
+                                )
+                            }
+                            Text(
+                                text = if (plan.canOneTapRestore) {
+                                    "All saved folder paths verified and accessible. Use Confirm & Restore All Paths below."
+                                } else {
+                                    "${plan.problemCount} path(s) need attention. Existing valid paths are preserved automatically."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            plan.warnings.forEach { warn ->
+                                Text(
+                                    text = "• $warn",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                TextButton(
+                                    onClick = { showPathDetails = !showPathDetails },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("smart_path_toggle_review_button"),
+                                ) {
+                                    Text(if (showPathDetails) "Hide Paths" else "Review / Edit Paths")
+                                }
+                                if (plan.hasProblemPaths) {
+                                    TextButton(
+                                        onClick = onRemapRoot,
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("smart_path_match_root_button"),
+                                    ) {
+                                        Text("Match Root Folder")
+                                    }
+                                }
+                            }
+                            AnimatedVisibility(visible = showPathDetails) {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    plan.items.forEach { item ->
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                                            shape = RoundedCornerShape(8.dp),
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = item.displayName,
+                                                        style = MaterialTheme.typography.labelLarge,
+                                                    )
+                                                    val statusLabel = if (item.remappedUri.isNotBlank()) {
+                                                        "Remapped & Verified"
+                                                    } else {
+                                                        item.status.label
+                                                    }
+                                                    Text(
+                                                        text = "$statusLabel • ${item.savedPathHint.ifBlank { item.detailMessage }}",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = if (item.isReadyToRestore) {
+                                                            MaterialTheme.colorScheme.primary
+                                                        } else {
+                                                            MaterialTheme.colorScheme.error
+                                                        },
+                                                    )
+                                                }
+                                                TextButton(
+                                                    onClick = { onRemapPath(item.id) },
+                                                    modifier = Modifier
+                                                        .minimumInteractiveComponentSize()
+                                                        .testTag("smart_path_remap_${item.id}"),
+                                                ) {
+                                                    Text(if (item.isReadyToRestore) "Change" else "Remap")
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else if (pending.directoriesNeedingReconnectionCount > 0) {
                     Surface(
                         color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
                         shape = RoundedCornerShape(10.dp),
@@ -721,6 +863,7 @@ fun ImportBackupConfirmDialog(
                         )
                     }
                 }
+
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = stringResource(R.string.backup_import_mode_hint),
@@ -732,18 +875,30 @@ fun ImportBackupConfirmDialog(
                     onClick = onConfirmMerge,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
                         .testTag("backup_import_merge_button"),
                 ) {
-                    Text(stringResource(R.string.backup_import_merge))
+                    Text(
+                        if (plan?.canOneTapRestore == true) {
+                            "Confirm & Restore All Paths (Merge)"
+                        } else {
+                            stringResource(R.string.backup_import_merge)
+                        },
+                    )
                 }
                 OutlinedButton(
                     onClick = onConfirmReplace,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
                         .testTag("backup_import_replace_button"),
                 ) {
                     Text(
-                        text = stringResource(R.string.backup_import_replace),
+                        text = if (plan?.canOneTapRestore == true) {
+                            "Confirm & Restore All Paths (Replace)"
+                        } else {
+                            stringResource(R.string.backup_import_replace)
+                        },
                         color = MaterialTheme.colorScheme.error,
                     )
                 }
@@ -753,7 +908,9 @@ fun ImportBackupConfirmDialog(
         dismissButton = {
             TextButton(
                 onClick = onDismiss,
-                modifier = Modifier.testTag("backup_import_cancel_button"),
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("backup_import_cancel_button"),
             ) {
                 Text(stringResource(R.string.action_cancel))
             }

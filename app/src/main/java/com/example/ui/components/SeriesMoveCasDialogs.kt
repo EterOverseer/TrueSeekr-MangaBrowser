@@ -453,12 +453,31 @@ fun SeriesMoveCasDialogs(
                     )
                     HorizontalDivider()
                     state.casSelectionDuplicates.take(12).forEach { hit ->
-                        Text(
-                            text = "• ${hit.fileName} — ${hit.reason}" +
-                                (hit.existingMatch?.let { " ($it)" } ?: ""),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            val badge = if (hit.isConfirmedContentMatch) "[Confirmed SHA-256]" else "[Potential Match]"
+                            Text(
+                                text = "• $badge ${hit.fileName}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (hit.isConfirmedContentMatch) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                            )
+                            Text(
+                                text = "  ${hit.reason}" +
+                                    (hit.existingMatch?.let { " — matches $it" } ?: ""),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            if (hit.existingLocation.isNotBlank()) {
+                                Text(
+                                    text = "  Location: ${hit.existingLocation}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
                     }
                 }
             },

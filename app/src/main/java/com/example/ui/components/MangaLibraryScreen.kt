@@ -604,27 +604,12 @@ fun MangaLibraryScreen(
                                 },
                                 modifier = Modifier.testTag("library_overflow_excluder_viewer"),
                             )
-                            // Compare & Delete & Duplicate Scanner: HIDDEN entirely outside CBZ Converter Path (DESTINATION)
+                            // Duplicate Manager (consolidated Compare & Delete + Duplicate Detection):
+                            // Accessible ONLY when browsing CBZ Converter Path (DESTINATION)
                             if (isDestinationDirectory) {
                                 DropdownMenuItem(
                                     text = {
-                                        Text(stringResource(R.string.compare_delete_menu_item))
-                                    },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Rounded.CompareArrows,
-                                            contentDescription = null,
-                                        )
-                                    },
-                                    onClick = {
-                                        overflowMenuExpanded = false
-                                        onCompareAndDeleteClick()
-                                    },
-                                    modifier = Modifier.testTag("library_overflow_compare_delete"),
-                                )
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(stringResource(R.string.dup_scanner_button))
+                                        Text(stringResource(R.string.duplicate_manager_title))
                                     },
                                     leadingIcon = {
                                         Icon(
@@ -636,7 +621,7 @@ fun MangaLibraryScreen(
                                         overflowMenuExpanded = false
                                         onDuplicateScannerClick()
                                     },
-                                    modifier = Modifier.testTag("library_overflow_duplicate_scanner"),
+                                    modifier = Modifier.testTag("library_overflow_duplicate_manager"),
                                 )
                             }
                             DropdownMenuItem(
@@ -831,7 +816,7 @@ fun MangaLibraryScreen(
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Text(
-                            text = "Compare & Delete running in background — tap to view",
+                            text = "Duplicate Manager running in background — tap to view",
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                         )

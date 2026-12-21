@@ -813,6 +813,17 @@ private fun ReFixResultRow(res: ReFixFolderResult) {
                     MaterialTheme.colorScheme.onSurfaceVariant
                 },
             )
+            if (res.diagnosticsSummary.isNotBlank()) {
+                Text(
+                    text = res.diagnosticsSummary,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (res.hasZeroReadableMedia) {
+                        MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.9f)
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    },
+                )
+            }
 
             if (res.hasZeroReadableMedia) {
                 Surface(
@@ -834,7 +845,7 @@ private fun ReFixResultRow(res: ReFixFolderResult) {
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = stringResource(R.string.refix_zero_images_warning),
+                            text = res.failureReason.ifBlank { stringResource(R.string.refix_zero_images_warning) },
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onError,
                         )

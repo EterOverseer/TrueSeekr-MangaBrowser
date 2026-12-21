@@ -30,6 +30,7 @@ enum class ProcessJobType(
     MODEL_DOWNLOAD("MODEL_DOWNLOAD", "Model Download", ProcessLogCategory.ENHANCE, isHeavy = false),
     FILTER_UPDATE("FILTER_UPDATE", "Filter Update", ProcessLogCategory.SCAN, isHeavy = false),
     CBZ_DUPLICATE_SCAN("CBZ_DUPLICATE_SCAN", "Duplicate Scan", ProcessLogCategory.SCAN, isHeavy = false),
+    DUPLICATE_MANAGER_SCAN("DUPLICATE_MANAGER_SCAN", "Duplicate Manager Scan", ProcessLogCategory.SCAN, isHeavy = false),
     ;
 
     companion object {

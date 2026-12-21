@@ -81,7 +81,8 @@ data class JobConcurrencyPolicy(
         ProcessJobType.COMPARE,
         ProcessJobType.VALIDATION,
         ProcessJobType.FILTER_UPDATE,
-        ProcessJobType.CBZ_DUPLICATE_SCAN -> maxIndependentLightJobs
+        ProcessJobType.CBZ_DUPLICATE_SCAN,
+        ProcessJobType.DUPLICATE_MANAGER_SCAN -> maxIndependentLightJobs
     }
 
     fun toJson(): String = JSONObject().apply {
@@ -146,7 +147,8 @@ object JobPriorityManager {
         ProcessJobType.COMPARE,
         ProcessJobType.VALIDATION,
         ProcessJobType.FILTER_UPDATE,
-        ProcessJobType.CBZ_DUPLICATE_SCAN -> JobPriority.LOW
+        ProcessJobType.CBZ_DUPLICATE_SCAN,
+        ProcessJobType.DUPLICATE_MANAGER_SCAN -> JobPriority.LOW
     }
 }
 

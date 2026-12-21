@@ -195,6 +195,8 @@ data class BackupSettingsRecord(
     val mediaAutoDetectEnabled: Boolean? = null,
     val mediaBackgroundPlaybackEnabled: Boolean? = null,
     val mediaMiniControlsEnabled: Boolean? = null,
+    val refixScanLimitsEncoded: String? = null,
+    val duplicateAutoSelectConfigEncoded: String? = null,
     val extraValues: Map<String, Any?> = emptyMap(),
 ) {
     companion object {
@@ -250,6 +252,8 @@ data class BackupSettingsRecord(
                 mediaAutoDetectEnabled = state.mediaAutoDetectEnabled,
                 mediaBackgroundPlaybackEnabled = state.mediaBackgroundPlaybackEnabled,
                 mediaMiniControlsEnabled = state.mediaMiniControlsEnabled,
+                refixScanLimitsEncoded = state.refixScanLimitsEncoded,
+                duplicateAutoSelectConfigEncoded = state.duplicateAutoSelectConfigEncoded,
                 extraValues = dynamicBarHeights,
             )
         }

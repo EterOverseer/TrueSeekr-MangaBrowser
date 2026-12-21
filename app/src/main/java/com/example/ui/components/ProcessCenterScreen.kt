@@ -764,5 +764,6 @@ private fun jobTypeIcon(type: ProcessJobType): ImageVector = when (type) {
     ProcessJobType.COMICINFO_EDIT -> Icons.Rounded.Description
     ProcessJobType.MODEL_DOWNLOAD -> Icons.Rounded.Download
     ProcessJobType.FILTER_UPDATE -> Icons.Rounded.Refresh
-    ProcessJobType.CBZ_DUPLICATE_SCAN -> Icons.Rounded.Search
+    ProcessJobType.CBZ_DUPLICATE_SCAN,
+    ProcessJobType.DUPLICATE_MANAGER_SCAN -> Icons.Rounded.Search
 }

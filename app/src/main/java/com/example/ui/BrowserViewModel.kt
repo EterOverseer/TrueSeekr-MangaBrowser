@@ -189,6 +189,7 @@ data class PendingImportConfirmation(
     val snapshot: BrowserBackupSnapshot,
     val summary: BackupCountsSummary,
     val directoriesNeedingReconnectionCount: Int = 0,
+    val smartPathPlan: com.example.data.backup.SmartPathRestorePlan? = null,
 )
 
 sealed interface LibraryDirectoryDialogState {
@@ -219,6 +220,8 @@ private sealed interface PendingSafRequest {
     data object AddDirectory : PendingSafRequest
     data class EditDirectoryLocation(val entryId: String) : PendingSafRequest
     data class AssignSelectedDirectory(val entryId: String) : PendingSafRequest
+    data class RemapBackupPath(val itemId: String) : PendingSafRequest
+    data object RemapBackupRoot : PendingSafRequest
 }
 
 class BrowserViewModel(application: Application) : AndroidViewModel(application), WebViewCallbacks {
@@ -464,6 +467,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val current = libraryState.value
         val selectedEntry = current.directories.firstOrNull { it.id == current.selectedDirectoryId }
         if (selectedEntry?.defaultKind != DefaultDirectoryKind.DESTINATION) return
+        duplicateScannerCoordinator.openAndScan(
+            initialTab = com.example.manga.DuplicateManagerTab.COMPARE_WITH_LIBRARY,
+            forceRescan = false,
+        )
         compareAndDeleteCoordinator.openAndStartScan()
     }
 
@@ -1769,22 +1776,43 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                             BrowserUiEvent.ShowMessage(appContext.getString(R.string.backup_import_empty)),
                         )
                     } else {
-                        val reconnectCount = withContext(Dispatchers.IO) {
-                            parsed.snapshot.directories.count { dir ->
-                                dir.treeUri.isNotBlank() &&
-                                    !SafLibrarySaver.hasReadTreePermission(appContext, dir.treeUri)
-                            }
+                        val currentSettings = repository.settings.first()
+                        val smartPlan = withContext(Dispatchers.IO) {
+                            com.example.data.backup.SmartPathRestoreManager.buildPlan(
+                                snapshot = parsed.snapshot,
+                                currentSettings = currentSettings,
+                                currentDirectories = currentSettings.libraryDirectoriesConfig,
+                                probe = { uriString, pathHint ->
+                                    com.example.data.backup.SmartPathRestoreManager.probeWithAndroidSaf(
+                                        appContext,
+                                        uriString,
+                                        pathHint,
+                                    )
+                                },
+                            )
                         }
+                        val reconnectCount = smartPlan.problemCount
                         _pendingImportConfirmation.value = PendingImportConfirmation(
                             fileName = fileName,
                             snapshot = parsed.snapshot,
                             summary = summary,
                             directoriesNeedingReconnectionCount = reconnectCount,
+                            smartPathPlan = smartPlan,
                         )
                     }
                 }
             }
         }
+    }
+
+    fun requestRemapBackupPath(itemId: String) {
+        pendingSafRequest = PendingSafRequest.RemapBackupPath(itemId)
+        _events.tryEmit(BrowserUiEvent.LaunchSafFolderPicker)
+    }
+
+    fun requestRemapBackupRoot() {
+        pendingSafRequest = PendingSafRequest.RemapBackupRoot
+        _events.tryEmit(BrowserUiEvent.LaunchSafFolderPicker)
     }
 
     fun dismissImportBackupConfirm() {
@@ -1830,6 +1858,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     currentStage = "Applying backup (${mode.name})",
                     progressPercent = 40,
                 )
+                val preImportSettings = repository.settings.first()
                 val report = withContext(Dispatchers.IO) {
                     repository.applyBackupSnapshot(
                         snapshot = pending.snapshot,
@@ -1839,6 +1868,34 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                             SafLibrarySaver.hasReadTreePermission(appContext, treeUri)
                         },
                     )
+                }
+                pending.smartPathPlan?.let { plan ->
+                    val afterImportSettings = repository.settings.first()
+                    val pathResult = withContext(Dispatchers.IO) {
+                        com.example.data.backup.SmartPathRestoreManager.applyPlanAtomically(
+                            plan = plan,
+                            currentSettings = preImportSettings,
+                            currentDirectories = if (mode == ImportMode.REPLACE) {
+                                afterImportSettings.libraryDirectoriesConfig
+                            } else {
+                                preImportSettings.libraryDirectoriesConfig
+                            },
+                            persistPaths = { lib, conv, excl, dirs ->
+                                repository.setMangaLibraryUri(lib)
+                                repository.setConverterOutputUri(conv)
+                                repository.setExcluderMangaUri(excl)
+                                repository.setLibraryDirectoriesConfig(dirs)
+                            },
+                        )
+                    }
+                    if (pathResult.rolledBack) {
+                        _events.tryEmit(
+                            BrowserUiEvent.ShowMessage(
+                                pathResult.errorMessage
+                                    ?: "Path restore rolled back — previous working paths preserved.",
+                            ),
+                        )
+                    }
                 }
                 if (mode == ImportMode.REPLACE) {
                     val remainingIds = repository.getTabsOnce().map { it.id }.toSet()
@@ -2920,6 +2977,85 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val request = pendingSafRequest
         pendingSafRequest = PendingSafRequest.MangaLibrary
         when (request) {
+            is PendingSafRequest.RemapBackupPath -> {
+                val granted = SafLibrarySaver.persistTreePermission(appContext, treeUri) ||
+                    SafLibrarySaver.persistReadTreePermission(appContext, treeUri)
+                if (!granted) {
+                    _events.tryEmit(
+                        BrowserUiEvent.ShowMessage(
+                            appContext.getString(R.string.library_directory_inaccessible),
+                        ),
+                    )
+                    return
+                }
+                viewModelScope.launch {
+                    val cur = _pendingImportConfirmation.value ?: return@launch
+                    val plan = cur.smartPathPlan ?: return@launch
+                    val updatedPlan = withContext(Dispatchers.IO) {
+                        com.example.data.backup.SmartPathRestoreManager.remapSingleItem(
+                            plan = plan,
+                            itemId = request.itemId,
+                            newUri = treeUri.toString(),
+                            probe = { uriString, hint ->
+                                com.example.data.backup.SmartPathRestoreManager.probeWithAndroidSaf(
+                                    appContext,
+                                    uriString,
+                                    hint,
+                                )
+                            },
+                        )
+                    }
+                    _pendingImportConfirmation.value = cur.copy(
+                        smartPathPlan = updatedPlan,
+                        directoriesNeedingReconnectionCount = updatedPlan.problemCount,
+                    )
+                }
+            }
+
+            PendingSafRequest.RemapBackupRoot -> {
+                val granted = SafLibrarySaver.persistTreePermission(appContext, treeUri) ||
+                    SafLibrarySaver.persistReadTreePermission(appContext, treeUri)
+                if (!granted) {
+                    _events.tryEmit(
+                        BrowserUiEvent.ShowMessage(
+                            appContext.getString(R.string.library_directory_inaccessible),
+                        ),
+                    )
+                    return
+                }
+                viewModelScope.launch {
+                    val cur = _pendingImportConfirmation.value ?: return@launch
+                    val plan = cur.smartPathPlan ?: return@launch
+                    val (updatedPlan, mappedCount) = withContext(Dispatchers.IO) {
+                        val children = SafLibrarySaver.listRootSubfoldersByKey(appContext, treeUri.toString())
+                        com.example.data.backup.SmartPathRestoreManager.suggestSubdirectoryMappings(
+                            plan = plan,
+                            childFolderNameToUri = children,
+                            probe = { uriString, hint ->
+                                com.example.data.backup.SmartPathRestoreManager.probeWithAndroidSaf(
+                                    appContext,
+                                    uriString,
+                                    hint,
+                                )
+                            },
+                        )
+                    }
+                    _pendingImportConfirmation.value = cur.copy(
+                        smartPathPlan = updatedPlan,
+                        directoriesNeedingReconnectionCount = updatedPlan.problemCount,
+                    )
+                    _events.tryEmit(
+                        BrowserUiEvent.ShowMessage(
+                            if (mappedCount > 0) {
+                                "Matched and verified $mappedCount folder(s) automatically."
+                            } else {
+                                "No matching subfolders found inside the selected root folder."
+                            },
+                        ),
+                    )
+                }
+            }
+
             PendingSafRequest.CbzReformatOutput -> {
                 cbzReformatCoordinator.startFromOutputTree(treeUri)
                 if (libraryState.value.isLibraryOpen) {
@@ -3188,7 +3324,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             PendingSafRequest.CbzReformatOutput,
             PendingSafRequest.AddDirectory,
             is PendingSafRequest.EditDirectoryLocation,
-            is PendingSafRequest.AssignSelectedDirectory -> Unit
+            is PendingSafRequest.AssignSelectedDirectory,
+            is PendingSafRequest.RemapBackupPath,
+            PendingSafRequest.RemapBackupRoot -> Unit
         }
     }
 

@@ -1032,8 +1032,9 @@
     <string name="cas_dup_warning_title">Possible Duplicates Detected</string>
     <string name="cas_dup_warning_body">Found %1$d possible duplicate(s) in your selection or existing CBZ Converter Path. Originals are never automatically deleted or discarded.</string>
     <string name="cas_dup_continue">Proceed Anyway</string>
-    <string name="cas_post_prompt_title">Run Duplicate Scanner?</string>
-    <string name="cas_post_prompt_body">Series creation finished. Would you like to scan CBZ Converter Path for duplicate files now?</string>
-    <string name="cas_post_prompt_scan">Open Scanner</string>
+    <string name="duplicate_manager_title">Duplicate Manager</string>
+    <string name="cas_post_prompt_title">Open Duplicate Manager?</string>
+    <string name="cas_post_prompt_body">Series creation finished. Would you like to scan CBZ Converter Path in Duplicate Manager now?</string>
+    <string name="cas_post_prompt_scan">Open Duplicate Manager</string>
     <string name="cas_post_prompt_later">Later</string>
 </resources>

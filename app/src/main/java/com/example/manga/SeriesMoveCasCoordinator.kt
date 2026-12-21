@@ -272,15 +272,104 @@ class SeriesMoveCasCoordinator(
 
         scope.launch {
             if (!allowProceedWithDuplicates) {
-                val existingNames = withContext(Dispatchers.IO) {
+                val (existingNames, selectedEntries, existingEntries) = withContext(Dispatchers.IO) {
                     val rootTree = Uri.parse(rootUri)
                     val rootDocId = DocumentsContract.getTreeDocumentId(rootTree)
-                    val rootDocUri = DocumentsContract.buildDocumentUriUsingTree(rootTree, rootDocId)
-                    listChildNamesLower(rootTree, rootDocUri).toList()
+                    val existingCbzEntries = mutableListOf<ScannedCbzEntry>()
+                    val visited = HashSet<String>()
+                    fun walkExisting(dirDocId: String, prefix: String) {
+                        if (!visited.add(dirDocId)) return
+                        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(rootTree, dirDocId)
+                        val proj = arrayOf(
+                            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                            DocumentsContract.Document.COLUMN_MIME_TYPE,
+                        )
+                        try {
+                            context.contentResolver.query(childrenUri, proj, null, null, null)?.use { c ->
+                                val idIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                                val nIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                                val mIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                                while (c.moveToNext()) {
+                                    if (idIdx < 0 || nIdx < 0) continue
+                                    val cid = c.getString(idIdx) ?: continue
+                                    val cname = c.getString(nIdx) ?: continue
+                                    val cmime = if (mIdx >= 0) c.getString(mIdx).orEmpty() else ""
+                                    val rel = if (prefix.isEmpty()) cname else "$prefix/$cname"
+                                    if (cmime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                                        walkExisting(cid, rel)
+                                    } else if (cname.lowercase(Locale.US).endsWith(".cbz")) {
+                                        val docUri = DocumentsContract.buildDocumentUriUsingTree(rootTree, cid)
+                                        val hash = try {
+                                            context.contentResolver.openInputStream(docUri)?.use { inp ->
+                                                val md = java.security.MessageDigest.getInstance("SHA-256")
+                                                val buf = ByteArray(16 * 1024)
+                                                while (true) {
+                                                    val n = inp.read(buf)
+                                                    if (n <= 0) break
+                                                    md.update(buf, 0, n)
+                                                }
+                                                md.digest().joinToString("") { "%02x".format(Locale.US, it) }
+                                            }.orEmpty()
+                                        } catch (_: Throwable) {
+                                            ""
+                                        }
+                                        existingCbzEntries.add(
+                                            ScannedCbzEntry(
+                                                id = docUri.toString(),
+                                                docUriString = docUri.toString(),
+                                                displayName = cname,
+                                                relativePath = rel,
+                                                sizeBytes = 0L,
+                                                sha256 = hash,
+                                                pageCount = 0,
+                                                pageSequenceDigest = "",
+                                                coverDHash = null,
+                                            ),
+                                        )
+                                    }
+                                }
+                            }
+                        } catch (_: Throwable) {
+                        }
+                    }
+                    walkExisting(rootDocId, "")
+
+                    val selEntries = current.selectedChapters.map { ch ->
+                        val hash = try {
+                            context.contentResolver.openInputStream(ch.documentUri)?.use { inp ->
+                                val md = java.security.MessageDigest.getInstance("SHA-256")
+                                val buf = ByteArray(16 * 1024)
+                                while (true) {
+                                    val n = inp.read(buf)
+                                    if (n <= 0) break
+                                    md.update(buf, 0, n)
+                                }
+                                md.digest().joinToString("") { "%02x".format(Locale.US, it) }
+                            }.orEmpty()
+                        } catch (_: Throwable) {
+                            ""
+                        }
+                        val rel = if (ch.seriesFolder.isNotBlank()) "${ch.seriesFolder}/${ch.fileName}" else ch.fileName
+                        ScannedCbzEntry(
+                            id = ch.documentUri.toString(),
+                            docUriString = ch.documentUri.toString(),
+                            displayName = ch.fileName,
+                            relativePath = rel,
+                            sizeBytes = ch.sizeBytes,
+                            sha256 = hash,
+                            pageCount = ch.pageCount,
+                            pageSequenceDigest = "",
+                            coverDHash = null,
+                        )
+                    }
+                    Triple(existingCbzEntries.map { it.displayName }, selEntries, existingCbzEntries)
                 }
                 val dupHits = CbzDuplicateEngine.checkCasSelectionDuplicates(
                     selectedNames = current.selectedChapters.map { it.fileName },
                     existingConverterNames = existingNames,
+                    selectedEntries = selectedEntries,
+                    existingEntries = existingEntries,
                 )
                 if (dupHits.isNotEmpty()) {
                     _state.update { it.copy(casSelectionDuplicates = dupHits) }

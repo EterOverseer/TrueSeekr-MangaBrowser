@@ -830,6 +830,8 @@ class BrowserRepository(
                 preferences.setMediaAutoDetectEnabled(baseNext.mediaAutoDetectEnabled)
                 preferences.setMediaBackgroundPlaybackEnabled(baseNext.mediaBackgroundPlaybackEnabled)
                 preferences.setMediaMiniControlsEnabled(baseNext.mediaMiniControlsEnabled)
+                preferences.setRefixScanLimitsEncoded(baseNext.refixScanLimitsEncoded)
+                preferences.setDuplicateAutoSelectConfigEncoded(baseNext.duplicateAutoSelectConfigEncoded)
             } else {
                 val mergedDirs = if (snapshot.directories.isNotEmpty()) {
                     BrowserDataBackupCodec.mergeDirectories(currentDirs, snapshot.directories)
@@ -964,4 +966,10 @@ class BrowserRepository(
 
     suspend fun setMediaMiniControlsEnabled(enabled: Boolean) =
         preferences.setMediaMiniControlsEnabled(enabled)
+
+    suspend fun setRefixScanLimitsEncoded(encoded: String) =
+        preferences.setRefixScanLimitsEncoded(encoded)
+
+    suspend fun setDuplicateAutoSelectConfigEncoded(encoded: String) =
+        preferences.setDuplicateAutoSelectConfigEncoded(encoded)
 }

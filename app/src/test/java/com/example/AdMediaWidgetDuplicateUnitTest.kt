@@ -132,6 +132,8 @@ class AdMediaWidgetDuplicateUnitTest {
             ScannedCbzEntry("4", "content://t/document/d", "Beta Ch 02.cbz", "Beta/Beta Ch 02.cbz", 1250L, "sha_d", 5, "pages_alpha", 0b111101L),
             ScannedCbzEntry("5", "content://t/document/e", "SoloLeveling Ch 10.cbz", "Solo/SoloLeveling Ch 10.cbz", 2000L, "sha_e", 3, "p_e", null),
             ScannedCbzEntry("6", "content://t/document/f", "SoloLevelin Ch 10.cbz", "Solo/SoloLevelin Ch 10.cbz", 2100L, "sha_f", 3, "p_f", null),
+            ScannedCbzEntry("7", "content://t/document/g", "Bleach Ch 05.cbz", "A/Bleach Ch 05.cbz", 1500L, "sha_g", 10, "", null),
+            ScannedCbzEntry("8", "content://t/document/h", "Bleach Ch 05 (1).cbz", "B/Bleach Ch 05 (1).cbz", 1500L, "sha_h", 10, "", null),
         )
         val groups = CbzDuplicateEngine.detectGroups(entries)
         val methods = groups.map { it.method }.toSet()

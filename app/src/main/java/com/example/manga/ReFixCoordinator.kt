@@ -65,6 +65,10 @@ data class ReFixFolderResult(
     val hasZeroReadableMedia: Boolean = false,
     val failureReason: String = "",
     val sourceDeleted: Boolean = false,
+    val diagnosticsSummary: String = "",
+    val archivesInspectedCount: Int = 0,
+    val directoriesInspectedCount: Int = 0,
+    val maxDepthReached: Int = 0,
 )
 
 data class ReFixUiState(
@@ -91,6 +95,10 @@ data class ReFixUiState(
     val pdfPagesConvertedCount: Int = 0,
     val deletedSourceFoldersCount: Int = 0,
     val wasCancelled: Boolean = false,
+    val scanDiagnosticsSummary: String = "",
+    val currentArchiveName: String = "",
+    val currentRecursionDepth: Int = 0,
+    val scanLimits: RecursiveScanLimits = RecursiveScanLimits(),
 ) {
     val isJobActiveInBackground: Boolean
         get() = stage == ReFixStage.PROCESSING
@@ -168,6 +176,10 @@ class ReFixCoordinator(
     fun cancelProcessing() {
         cancelRequested = true
         MangaBackgroundWorkCoordinator.requestCancel()
+    }
+
+    fun updateScanLimits(limits: RecursiveScanLimits) {
+        _state.update { it.copy(scanLimits = limits.sanitized()) }
     }
 
     private fun startScanningExcluder(excluderUri: String, converterUri: String) {
@@ -822,37 +834,159 @@ class ReFixCoordinator(
         }
 
         val mediaDir = File(workDir, "media").apply { mkdirs() }
+        val archiveStageDir = File(workDir, "archive_stage").apply { mkdirs() }
         val sortedFiles = discoveredFiles.sortedWith(compareBy(NaturalSortComparator) { it.relativePath })
         val preparedPages = mutableListOf<PreparedPageEntry>()
         val seenHashes = HashSet<String>()
+        val limits = try {
+            RecursiveScanLimits.decode(repository.settings.first().refixScanLimitsEncoded)
+        } catch (_: Throwable) {
+            _state.value.scanLimits
+        }
         var imagesRecovered = 0
         var pdfPagesConverted = 0
         var unreadableCount = 0
         var supportedCount = 0
         var unsupportedCount = 0
         var corruptedCount = 0
+        var archivesInspected = 0
+        var dirsInspected = visitedDirs.size
+        var maxDepthReached = 0
+        val imagesByFormat = LinkedHashMap<String, Int>()
+        val pdfErrors = mutableListOf<String>()
+        val archiveErrors = mutableListOf<String>()
+        val limitHitReasons = mutableListOf<String>()
+        var unsupportedCompressionCount = 0
+        var emptyArchivesCount = 0
+        var suspiciousPathCount = 0
+        var pageSeq = 0
 
         for ((fileIdx, fileItem) in sortedFiles.withIndex()) {
             coroutineContext.ensureActive()
             val lower = fileItem.name.lowercase(Locale.US)
             when {
+                RecursiveArchiveScanner.isArchiveExtension(lower) ||
+                    fileItem.mimeType.equals("application/zip", ignoreCase = true) ||
+                    fileItem.mimeType.equals("application/x-cbz", ignoreCase = true) -> {
+                    val tempArchive = File(workDir, "arc_$fileIdx.${if (lower.endsWith(".cbz")) "cbz" else "zip"}")
+                    val copied = copySafDocToTempFile(fileItem.uri, tempArchive)
+                    if (!copied) {
+                        corruptedCount++
+                        unreadableCount++
+                        archiveErrors.add("Cannot read archive ${fileItem.relativePath}")
+                    } else {
+                        val subStage = File(archiveStageDir, "a_$fileIdx").apply { mkdirs() }
+                        val scanRes = RecursiveArchiveScanner.scanArchiveFile(
+                            archiveFile = tempArchive,
+                            displayPath = fileItem.relativePath,
+                            stagingDir = subStage,
+                            limits = limits,
+                            onProgress = { curArc, depth ->
+                                _state.update {
+                                    it.copy(currentArchiveName = curArc, currentRecursionDepth = depth)
+                                }
+                            },
+                        )
+                        val diag = scanRes.diagnostics
+                        archivesInspected += diag.archivesInspected
+                        dirsInspected += diag.directoriesInspected
+                        if (diag.maxDepthReached > maxDepthReached) maxDepthReached = diag.maxDepthReached
+                        unsupportedCount += diag.unsupportedFilesIgnored
+                        corruptedCount += diag.corruptEntries
+                        unreadableCount += diag.corruptEntries
+                        unsupportedCompressionCount += diag.unsupportedCompressionEntries
+                        emptyArchivesCount += diag.emptyArchives
+                        suspiciousPathCount += diag.suspiciousPathEntries
+                        pdfErrors.addAll(diag.pdfErrors)
+                        archiveErrors.addAll(diag.archiveErrors)
+                        limitHitReasons.addAll(diag.limitHitReasons)
+                        diag.imagesByFormat.forEach { (k, v) ->
+                            imagesByFormat[k] = (imagesByFormat[k] ?: 0) + v
+                        }
+
+                        if (existingComicInfo == null && scanRes.comicInfoXmlBytes != null) {
+                            try {
+                                existingComicInfo = ComicInfoXmlBuilder.parseXml(scanRes.comicInfoXmlBytes)
+                            } catch (_: Throwable) {
+                            }
+                        }
+
+                        for (media in scanRes.mediaEntries) {
+                            coroutineContext.ensureActive()
+                            pageSeq++
+                            when (media.kind) {
+                                DiscoveredMediaKind.PDF -> {
+                                    val rendered = rasterizePdfPages(
+                                        pdfFile = media.file,
+                                        destDir = mediaDir,
+                                        fileIdx = pageSeq,
+                                        baseRelPath = media.logicalPath,
+                                        seenHashes = seenHashes,
+                                    )
+                                    if (rendered.isEmpty()) {
+                                        corruptedCount++
+                                        unreadableCount++
+                                        pdfErrors.add("PDF rendered 0 pages: ${media.logicalPath}")
+                                    } else {
+                                        supportedCount++
+                                        pdfPagesConverted += rendered.size
+                                        preparedPages.addAll(rendered)
+                                    }
+                                    media.file.delete()
+                                }
+                                DiscoveredMediaKind.IMAGE -> {
+                                    val staged = validateAndStageLocalImage(
+                                        sourceFile = media.file,
+                                        pageIdx = pageSeq,
+                                        relPath = media.logicalPath,
+                                        destDir = mediaDir,
+                                        seenHashes = seenHashes,
+                                        detectedHint = media.detectedImageType,
+                                    )
+                                    when (staged.status) {
+                                        StageResultStatus.SUPPORTED -> {
+                                            supportedCount++
+                                            staged.entry?.let {
+                                                imagesRecovered++
+                                                preparedPages.add(it)
+                                            }
+                                        }
+                                        StageResultStatus.UNSUPPORTED -> {
+                                            unsupportedCount++
+                                            unreadableCount++
+                                        }
+                                        StageResultStatus.CORRUPTED -> {
+                                            corruptedCount++
+                                            unreadableCount++
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        subStage.deleteRecursively()
+                    }
+                    tempArchive.delete()
+                }
+
                 lower.endsWith(".pdf") || fileItem.mimeType.equals("application/pdf", ignoreCase = true) -> {
                     val tempPdf = File(workDir, "pdf_$fileIdx.pdf")
                     val copied = copySafDocToTempFile(fileItem.uri, tempPdf)
                     if (!copied) {
                         corruptedCount++
                         unreadableCount++
+                        pdfErrors.add("Cannot read PDF ${fileItem.relativePath}")
                     } else {
                         val rendered = rasterizePdfPages(
                             pdfFile = tempPdf,
                             destDir = mediaDir,
-                            fileIdx = fileIdx,
+                            fileIdx = ++pageSeq,
                             baseRelPath = fileItem.relativePath,
                             seenHashes = seenHashes,
                         )
                         if (rendered.isEmpty()) {
                             corruptedCount++
                             unreadableCount++
+                            pdfErrors.add("PDF rendered 0 pages or is password-protected: ${fileItem.relativePath}")
                         } else {
                             supportedCount++
                             pdfPagesConverted += rendered.size
@@ -866,7 +1000,7 @@ class ReFixCoordinator(
                     ImageInspector.isSupportedImageMime(fileItem.mimeType) -> {
                     val staged = validateAndStageSafImage(
                         docUri = fileItem.uri,
-                        fileIdx = fileIdx,
+                        fileIdx = ++pageSeq,
                         relPath = fileItem.relativePath,
                         destDir = mediaDir,
                         seenHashes = seenHashes,
@@ -876,6 +1010,7 @@ class ReFixCoordinator(
                             supportedCount++
                             staged.entry?.let {
                                 imagesRecovered++
+                                imagesByFormat[it.extension] = (imagesByFormat[it.extension] ?: 0) + 1
                                 preparedPages.add(it)
                             }
                         }
@@ -890,40 +1025,138 @@ class ReFixCoordinator(
                     }
                 }
 
-                lower.endsWith(".txt") || lower.endsWith(".zip") || lower.endsWith(".json") -> {
-                    // Metadata logs or failed archives kept in Excluder are skipped cleanly
+                RecursiveArchiveScanner.isIgnoredMetadataFile(fileItem.name) -> {
                     unsupportedCount++
                 }
 
                 else -> {
-                    // Probe magic bytes in case extension was stripped or mislabeled
-                    val staged = validateAndStageSafImage(
-                        docUri = fileItem.uri,
-                        fileIdx = fileIdx,
-                        relPath = fileItem.relativePath,
-                        destDir = mediaDir,
-                        seenHashes = seenHashes,
-                    )
-                    when (staged.status) {
-                        StageResultStatus.SUPPORTED -> {
-                            supportedCount++
-                            staged.entry?.let {
-                                imagesRecovered++
-                                preparedPages.add(it)
+                    // Probe magic bytes in case extension was stripped, mislabeled, or archive renamed
+                    val probeFile = File(workDir, "probe_unknown_$fileIdx.tmp")
+                    val copied = copySafDocToTempFile(fileItem.uri, probeFile)
+                    val header = if (copied) {
+                        probeFile.inputStream().use { inp ->
+                            val buf = ByteArray(128)
+                            val n = inp.read(buf)
+                            if (n > 0) buf.copyOf(n) else ByteArray(0)
+                        }
+                    } else {
+                        ByteArray(0)
+                    }
+                    when {
+                        copied && RecursiveArchiveScanner.isZipMagic(header) -> {
+                            val subStage = File(archiveStageDir, "u_$fileIdx").apply { mkdirs() }
+                            val scanRes = RecursiveArchiveScanner.scanArchiveFile(
+                                archiveFile = probeFile,
+                                displayPath = fileItem.relativePath,
+                                stagingDir = subStage,
+                                limits = limits,
+                            )
+                            archivesInspected += scanRes.diagnostics.archivesInspected
+                            dirsInspected += scanRes.diagnostics.directoriesInspected
+                            if (scanRes.diagnostics.maxDepthReached > maxDepthReached) {
+                                maxDepthReached = scanRes.diagnostics.maxDepthReached
+                            }
+                            unsupportedCount += scanRes.diagnostics.unsupportedFilesIgnored
+                            corruptedCount += scanRes.diagnostics.corruptEntries
+                            unreadableCount += scanRes.diagnostics.corruptEntries
+                            unsupportedCompressionCount += scanRes.diagnostics.unsupportedCompressionEntries
+                            emptyArchivesCount += scanRes.diagnostics.emptyArchives
+                            suspiciousPathCount += scanRes.diagnostics.suspiciousPathEntries
+                            pdfErrors.addAll(scanRes.diagnostics.pdfErrors)
+                            archiveErrors.addAll(scanRes.diagnostics.archiveErrors)
+                            limitHitReasons.addAll(scanRes.diagnostics.limitHitReasons)
+                            scanRes.diagnostics.imagesByFormat.forEach { (k, v) ->
+                                imagesByFormat[k] = (imagesByFormat[k] ?: 0) + v
+                            }
+                            for (media in scanRes.mediaEntries) {
+                                pageSeq++
+                                if (media.kind == DiscoveredMediaKind.PDF) {
+                                    val rendered = rasterizePdfPages(media.file, mediaDir, pageSeq, media.logicalPath, seenHashes)
+                                    if (rendered.isNotEmpty()) {
+                                        supportedCount++
+                                        pdfPagesConverted += rendered.size
+                                        preparedPages.addAll(rendered)
+                                    } else {
+                                        corruptedCount++
+                                        unreadableCount++
+                                    }
+                                    media.file.delete()
+                                } else {
+                                    val staged = validateAndStageLocalImage(media.file, pageSeq, media.logicalPath, mediaDir, seenHashes, media.detectedImageType)
+                                    if (staged.status == StageResultStatus.SUPPORTED && staged.entry != null) {
+                                        supportedCount++
+                                        imagesRecovered++
+                                        preparedPages.add(staged.entry)
+                                    } else if (staged.status == StageResultStatus.CORRUPTED) {
+                                        corruptedCount++
+                                        unreadableCount++
+                                    } else {
+                                        unsupportedCount++
+                                    }
+                                }
+                            }
+                            subStage.deleteRecursively()
+                        }
+                        copied && RecursiveArchiveScanner.isPdfMagic(header) -> {
+                            val rendered = rasterizePdfPages(probeFile, mediaDir, ++pageSeq, fileItem.relativePath, seenHashes)
+                            if (rendered.isNotEmpty()) {
+                                supportedCount++
+                                pdfPagesConverted += rendered.size
+                                preparedPages.addAll(rendered)
+                            } else {
+                                corruptedCount++
+                                unreadableCount++
+                                pdfErrors.add("PDF rendered 0 pages: ${fileItem.relativePath}")
                             }
                         }
-                        StageResultStatus.UNSUPPORTED -> {
-                            unsupportedCount++
-                            unreadableCount++
+                        copied -> {
+                            val staged = validateAndStageLocalImage(probeFile, ++pageSeq, fileItem.relativePath, mediaDir, seenHashes)
+                            when (staged.status) {
+                                StageResultStatus.SUPPORTED -> {
+                                    supportedCount++
+                                    staged.entry?.let {
+                                        imagesRecovered++
+                                        imagesByFormat[it.extension] = (imagesByFormat[it.extension] ?: 0) + 1
+                                        preparedPages.add(it)
+                                    }
+                                }
+                                StageResultStatus.UNSUPPORTED -> {
+                                    unsupportedCount++
+                                }
+                                StageResultStatus.CORRUPTED -> {
+                                    corruptedCount++
+                                    unreadableCount++
+                                }
+                            }
                         }
-                        StageResultStatus.CORRUPTED -> {
+                        else -> {
                             corruptedCount++
                             unreadableCount++
                         }
                     }
+                    probeFile.delete()
                 }
             }
         }
+        archiveStageDir.deleteRecursively()
+
+        val diagnostics = RecursiveScanDiagnostics(
+            sourceFolder = topFolder.folderName,
+            maxDepthReached = maxDepthReached,
+            directoriesInspected = dirsInspected,
+            archivesInspected = archivesInspected,
+            imagesByFormat = imagesByFormat,
+            pdfsDiscovered = if (pdfPagesConverted > 0) pdfPagesConverted else pdfErrors.size,
+            unsupportedFilesIgnored = unsupportedCount,
+            corruptEntries = corruptedCount,
+            unsupportedCompressionEntries = unsupportedCompressionCount,
+            emptyArchives = emptyArchivesCount,
+            suspiciousPathEntries = suspiciousPathCount,
+            limitHitReasons = limitHitReasons,
+            pdfErrors = pdfErrors,
+            archiveErrors = archiveErrors,
+        )
+        val diagSummary = diagnostics.formatSummaryLine()
 
         val orderedPages = preparedPages
             .sortedWith(compareBy(NaturalSortComparator) { it.sortKey })
@@ -947,7 +1180,11 @@ class ReFixCoordinator(
                 unsupportedFilesCount = unsupportedCount,
                 corruptedFilesCount = corruptedCount,
                 hasZeroReadableMedia = true,
-                failureReason = context.getString(R.string.refix_zero_images_warning),
+                failureReason = diagnostics.primaryNoMediaReason(),
+                diagnosticsSummary = diagSummary,
+                archivesInspectedCount = archivesInspected,
+                directoriesInspectedCount = dirsInspected,
+                maxDepthReached = maxDepthReached,
             )
         }
 
@@ -1023,6 +1260,10 @@ class ReFixCoordinator(
                     unsupportedFilesCount = unsupportedCount,
                     corruptedFilesCount = corruptedCount,
                     sourceDeleted = deleted,
+                    diagnosticsSummary = diagSummary,
+                    archivesInspectedCount = archivesInspected,
+                    directoriesInspectedCount = dirsInspected,
+                    maxDepthReached = maxDepthReached,
                 )
             }
 
@@ -1123,6 +1364,51 @@ class ReFixCoordinator(
             )
         } catch (_: Throwable) {
             rawTemp.delete()
+            StageImageResult(StageResultStatus.CORRUPTED)
+        }
+    }
+
+    private fun validateAndStageLocalImage(
+        sourceFile: File,
+        pageIdx: Int,
+        relPath: String,
+        destDir: File,
+        seenHashes: HashSet<String>,
+        detectedHint: DetectedImageType? = null,
+    ): StageImageResult {
+        return try {
+            val detected = detectedHint?.takeIf { it.isValidImage }
+                ?: ImageInspector.detectTypeFromFile(sourceFile)
+            if (!detected.isValidImage) {
+                sourceFile.delete()
+                return StageImageResult(StageResultStatus.UNSUPPORTED)
+            }
+            if (!isBitmapFileDecodable(sourceFile)) {
+                sourceFile.delete()
+                return StageImageResult(StageResultStatus.CORRUPTED)
+            }
+            val hash = sha256File(sourceFile)
+            if (!seenHashes.add(hash)) {
+                sourceFile.delete()
+                return StageImageResult(StageResultStatus.SUPPORTED, entry = null)
+            }
+            val outFile = File(destDir, "arcimg_${pageIdx}.${detected.extension}")
+            if (!sourceFile.renameTo(outFile)) {
+                sourceFile.copyTo(outFile, overwrite = true)
+                sourceFile.delete()
+            }
+            StageImageResult(
+                status = StageResultStatus.SUPPORTED,
+                entry = PreparedPageEntry(
+                    sortKey = relPath,
+                    file = outFile,
+                    extension = detected.extension,
+                    sha256 = hash,
+                    fromPdf = false,
+                ),
+            )
+        } catch (_: Throwable) {
+            sourceFile.delete()
             StageImageResult(StageResultStatus.CORRUPTED)
         }
     }
