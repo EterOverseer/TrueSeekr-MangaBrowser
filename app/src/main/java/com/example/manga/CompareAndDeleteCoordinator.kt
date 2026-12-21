@@ -203,7 +203,6 @@ class CompareAndDeleteCoordinator(
             if (results.isEmpty()) return false
             val sourceUri = json.optString("sourceTreeUri")
             val destUri = json.optString("destTreeUri")
-            lastRootUri = destUri
             _state.value = CompareAndDeleteUiState(
                 isOpen = isOpen,
                 processJobId = waitingJob.jobId,
