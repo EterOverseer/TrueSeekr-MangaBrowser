@@ -160,6 +160,7 @@ class AdvancedMangaManagementRobolectricTest {
                     cbzReformatState = CbzReformatUiState(),
                     isBackEnabled = false,
                     onClose = {},
+                    onSearchQueryChange = {},
                     onChooseFolder = {},
                     onRefresh = {},
                     onImportZipClick = {},
