@@ -397,18 +397,14 @@ class CbzReformatCoordinator(
                 }
             } catch (e: CancellationException) {
                 if (jobId != null) {
-                    processCenter?.finishWorkflowStep(
-                        jobId,
-                        "scan",
-                        com.example.process.ProcessWorkflowStepStatus.SKIPPED,
-                        "Scan cancelled",
-                    )
-                    processCenter?.finishWorkflowStep(jobId, "select", com.example.process.ProcessWorkflowStepStatus.SKIPPED)
-                    processCenter?.finishWorkflowStep(jobId, "reformat", com.example.process.ProcessWorkflowStepStatus.SKIPPED)
-                    processCenter?.finishWorkflowStep(jobId, "report", com.example.process.ProcessWorkflowStepStatus.SKIPPED)
-                    processCenter?.completeJob(
+                    processCenter?.completeCancelledJobSafely(
                         jobId = jobId,
-                        finalStatus = com.example.process.ProcessJobStatus.CANCELLED,
+                        skippedWorkflowSteps = mapOf(
+                            "scan" to "Scan cancelled",
+                            "select" to "Cancelled before review",
+                            "reformat" to "Cancelled before reformat",
+                            "report" to "No report generated",
+                        ),
                         summaryMessage = "Re-Formatted scan cancelled",
                     )
                 }
@@ -794,17 +790,13 @@ class CbzReformatCoordinator(
                     )
                 }
             } catch (e: CancellationException) {
-                pcJob?.let {
-                    processCenter?.finishWorkflowStep(
-                        it.jobId,
-                        "reformat",
-                        com.example.process.ProcessWorkflowStepStatus.SKIPPED,
-                        "Reformat cancelled",
-                    )
-                    processCenter?.finishWorkflowStep(it.jobId, "report", com.example.process.ProcessWorkflowStepStatus.SKIPPED)
-                    processCenter?.completeJob(
-                        jobId = it.jobId,
-                        finalStatus = com.example.process.ProcessJobStatus.CANCELLED,
+                jobId?.let { activeId ->
+                    processCenter?.completeCancelledJobSafely(
+                        jobId = activeId,
+                        skippedWorkflowSteps = mapOf(
+                            "reformat" to "Reformat cancelled",
+                            "report" to "No report generated",
+                        ),
                         completedItems = moved.size,
                         totalItems = selectedItems.size,
                         failedItems = failed.size,

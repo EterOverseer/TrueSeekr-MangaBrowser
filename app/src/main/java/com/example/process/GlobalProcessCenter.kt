@@ -13,6 +13,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.UUID
@@ -878,6 +880,43 @@ class GlobalProcessCenter(
                 currentFile = currentFile ?: existing.currentFile,
                 progressPercent = computedPct,
                 checkpointJson = checkpointJson ?: existing.checkpointJson,
+            )
+        }
+    }
+
+    /**
+     * Finalizes a safely stopped workflow even when its worker coroutine was cancelled.
+     *
+     * Cancellation handlers often need suspendable Room persistence. Running these writes in
+     * NonCancellable prevents the worker's cancellation state from interrupting the transition,
+     * leaving a permanently active CANCEL_REQUESTED job in Process Center.
+     */
+    suspend fun completeCancelledJobSafely(
+        jobId: String,
+        skippedWorkflowSteps: Map<String, String> = emptyMap(),
+        completedItems: Int? = null,
+        totalItems: Int? = null,
+        failedItems: Int? = null,
+        skippedItems: Int? = null,
+        summaryMessage: String = "Job cancelled",
+    ) {
+        withContext(NonCancellable) {
+            skippedWorkflowSteps.forEach { (stepKey, description) ->
+                finishWorkflowStep(
+                    jobId = jobId,
+                    stepKey = stepKey,
+                    finalStatus = ProcessWorkflowStepStatus.SKIPPED,
+                    description = description.ifBlank { null },
+                )
+            }
+            completeJob(
+                jobId = jobId,
+                finalStatus = ProcessJobStatus.CANCELLED,
+                completedItems = completedItems,
+                totalItems = totalItems,
+                failedItems = failedItems,
+                skippedItems = skippedItems,
+                summaryMessage = summaryMessage,
             )
         }
     }
