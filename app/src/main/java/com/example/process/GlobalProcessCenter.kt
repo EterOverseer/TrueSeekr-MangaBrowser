@@ -906,7 +906,7 @@ class GlobalProcessCenter(
                     jobId = jobId,
                     stepKey = stepKey,
                     finalStatus = ProcessWorkflowStepStatus.SKIPPED,
-                    description = description.ifBlank { null },
+                    description = description.takeIf { it.isNotBlank() },
                 )
             }
             completeJob(
