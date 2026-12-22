@@ -118,6 +118,7 @@ object BrowserWebViewFactory {
         adFilterController: AdFilterController,
         popupRedirectGuard: PopupRedirectGuard,
         callbacks: WebViewCallbacks,
+        allowBackgroundMediaPlayback: Boolean = false,
     ): WebView {
         val mainHandler = Handler(Looper.getMainLooper())
 
@@ -137,6 +138,8 @@ object BrowserWebViewFactory {
 
         with(webView.settings) {
             javaScriptEnabled = true
+            // Only relax the user-gesture gate when the user has enabled Background Playback.
+            mediaPlaybackRequiresUserGesture = !allowBackgroundMediaPlayback
             domStorageEnabled = true
             databaseEnabled = true
             setSupportZoom(true)

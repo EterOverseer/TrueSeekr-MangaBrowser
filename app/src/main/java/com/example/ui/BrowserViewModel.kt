@@ -115,6 +115,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -289,6 +290,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             ctrl.attachWebViewProvider { tabId -> webViews[tabId] }
         }
     val mediaState: StateFlow<com.example.media.BrowserMediaUiState> = mediaController.state
+    private val mediaProbeMisses = ConcurrentHashMap<Long, Int>()
 
     val blockingLogEntries: StateFlow<List<com.example.browser.SanitizedBlockLogEntry>> =
         adFilterController.blockingLog.entries
@@ -639,6 +641,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             quickMoveFailedCoordinator.restoreWaitingWorkflowOnStartup()
             compareAndDeleteCoordinator.restoreWaitingWorkflowOnStartup()
             duplicateScannerCoordinator.restoreWaitingWorkflowOnStartup()
+            cbzReformatCoordinator.restoreWaitingWorkflowOnStartup()
             viewModelScope.launch {
                 repository.settings.collect { latest ->
                     val latestPolicy = com.example.process.JobConcurrencyPolicy.fromJson(latest.schedulerPolicyJson)
@@ -721,6 +724,11 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     backgroundPlayback = settings.mediaBackgroundPlaybackEnabled,
                     showMiniControls = settings.mediaMiniControlsEnabled,
                 )
+                webViews.values.forEach { webView ->
+                    runCatching {
+                        webView.settings.mediaPlaybackRequiresUserGesture = !settings.mediaBackgroundPlaybackEnabled
+                    }
+                }
                 _directoryHealth.value = DirectoryHealthChecker.evaluate(appContext, settings)
             }
         }
@@ -740,6 +748,15 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             repository.customBlockRules.collect { rules ->
                 adBlockEngine.updateCustomBlockRules(rules)
+            }
+        }
+
+        viewModelScope.launch {
+            while (isActive) {
+                if (mediaController.state.value.autoDetectEnabled) {
+                    probeActiveTabMedia()
+                }
+                delay(1_200L)
             }
         }
 
@@ -783,6 +800,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             context = appContext,
             runtime = runtime,
             isDesktopMode = tab.isDesktopMode,
+            allowBackgroundMediaPlayback = mediaController.state.value.backgroundPlaybackEnabled,
             adBlockEngine = adBlockEngine,
             adFilterController = adFilterController,
             popupRedirectGuard = popupRedirectGuard,
@@ -1379,6 +1397,14 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun setMediaBackgroundPlaybackEnabled(enabled: Boolean) {
+        webViews.values.forEach { webView ->
+            runCatching { webView.settings.mediaPlaybackRequiresUserGesture = !enabled }
+        }
+        mediaController.applyPreferences(
+            autoDetect = mediaController.state.value.autoDetectEnabled,
+            backgroundPlayback = enabled,
+            showMiniControls = mediaController.state.value.showMiniControls,
+        )
         viewModelScope.launch { repository.setMediaBackgroundPlaybackEnabled(enabled) }
     }
 
@@ -1387,12 +1413,29 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun probeActiveTabMedia() {
-        val active = uiState.value.activeTab ?: return
-        val wv = webViews[active.id] ?: return
-        val pageUrl = active.url
-        val host = UrlUtils.displayHostOrUrl(pageUrl)
+        if (!mediaController.state.value.autoDetectEnabled) return
+        val current = mediaController.state.value
+        val activeId = uiState.value.activeTabId.takeIf { it > 0L }
+        val sourceId = current.sourceTabId
+        val orderedTabIds = buildList {
+            sourceId?.let { add(it) }
+            activeId?.takeIf { it != sourceId }?.let { add(it) }
+        }
+        orderedTabIds.forEach(::probeMediaInTab)
+    }
+
+    private fun probeMediaInTab(tabId: Long) {
+        val tab = uiState.value.tabs.firstOrNull { it.id == tabId }
+        val wv = webViews[tabId]
+        if (tab == null || wv == null) {
+            mediaProbeMisses.remove(tabId)
+            mediaController.onMediaUnavailable(tabId)
+            return
+        }
         wv.post {
             try {
+                val pageUrl = wv.url?.takeIf { it.isNotBlank() && it != "about:blank" } ?: tab.url
+                val host = UrlUtils.displayHostOrUrl(pageUrl)
                 wv.evaluateJavascript(com.example.media.BrowserMediaController.buildProbeScript()) { raw ->
                     if (raw.isNullOrBlank() || raw == "null") return@evaluateJavascript
                     try {
@@ -1403,17 +1446,29 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                         }
                         val obj = org.json.JSONObject(unwrapped)
                         if (obj.optBoolean("found", false)) {
-                            mediaController.onMediaDetected(
-                                tabId = active.id,
-                                title = obj.optString("title", active.title),
+                            mediaProbeMisses.remove(tabId)
+                            val isPlaying = obj.optBoolean("playing", false)
+                            if (isPlaying || mediaController.state.value.sourceTabId == tabId) {
+                                mediaController.onMediaDetected(
+                                tabId = tabId,
+                                title = obj.optString("title", wv.title ?: tab.title),
                                 sourceUrl = pageUrl,
                                 sourceHost = host,
                                 isVideo = obj.optBoolean("isVideo", false),
-                                isPlaying = obj.optBoolean("playing", false),
+                                isPlaying = isPlaying,
                                 positionMs = obj.optLong("posMs", 0L),
                                 durationMs = obj.optLong("durMs", 0L),
                                 isDrmOrLimited = obj.optBoolean("drm", false),
-                            )
+                                )
+                            }
+                        } else {
+                            val misses = (mediaProbeMisses[tabId] ?: 0) + 1
+                            mediaProbeMisses[tabId] = misses
+                            // Avoid dropping the MediaSession during short DOM re-renders or source swaps.
+                            if (misses >= 5) {
+                                mediaProbeMisses.remove(tabId)
+                                mediaController.onMediaUnavailable(tabId)
+                            }
                         }
                     } catch (_: Throwable) {
                     }

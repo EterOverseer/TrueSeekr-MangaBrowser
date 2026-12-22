@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import java.util.Locale
+import kotlin.math.abs
 
 enum class MediaPlaybackStatus {
     IDLE,
@@ -126,6 +127,7 @@ class BrowserMediaController(
                 showMiniControls = showMiniControls,
             )
         }
+        syncService()
     }
 
     fun onMediaDetected(
@@ -140,9 +142,15 @@ class BrowserMediaController(
         isDrmOrLimited: Boolean = false,
     ) {
         if (!_state.value.autoDetectEnabled) return
+        val previous = _state.value
+        // Preserve a playing source when another tab only exposes a paused preview.
+        if (previous.isPlaying && previous.sourceTabId != null && previous.sourceTabId != tabId && !isPlaying) return
+        if (isPlaying && previous.isPlaying && previous.sourceTabId != null && previous.sourceTabId != tabId) {
+            evalOnTab(previous.sourceTabId, mediaElementCommand("m.pause();"))
+        }
         val cleanTitle = title.trim().ifBlank { sourceHost.ifBlank { "Media" } }
         val newStatus = if (isPlaying) MediaPlaybackStatus.PLAYING else MediaPlaybackStatus.PAUSED
-        if (isPlaying) requestAudioFocus()
+        if (isPlaying && (!previous.isPlaying || previous.sourceTabId != tabId)) requestAudioFocus()
 
         _state.update { cur ->
             val itemId = "$tabId|$sourceUrl"
@@ -185,6 +193,28 @@ class BrowserMediaController(
                 currentQueueIndex = queueIdx,
             )
         }
+        if (previous.status != _state.value.status ||
+            previous.sourceTabId != _state.value.sourceTabId ||
+            previous.title != _state.value.title ||
+            abs(previous.positionMs - _state.value.positionMs) >= 4_000L ||
+            previous.durationMs != _state.value.durationMs
+        ) syncService()
+    }
+
+    /** Stops advertising background playback when the source tab no longer owns a media element. */
+    fun onMediaUnavailable(tabId: Long) {
+        val current = _state.value
+        if (current.sourceTabId != tabId || !current.isActive) return
+        abandonAudioFocus()
+        _state.update {
+            it.copy(
+                status = MediaPlaybackStatus.ENDED,
+                sourceTabId = null,
+                positionMs = 0L,
+                durationMs = 0L,
+                supportsSeek = false,
+            )
+        }
         syncService()
     }
 
@@ -192,7 +222,7 @@ class BrowserMediaController(
         val cur = _state.value
         val tabId = cur.sourceTabId ?: return
         requestAudioFocus()
-        evalOnTab(tabId, "(function(){var m=document.querySelector('video,audio');if(m){m.play().catch(function(){});}})();")
+        evalOnTab(tabId, mediaElementCommand("m.play().catch(function(){});"))
         _state.update { it.copy(status = MediaPlaybackStatus.PLAYING, errorMessage = "") }
         syncService()
     }
@@ -201,7 +231,7 @@ class BrowserMediaController(
         val cur = _state.value
         val tabId = cur.sourceTabId
         if (tabId != null) {
-            evalOnTab(tabId, "(function(){var m=document.querySelector('video,audio');if(m){m.pause();}})();")
+            evalOnTab(tabId, mediaElementCommand("m.pause();"))
         }
         _state.update {
             if (it.status == MediaPlaybackStatus.PLAYING || it.status == MediaPlaybackStatus.LOADING) {
@@ -223,7 +253,7 @@ class BrowserMediaController(
         val tabId = cur.sourceTabId
         if (tabId != null && cur.supportsSeek) {
             val sec = clamped / 1000.0
-            evalOnTab(tabId, "(function(){var m=document.querySelector('video,audio');if(m&&isFinite(m.duration)){m.currentTime=$sec;}})();")
+            evalOnTab(tabId, mediaElementCommand("if(isFinite(m.duration)){m.currentTime=$sec;}"))
         }
         _state.update { it.copy(positionMs = clamped) }
         syncService()
@@ -233,7 +263,7 @@ class BrowserMediaController(
         val clamped = speed.coerceIn(0.5f, 2.0f)
         val tabId = _state.value.sourceTabId
         if (tabId != null) {
-            evalOnTab(tabId, "(function(){var m=document.querySelector('video,audio');if(m){m.playbackRate=$clamped;}})();")
+            evalOnTab(tabId, mediaElementCommand("m.playbackRate=$clamped;"))
         }
         _state.update { it.copy(playbackSpeed = clamped) }
     }
@@ -285,7 +315,7 @@ class BrowserMediaController(
     fun stop() {
         val tabId = _state.value.sourceTabId
         if (tabId != null) {
-            evalOnTab(tabId, "(function(){var m=document.querySelector('video,audio');if(m){m.pause();}})();")
+            evalOnTab(tabId, mediaElementCommand("m.pause();"))
         }
         abandonAudioFocus()
         _state.update {
@@ -303,6 +333,15 @@ class BrowserMediaController(
         }
         syncService()
     }
+
+    private fun mediaElementCommand(command: String): String = """
+        (function(){
+            var list=Array.prototype.slice.call(document.querySelectorAll('video,audio'));
+            var m=list.find(function(x){return !x.paused&&!x.ended;})||
+                  list.find(function(x){return x.readyState>0&&!!(x.currentSrc||x.src);})||list[0];
+            if(m){try{$command}catch(e){}}
+        })();
+    """.trimIndent()
 
     private fun evalOnTab(tabId: Long, script: String) {
         val view = webViewProvider?.invoke(tabId) ?: return
@@ -399,9 +438,10 @@ class BrowserMediaController(
          */
         fun buildProbeScript(): String = """
             (function(){
-                var el = document.querySelector('video, audio');
+                var list=Array.prototype.slice.call(document.querySelectorAll('video,audio'));
+                var el=list.find(function(x){return !x.paused&&!x.ended;})||
+                        list.find(function(x){return x.readyState>0&&!!(x.currentSrc||x.src);})||list[0];
                 if(!el) return JSON.stringify({found:false});
-                var drm = !!(el.mediaKeys);
                 var dur = isFinite(el.duration) ? Math.round(el.duration * 1000) : 0;
                 var pos = isFinite(el.currentTime) ? Math.round(el.currentTime * 1000) : 0;
                 return JSON.stringify({
@@ -411,7 +451,9 @@ class BrowserMediaController(
                     title: document.title || '',
                     posMs: pos,
                     durMs: dur,
-                    drm: drm
+                    readyState: el.readyState || 0,
+                    drm: !!el.mediaKeys,
+                    mediaCount: list.length
                 });
             })();
         """.trimIndent()
