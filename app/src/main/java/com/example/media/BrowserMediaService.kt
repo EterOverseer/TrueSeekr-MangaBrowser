@@ -178,7 +178,6 @@ class BrowserMediaService : Service() {
         val previousPending = servicePendingIntent(ACTION_PREV, 1)
         val togglePending = servicePendingIntent(ACTION_TOGGLE, 2)
         val nextPending = servicePendingIntent(ACTION_NEXT, 3)
-        val stopPending = servicePendingIntent(ACTION_STOP, 4)
 
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(this, CHANNEL_ID)
@@ -217,14 +216,6 @@ class BrowserMediaService : Service() {
                     nextPending,
                 ).build(),
             )
-            .addAction(
-                Notification.Action.Builder(
-                    android.R.drawable.ic_media_stop,
-                    getString(R.string.media_player_stop),
-                    stopPending,
-                ).build(),
-            )
-
         mediaSession?.sessionToken?.let { token ->
             builder.setStyle(
                 Notification.MediaStyle()

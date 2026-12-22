@@ -319,6 +319,9 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
                     }
                 }
 
+                is BrowserUiEvent.LaunchBackupExportPicker,
+                BrowserUiEvent.LaunchBackupImportPicker -> Unit
+
                 BrowserUiEvent.LaunchZipPicker -> {
                     try {
                         zipPickerLauncher.launch(

@@ -3599,6 +3599,46 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 }
             }
 
+            PendingSafRequest.WorkspaceRootFolder -> {
+                if (!SafLibrarySaver.persistTreePermission(appContext, treeUri)) {
+                    _events.tryEmit(
+                        BrowserUiEvent.ShowMessage(
+                            appContext.getString(R.string.library_directory_inaccessible),
+                        ),
+                    )
+                    return
+                }
+                viewModelScope.launch {
+                    workspaceSyncReady = false
+                    val workspaceUri = withContext(Dispatchers.IO) {
+                        WorkspaceDataManager.ensureWorkspaceTreeUri(appContext, treeUri)
+                    }?.toString().orEmpty()
+                    if (workspaceUri.isBlank()) {
+                        workspaceSyncReady = true
+                        _events.tryEmit(
+                            BrowserUiEvent.ShowMessage("ไม่สามารถสร้างโฟลเดอร์ 2seekr ในตำแหน่งที่เลือกได้"),
+                        )
+                        return@launch
+                    }
+                    repository.setWorkspaceFolderUri(workspaceUri)
+                    try {
+                        restoreWorkspaceIfFreshInstall(workspaceUri)
+                    } catch (error: Exception) {
+                        _events.tryEmit(
+                            BrowserUiEvent.ShowMessage(
+                                "ไม่สามารถกู้คืน Workspace 2seekr ได้: ${error.message.orEmpty().take(120)}",
+                            ),
+                        )
+                    } finally {
+                        workspaceSyncReady = true
+                    }
+                    persistWorkspaceSnapshot()
+                    _events.tryEmit(
+                        BrowserUiEvent.ShowMessage("เชื่อมต่อ Workspace 2seekr แล้ว — บันทึกข้อมูลอัตโนมัติ"),
+                    )
+                }
+            }
+
             PendingSafRequest.InitialRootFolder -> {
                 if (!SafLibrarySaver.persistTreePermission(appContext, treeUri)) {
                     _events.tryEmit(
@@ -3746,6 +3786,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         when (request) {
             PendingSafRequest.MangaLibrary -> mangaCoordinator.onSafPickerCancelled()
             PendingSafRequest.InitialRootFolder,
+            PendingSafRequest.WorkspaceRootFolder,
             PendingSafRequest.ConverterOutput,
             PendingSafRequest.ExcluderManga,
             PendingSafRequest.CbzReformatOutput,
