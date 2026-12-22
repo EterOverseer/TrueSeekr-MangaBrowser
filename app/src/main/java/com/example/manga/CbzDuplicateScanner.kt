@@ -806,9 +806,24 @@ object CbzDuplicateEngine {
             }
         }
 
+        // The destination root may also be the source root. Exclude the exact selected
+        // documents from the destination candidates so a file is never reported as a
+        // duplicate of itself when creating a series in-place.
+        val selectedSourceUris = selectedEntries
+            .map { it.docUriString }
+            .filter { it.isNotBlank() }
+            .toSet()
+        val destinationNamesForComparison = if (selectedSourceUris.isNotEmpty() && existingEntries.isNotEmpty()) {
+            existingEntries
+                .filterNot { it.docUriString in selectedSourceUris }
+                .map { it.displayName }
+        } else {
+            existingConverterNames
+        }
+
         // Potential filename-pattern matches (existing behavior preserved)
         val seenInSelection = mutableMapOf<String, String>()
-        val existingNormalized = existingConverterNames.associateBy { normalizeFileNameBase(it) }
+        val existingNormalized = destinationNamesForComparison.associateBy { normalizeFileNameBase(it) }
         selectedNames.forEach { rawName ->
             val norm = normalizeFileNameBase(rawName)
             if (norm.isEmpty()) return@forEach
