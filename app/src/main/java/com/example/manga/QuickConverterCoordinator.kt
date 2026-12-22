@@ -1636,7 +1636,7 @@ class QuickConverterCoordinator(
         onZipVisited: (Int, String) -> Unit,
     ): FolderScanOutcome = withContext(Dispatchers.IO) {
         val rootTreeUri = Uri.parse(sourceFolder.treeUri)
-        val rootDocId = DocumentsContract.getTreeDocumentId(rootTreeUri)
+        val rootDocId = SafLibrarySaver.directoryDocumentId(rootTreeUri)
         val visitedDocIds = HashSet<String>()
         val foundZips = mutableListOf<ZipWalkEntry>()
         var ignoredNonZip = 0

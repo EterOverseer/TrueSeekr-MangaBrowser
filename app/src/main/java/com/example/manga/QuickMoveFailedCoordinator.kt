@@ -707,7 +707,7 @@ class QuickMoveFailedCoordinator(
     ): String? = withContext(Dispatchers.IO) {
         try {
             val rootTreeUri = Uri.parse(excluderTreeUri)
-            val rootDocId = DocumentsContract.getTreeDocumentId(rootTreeUri)
+            val rootDocId = SafLibrarySaver.directoryDocumentId(rootTreeUri)
             val rootDocUri = DocumentsContract.buildDocumentUriUsingTree(rootTreeUri, rootDocId)
 
             val baseStem = MangaMetadataUtils.stripArchiveExtension(item.fileName)
@@ -1060,7 +1060,7 @@ class QuickMoveFailedCoordinator(
         excluderTreeUri: String,
     ): List<CompareSourceDoc> = withContext(Dispatchers.IO) {
         val rootTreeUri = Uri.parse(treeUriString)
-        val rootDocId = DocumentsContract.getTreeDocumentId(rootTreeUri)
+        val rootDocId = SafLibrarySaver.directoryDocumentId(rootTreeUri)
         val visited = HashSet<String>()
         val results = mutableListOf<CompareSourceDoc>()
 

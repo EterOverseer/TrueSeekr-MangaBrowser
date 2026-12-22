@@ -584,6 +584,11 @@
     <string name="library_dir_system_cannot_remove">โฟลเดอร์ระบบ \"%1$s\" เป็นโฟลเดอร์หลักที่ได้รับการปกป้อง ไม่สามารถนำออกได้</string>
 
     <!-- First-Launch Permission & Directory Setup -->
+    <string name="setup_root_folder_title">เลือกโฟลเดอร์หลักครั้งเดียว</string>
+    <string name="setup_root_folder_desc">TrueSeekr จะตรวจหาโฟลเดอร์ MangaFolder, CBZ Converter Path และ Excluder Manga ในตำแหน่งนี้ หากมีอยู่แล้วจะใช้โฟลเดอร์เดิม หากไม่พบจะสร้างเฉพาะโฟลเดอร์ที่ขาด โดยใช้สิทธิ์เข้าถึงจากโฟลเดอร์หลักที่เลือกเพียงครั้งเดียว</string>
+    <string name="setup_root_folder_button">เลือกโฟลเดอร์หลัก</string>
+    <string name="setup_root_folder_ready">ตรวจพบหรือสร้าง MangaFolder, CBZ Converter Path และ Excluder Manga เรียบร้อยแล้ว</string>
+    <string name="setup_root_folder_creation_failed">สร้างหรือเข้าถึงโฟลเดอร์ระบบไม่ครบ กรุณาตรวจสอบสิทธิ์ของโฟลเดอร์หลักแล้วลองอีกครั้ง</string>
     <string name="setup_title">ตั้งค่าโฟลเดอร์และสิทธิ์เริ่มต้น</string>
     <string name="setup_subtitle">กรุณาเลือกโฟลเดอร์หลักทั้ง 3 ตำแหน่งด้วย Storage Access Framework เพื่อใช้งานคลังมังงะ การแปลงไฟล์ และระบบกู้คืนอย่างปลอดภัย</string>
     <string name="setup_reconnect_subtitle">ตรวจพบว่าสิทธิ์เข้าถึงโฟลเดอร์บางส่วนขาดหายหรือถูกเพิกถอน กรุณาเชื่อมต่อโฟลเดอร์ที่จำเป็นใหม่ก่อนทำงานต่อ</string>

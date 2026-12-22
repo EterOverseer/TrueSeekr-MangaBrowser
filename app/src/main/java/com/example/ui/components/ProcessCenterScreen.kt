@@ -102,8 +102,6 @@ fun ProcessCenterScreen(
     state: ProcessCenterUiState,
     settings: BrowserSettingsState,
     onClose: () -> Unit,
-    onRequestExportLogs: () -> Unit,
-    onClearFinishedLogs: () -> Unit,
     onClearFinishedHistory: () -> Unit,
 ) {
     BackHandler(onBack = onClose)
@@ -182,14 +180,14 @@ fun ProcessCenterScreen(
                     }
                 }
 
-                // 4 Tabs: Active, Queue, Logs, History
+                // Logs remain internal diagnostics; Process Center shows Active, Queue and History only.
+                val visibleTab = state.selectedTab.takeUnless { it == ProcessPanelTab.LOGS } ?: ProcessPanelTab.HISTORY
                 val tabs = listOf(
                     ProcessPanelTab.ACTIVE to "${stringResource(R.string.pc_tab_active)} (${state.runningJobs.size})",
                     ProcessPanelTab.QUEUE to "${stringResource(R.string.pc_tab_queue)} (${state.queuedJobs.size})",
-                    ProcessPanelTab.LOGS to stringResource(R.string.pc_tab_logs),
                     ProcessPanelTab.HISTORY to "${stringResource(R.string.pc_tab_history)} (${state.historyJobs.size})",
                 )
-                val selectedIndex = tabs.indexOfFirst { it.first == state.selectedTab }.coerceAtLeast(0)
+                val selectedIndex = tabs.indexOfFirst { it.first == visibleTab }.coerceAtLeast(0)
                 PrimaryScrollableTabRow(
                     selectedTabIndex = selectedIndex,
                     containerColor = MaterialTheme.colorScheme.background,
@@ -198,7 +196,7 @@ fun ProcessCenterScreen(
                 ) {
                     tabs.forEach { (tab, label) ->
                         Tab(
-                            selected = state.selectedTab == tab,
+                            selected = visibleTab == tab,
                             onClick = { processCenter.selectTab(tab) },
                             text = {
                                 Text(
@@ -220,7 +218,7 @@ fun ProcessCenterScreen(
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                 ) {
-                    when (state.selectedTab) {
+                    when (visibleTab) {
                         ProcessPanelTab.ACTIVE -> ProcessJobsListSection(
                             jobs = state.runningJobs,
                             state = state,
@@ -241,7 +239,6 @@ fun ProcessCenterScreen(
                                     processCenter.requestCancel(job.jobId)
                                 }
                             },
-                            onOpenLogsForJob = { processCenter.openLogsForJob(it) },
                             onWorkflowContinue = { processCenter.requestWorkflowContinue(it) },
                         )
 
@@ -265,26 +262,14 @@ fun ProcessCenterScreen(
                                     processCenter.requestCancel(job.jobId)
                                 }
                             },
-                            onOpenLogsForJob = { processCenter.openLogsForJob(it) },
                             onWorkflowContinue = { processCenter.requestWorkflowContinue(it) },
                         )
 
-                        ProcessPanelTab.LOGS -> ProcessLogsTabContent(
-                            state = state,
-                            compactRows = compactRows,
-                            onSelectFilter = { processCenter.updateLogFilter(it) },
-                            onSearchChange = { processCenter.updateLogSearch(it) },
-                            onClearJobFilter = { processCenter.clearJobLogFilter() },
-                            onToggleDebug = { processCenter.toggleShowDebugLogs() },
-                            onSelectLogDetail = { processCenter.showLogDetail(it) },
-                            onExportLogs = onRequestExportLogs,
-                            onClearFinishedLogs = onClearFinishedLogs,
-                        )
+                        ProcessPanelTab.LOGS -> Unit
 
                         ProcessPanelTab.HISTORY -> ProcessHistoryTabContent(
                             state = state,
                             compactRows = compactRows,
-                            onOpenLogsForJob = { processCenter.openLogsForJob(it) },
                             onSelectHistoryDetail = { processCenter.showHistoryJobDetail(it) },
                             onClearHistory = onClearFinishedHistory,
                         )
@@ -328,22 +313,11 @@ fun ProcessCenterScreen(
         )
     }
 
-    state.selectedLogDetail?.let { log ->
-        ProcessLogDetailDialog(
-            log = log,
-            onDismiss = { processCenter.showLogDetail(null) },
-        )
-    }
-
     state.selectedHistoryJobId?.let { jobId ->
         val job = state.jobs.firstOrNull { it.jobId == jobId }
         if (job != null) {
             ProcessJobReportDialog(
                 job = job,
-                onViewLogs = {
-                    processCenter.showHistoryJobDetail(null)
-                    processCenter.openLogsForJob(job.jobId)
-                },
                 onDismiss = { processCenter.showHistoryJobDetail(null) },
             )
         }
@@ -365,7 +339,6 @@ private fun ProcessJobsListSection(
     onResumeJob: (String) -> Unit,
     onRetryJob: (String) -> Unit,
     onRequestCancelJob: (ProcessJobRecord) -> Unit,
-    onOpenLogsForJob: (String) -> Unit,
     onWorkflowContinue: (String) -> Unit = {},
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
@@ -463,7 +436,6 @@ private fun ProcessJobsListSection(
                     onResume = { onResumeJob(job.jobId) },
                     onRetry = { onRetryJob(job.jobId) },
                     onCancel = { onRequestCancelJob(job) },
-                    onViewLogs = { onOpenLogsForJob(job.jobId) },
                     workflowSteps = state.workflowStepsByJobId[job.jobId].orEmpty(),
                     onWorkflowContinue = { onWorkflowContinue(job.jobId) },
                 )
@@ -486,7 +458,6 @@ private fun ProcessJobCard(
     onResume: () -> Unit,
     onRetry: () -> Unit = {},
     onCancel: () -> Unit,
-    onViewLogs: () -> Unit,
     workflowSteps: List<ProcessWorkflowStepRecord> = emptyList(),
     onWorkflowContinue: () -> Unit = {},
 ) {
@@ -736,18 +707,6 @@ private fun ProcessJobCard(
                             ) {
                                 Text(stringResource(R.string.pc_action_continue))
                             }
-                        }
-                        TextButton(
-                            onClick = onViewLogs,
-                            modifier = Modifier.minimumInteractiveComponentSize(),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Terminal,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(stringResource(R.string.pc_tab_logs))
                         }
                         if (job.supportsPause && job.status == ProcessJobStatus.RUNNING) {
                             OutlinedButton(

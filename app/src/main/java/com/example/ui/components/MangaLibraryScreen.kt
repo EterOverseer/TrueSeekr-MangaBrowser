@@ -595,22 +595,6 @@ fun MangaLibraryScreen(
                                 },
                                 modifier = Modifier.testTag("library_overflow_refix"),
                             )
-                            DropdownMenuItem(
-                                text = {
-                                    Text(stringResource(R.string.excluder_viewer_menu_item))
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Visibility,
-                                        contentDescription = null,
-                                    )
-                                },
-                                onClick = {
-                                    overflowMenuExpanded = false
-                                    onExcluderViewerClick()
-                                },
-                                modifier = Modifier.testTag("library_overflow_excluder_viewer"),
-                            )
                             // Duplicate Manager (consolidated Compare & Delete + Duplicate Detection):
                             // Accessible ONLY when browsing CBZ Converter Path (DESTINATION)
                             if (isDestinationDirectory) {

@@ -1016,7 +1016,7 @@ class ReFixCoordinator(
             return@withContext emptyList()
         }
         val rootTreeUri = Uri.parse(excluderUriStr)
-        val rootDocId = DocumentsContract.getTreeDocumentId(rootTreeUri)
+        val rootDocId = SafLibrarySaver.directoryDocumentId(rootTreeUri)
         val rootDocUri = DocumentsContract.buildDocumentUriUsingTree(rootTreeUri, rootDocId)
         val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(rootTreeUri, rootDocId)
         val projection = arrayOf(

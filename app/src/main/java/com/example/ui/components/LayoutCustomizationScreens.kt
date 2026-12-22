@@ -4,7 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -413,14 +413,14 @@ private fun DraggableActionList(
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .pointerInput(spec.id, specs.size) {
-                                detectVerticalDragGestures(
+                                detectDragGesturesAfterLongPress(
                                     onDragStart = {
                                         draggedId = spec.id
                                         dragOffsetY = 0f
                                     },
-                                    onVerticalDrag = { change, dragAmount ->
+                                    onDrag = { change, dragAmount ->
                                         change.consume()
-                                        dragOffsetY += dragAmount
+                                        dragOffsetY += dragAmount.y
                                         val curIdx = specs.indexOfFirst { it.id == spec.id }
                                         if (curIdx >= 0) {
                                             val threshold = (rowHeightPx * 0.65f).coerceAtLeast(48f)

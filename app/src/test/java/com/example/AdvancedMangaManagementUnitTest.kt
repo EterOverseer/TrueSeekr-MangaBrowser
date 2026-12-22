@@ -5,6 +5,8 @@ import com.example.manga.ComicInfoXmlBuilder
 import com.example.manga.ContentFingerprintEngine
 import com.example.manga.DefaultDirectoryKind
 import com.example.manga.LibraryDirectoryEntry
+import com.example.manga.LibraryDirectoryConfig
+import com.example.manga.LibraryDirectoryManager
 import com.example.manga.LibraryFileType
 import com.example.manga.MatchClassification
 import com.example.manga.PageFingerprint
@@ -273,6 +275,40 @@ class AdvancedMangaManagementUnitTest {
             QuickMoveValidationStatus.CORRUPTED,
             QuickMoveFailedCoordinator.classifyErrorForTest("ch1.zip", isFormatCorruption = true).status,
         )
+    }
+
+    @Test
+    fun libraryDirectoryDropdownIncludesExcluderAsThirdSystemFolder() {
+        val config = LibraryDirectoryConfig(
+            entries = listOf(
+                LibraryDirectoryEntry(
+                    id = LibraryDirectoryConfig.DEFAULT_MANGA_LIBRARY_ID,
+                    displayName = LibraryDirectoryConfig.DEFAULT_MANGA_LIBRARY_NAME,
+                    treeUri = "content://provider/tree/root/document/manga",
+                    isDefault = true,
+                    defaultKind = DefaultDirectoryKind.MANGA_LIBRARY,
+                ),
+                LibraryDirectoryEntry(
+                    id = LibraryDirectoryConfig.DEFAULT_DESTINATION_ID,
+                    displayName = LibraryDirectoryConfig.DEFAULT_DESTINATION_NAME,
+                    treeUri = "content://provider/tree/root/document/cbz",
+                    isDefault = true,
+                    defaultKind = DefaultDirectoryKind.DESTINATION,
+                ),
+                LibraryDirectoryEntry(
+                    id = LibraryDirectoryConfig.DEFAULT_EXCLUDER_MANGA_ID,
+                    displayName = LibraryDirectoryConfig.DEFAULT_EXCLUDER_MANGA_NAME,
+                    treeUri = "content://provider/tree/root/document/excluder",
+                    isDefault = true,
+                    defaultKind = DefaultDirectoryKind.EXCLUDER_MANGA,
+                ),
+            ),
+            initialized = true,
+        )
+
+        val entries = LibraryDirectoryManager.browsableEntries(config)
+        assertEquals(3, entries.size)
+        assertTrue(entries.any { it.defaultKind == DefaultDirectoryKind.EXCLUDER_MANGA })
     }
 
     @Test

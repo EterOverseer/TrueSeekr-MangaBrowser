@@ -319,6 +319,8 @@ class RecursiveArchiveScannerUnitTest {
     @Test
     fun `archive size options round trip and respect the one gigabyte safety ceiling`() {
         assertEquals(listOf(250L, 500L, 750L, 1_024L), RecursiveScanLimits.ARCHIVE_SIZE_OPTIONS_MB)
+        assertEquals(1_024L * 1024L * 1024L, RecursiveScanLimits().maxNestedArchiveBytes)
+        assertEquals(1_024L * 1024L * 1024L, RecursiveScanLimits.decode(null).maxNestedArchiveBytes)
 
         RecursiveScanLimits.ARCHIVE_SIZE_OPTIONS_MB.forEach { megabytes ->
             val expectedBytes = megabytes * 1024L * 1024L

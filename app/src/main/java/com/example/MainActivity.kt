@@ -779,8 +779,6 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
             state = processCenterState,
             settings = state.settings,
             onClose = { viewModel.closeSheet() },
-            onRequestExportLogs = { viewModel.requestExportProcessLogs() },
-            onClearFinishedLogs = { viewModel.clearFinishedProcessLogs() },
             onClearFinishedHistory = { viewModel.clearFinishedProcessHistory() },
         )
     }
@@ -835,7 +833,14 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
             onSelectGridSeries = { folderKey ->
                 viewModel.libraryCoordinator.selectGridSeries(folderKey)
             },
-            onSelectDirectory = { entryId -> viewModel.libraryCoordinator.selectDirectory(entryId) },
+            onSelectDirectory = { entryId ->
+                val selectedEntry = libraryState.directories.firstOrNull { it.id == entryId }
+                if (selectedEntry?.defaultKind == com.example.manga.DefaultDirectoryKind.EXCLUDER_MANGA) {
+                    viewModel.openExcluderViewer()
+                } else {
+                    viewModel.libraryCoordinator.selectDirectory(entryId)
+                }
+            },
             onAddDirectoryClick = { viewModel.requestAddLibraryDirectory() },
             onEditDirectoryClick = { entry -> viewModel.openEditDirectoryDialog(entry) },
             onRemoveDirectoryClick = { entry -> viewModel.requestRemoveDirectory(entry) },
@@ -856,7 +861,7 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
             onExcluderViewerClick = { viewModel.openExcluderViewer() },
             onCompareAndDeleteClick = { viewModel.openCompareAndDelete() },
             onDuplicateScannerClick = {
-                viewModel.duplicateScannerCoordinator.openAndScan(
+                viewModel.duplicateScannerCoordinator.open(
                     initialTab = com.example.manga.DuplicateManagerTab.DUPLICATES_IN_PATH,
                 )
             },
@@ -1002,7 +1007,7 @@ private fun BrowserOverlayDialogs(
             viewModel.seriesMoveCasCoordinator.dismissPostCasPrompt()
         },
         onOpenDuplicateScanner = {
-            viewModel.duplicateScannerCoordinator.openAndScan()
+            viewModel.duplicateScannerCoordinator.open()
         },
     )
 
@@ -1013,16 +1018,7 @@ private fun BrowserOverlayDialogs(
             onDismiss = { viewModel.duplicateScannerCoordinator.dismiss() },
             onRescan = { viewModel.duplicateScannerCoordinator.openAndScan(forceRescan = true) },
             onCancelScan = { viewModel.duplicateScannerCoordinator.cancelActiveScan() },
-            onSelectTab = { tab ->
-                viewModel.duplicateScannerCoordinator.selectTab(tab)
-                if (tab == com.example.manga.DuplicateManagerTab.COMPARE_WITH_LIBRARY &&
-                    !compareAndDeleteState.isScanning &&
-                    !compareAndDeleteState.isDeleting &&
-                    compareAndDeleteState.results.isEmpty()
-                ) {
-                    viewModel.compareAndDeleteCoordinator.openAndStartScan()
-                }
-            },
+            onSelectTab = { tab -> viewModel.duplicateScannerCoordinator.selectTab(tab) },
             onSelectCategoryFilter = { category ->
                 viewModel.duplicateScannerCoordinator.setCategoryFilter(category)
             },
@@ -1042,7 +1038,7 @@ private fun BrowserOverlayDialogs(
             onDismissDeleteSummary = {
                 viewModel.duplicateScannerCoordinator.clearDeleteSummary()
             },
-            onCompareStartOrRescan = { viewModel.compareAndDeleteCoordinator.openAndStartScan() },
+            onCompareStartOrRescan = { viewModel.compareAndDeleteCoordinator.openAndStartScan(forceRescan = true) },
             onCompareSelectFilter = { filter -> viewModel.compareAndDeleteCoordinator.selectFilter(filter) },
             onCompareToggleSelect = { item -> viewModel.compareAndDeleteCoordinator.toggleSelectItem(item) },
             onCompareToggleSelectAllExact = { viewModel.compareAndDeleteCoordinator.toggleSelectAllExact() },
@@ -1325,6 +1321,7 @@ private fun BrowserOverlayDialogs(
         InitialSetupScreen(
             health = directoryHealth,
             canDismissBack = state.settings.initialSetupCompleted && directoryHealth.coreLibraryReady,
+            onChooseRootFolder = { viewModel.requestInitialRootFolderPicker() },
             onChooseMangaFolder = { viewModel.requestSafFolderPicker() },
             onChooseConverterPath = { viewModel.requestConverterOutputFolderPicker() },
             onChooseExcluderManga = { viewModel.requestExcluderMangaFolderPicker() },

@@ -274,7 +274,7 @@ class SeriesMoveCasCoordinator(
             if (!allowProceedWithDuplicates) {
                 val (existingNames, selectedEntries, existingEntries) = withContext(Dispatchers.IO) {
                     val rootTree = Uri.parse(rootUri)
-                    val rootDocId = DocumentsContract.getTreeDocumentId(rootTree)
+                    val rootDocId = SafLibrarySaver.directoryDocumentId(rootTree)
                     val existingCbzEntries = mutableListOf<ScannedCbzEntry>()
                     val visited = HashSet<String>()
                     fun walkExisting(dirDocId: String, prefix: String) {
@@ -777,7 +777,7 @@ class SeriesMoveCasCoordinator(
             val folders = mutableListOf<ExistingSeriesFolderOption>()
             for (root in roots) {
                 val rootTreeUri = Uri.parse(root.treeUri)
-                val rootDocId = DocumentsContract.getTreeDocumentId(rootTreeUri)
+                val rootDocId = SafLibrarySaver.directoryDocumentId(rootTreeUri)
                 val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(rootTreeUri, rootDocId)
                 try {
                     context.contentResolver.query(
@@ -824,7 +824,7 @@ class SeriesMoveCasCoordinator(
 
     private fun findOrCreatePhysicalFolder(rootTreeUriString: String, folderName: String): Uri? {
         val rootTreeUri = Uri.parse(rootTreeUriString)
-        val rootDocId = DocumentsContract.getTreeDocumentId(rootTreeUri)
+        val rootDocId = SafLibrarySaver.directoryDocumentId(rootTreeUri)
         val rootDocUri = DocumentsContract.buildDocumentUriUsingTree(rootTreeUri, rootDocId)
         val existing = findChildDocIgnoreCase(rootTreeUri, rootDocUri, folderName)
         if (existing != null) return existing.first

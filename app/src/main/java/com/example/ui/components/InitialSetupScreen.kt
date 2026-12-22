@@ -54,6 +54,7 @@ import com.example.manga.SystemDirectoryRoleStatus
 fun InitialSetupScreen(
     health: DirectoryHealthSnapshot,
     canDismissBack: Boolean,
+    onChooseRootFolder: () -> Unit,
     onChooseMangaFolder: () -> Unit,
     onChooseConverterPath: () -> Unit,
     onChooseExcluderManga: () -> Unit,
@@ -69,6 +70,9 @@ fun InitialSetupScreen(
             onContinueLimited()
         }
     }
+
+    val showSingleRootFolderPicker = !health.mangaFolder.isConfigured &&
+        !health.cbzConverterPath.isConfigured && !health.excluderManga.isConfigured
 
     val notificationLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
@@ -185,31 +189,37 @@ fun InitialSetupScreen(
                     }
                 }
 
-                item {
-                    SetupDirectoryRoleCard(
-                        role = health.mangaFolder,
-                        description = stringResource(R.string.settings_manga_folder_desc),
-                        onPick = onChooseMangaFolder,
-                        testTagPrefix = "setup_manga_folder",
-                    )
-                }
+                if (showSingleRootFolderPicker) {
+                    item {
+                        SetupRootFolderCard(onPick = onChooseRootFolder)
+                    }
+                } else {
+                    item {
+                        SetupDirectoryRoleCard(
+                            role = health.mangaFolder,
+                            description = stringResource(R.string.settings_manga_folder_desc),
+                            onPick = onChooseMangaFolder,
+                            testTagPrefix = "setup_manga_folder",
+                        )
+                    }
 
-                item {
-                    SetupDirectoryRoleCard(
-                        role = health.cbzConverterPath,
-                        description = stringResource(R.string.settings_converter_output_desc),
-                        onPick = onChooseConverterPath,
-                        testTagPrefix = "setup_converter_path",
-                    )
-                }
+                    item {
+                        SetupDirectoryRoleCard(
+                            role = health.cbzConverterPath,
+                            description = stringResource(R.string.settings_converter_output_desc),
+                            onPick = onChooseConverterPath,
+                            testTagPrefix = "setup_converter_path",
+                        )
+                    }
 
-                item {
-                    SetupDirectoryRoleCard(
-                        role = health.excluderManga,
-                        description = stringResource(R.string.settings_excluder_manga_desc),
-                        onPick = onChooseExcluderManga,
-                        testTagPrefix = "setup_excluder_manga",
-                    )
+                    item {
+                        SetupDirectoryRoleCard(
+                            role = health.excluderManga,
+                            description = stringResource(R.string.settings_excluder_manga_desc),
+                            onPick = onChooseExcluderManga,
+                            testTagPrefix = "setup_excluder_manga",
+                        )
+                    }
                 }
 
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -336,6 +346,54 @@ fun InitialSetupScreen(
                         Text(stringResource(R.string.setup_continue_limited_button))
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SetupRootFolderCard(
+    onPick: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("setup_root_folder_card"),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Rounded.FolderOpen,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = stringResource(R.string.setup_root_folder_title),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            }
+            Text(
+                text = stringResource(R.string.setup_root_folder_desc),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Button(
+                onClick = onPick,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("setup_root_folder_button"),
+            ) {
+                Icon(Icons.Rounded.FolderOpen, contentDescription = null)
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(stringResource(R.string.setup_root_folder_button))
             }
         }
     }

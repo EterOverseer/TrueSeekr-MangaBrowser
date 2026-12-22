@@ -82,6 +82,7 @@ import com.example.manga.QuickMoveFailedUiState
 import com.example.manga.SeriesMoveCasCoordinator
 import com.example.manga.SeriesMoveCasUiState
 import com.example.manga.LibraryDirectoryEntry
+import com.example.manga.LibraryDirectoryConfig
 import com.example.manga.LibraryDirectoryManager
 import com.example.manga.LibrarySeriesGroup
 import com.example.manga.MangaCaptureCoordinator
@@ -214,6 +215,7 @@ sealed interface LibraryDirectoryDialogState {
 
 private sealed interface PendingSafRequest {
     data object MangaLibrary : PendingSafRequest
+    data object InitialRootFolder : PendingSafRequest
     data object ConverterOutput : PendingSafRequest
     data object ExcluderManga : PendingSafRequest
     data object CbzReformatOutput : PendingSafRequest
@@ -467,11 +469,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val current = libraryState.value
         val selectedEntry = current.directories.firstOrNull { it.id == current.selectedDirectoryId }
         if (selectedEntry?.defaultKind != DefaultDirectoryKind.DESTINATION) return
-        duplicateScannerCoordinator.openAndScan(
+        duplicateScannerCoordinator.open(
             initialTab = com.example.manga.DuplicateManagerTab.COMPARE_WITH_LIBRARY,
-            forceRescan = false,
         )
-        compareAndDeleteCoordinator.openAndStartScan()
+        compareAndDeleteCoordinator.openWithoutScanning()
     }
 
     fun openQuickMoveFailed() {
@@ -2582,6 +2583,11 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         _events.tryEmit(BrowserUiEvent.LaunchSafFolderPicker)
     }
 
+    fun requestInitialRootFolderPicker() {
+        pendingSafRequest = PendingSafRequest.InitialRootFolder
+        _events.tryEmit(BrowserUiEvent.LaunchSafFolderPicker)
+    }
+
     fun requestExcluderMangaFolderPicker() {
         pendingSafRequest = PendingSafRequest.ExcluderManga
         _events.tryEmit(BrowserUiEvent.LaunchSafFolderPicker)
@@ -3271,6 +3277,95 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 }
             }
 
+            PendingSafRequest.InitialRootFolder -> {
+                if (!SafLibrarySaver.persistTreePermission(appContext, treeUri)) {
+                    _events.tryEmit(
+                        BrowserUiEvent.ShowMessage(
+                            appContext.getString(R.string.library_directory_inaccessible),
+                        ),
+                    )
+                    return
+                }
+                viewModelScope.launch {
+                    val created = withContext(Dispatchers.IO) {
+                        Triple(
+                            SafLibrarySaver.ensureSubdirectoryTreeUri(
+                                context = appContext,
+                                parentTreeUri = treeUri,
+                                preferredName = LibraryDirectoryConfig.DEFAULT_MANGA_LIBRARY_NAME,
+                                aliases = setOf("Manga"),
+                            ),
+                            SafLibrarySaver.ensureSubdirectoryTreeUri(
+                                context = appContext,
+                                parentTreeUri = treeUri,
+                                preferredName = LibraryDirectoryConfig.DEFAULT_DESTINATION_NAME,
+                                aliases = setOf("CBZ"),
+                            ),
+                            SafLibrarySaver.ensureSubdirectoryTreeUri(
+                                context = appContext,
+                                parentTreeUri = treeUri,
+                                preferredName = LibraryDirectoryConfig.DEFAULT_EXCLUDER_MANGA_NAME,
+                                aliases = setOf("Excluder"),
+                            ),
+                        )
+                    }
+                    val mangaFolderUri = created.first?.toString().orEmpty()
+                    val converterFolderUri = created.second?.toString().orEmpty()
+                    val excluderFolderUri = created.third?.toString().orEmpty()
+                    if (mangaFolderUri.isBlank() || converterFolderUri.isBlank() || excluderFolderUri.isBlank()) {
+                        _events.tryEmit(
+                            BrowserUiEvent.ShowMessage(
+                                appContext.getString(R.string.setup_root_folder_creation_failed),
+                            ),
+                        )
+                        return@launch
+                    }
+
+                    repository.setMangaLibraryUri(mangaFolderUri)
+                    repository.setConverterOutputUri(converterFolderUri)
+                    repository.setExcluderMangaUri(excluderFolderUri)
+                    val settings = repository.settings.first()
+                    var config = LibraryDirectoryManager.initializeOrSync(
+                        config = settings.libraryDirectoriesConfig,
+                        legacyMangaLibraryUri = mangaFolderUri,
+                        legacyConverterOutputUri = converterFolderUri,
+                        legacyExcluderMangaUri = excluderFolderUri,
+                    )
+                    config = LibraryDirectoryManager.syncDefaultUriFromSettings(
+                        config = config,
+                        kind = DefaultDirectoryKind.MANGA_LIBRARY,
+                        newUri = mangaFolderUri,
+                    )
+                    config = LibraryDirectoryManager.syncDefaultUriFromSettings(
+                        config = config,
+                        kind = DefaultDirectoryKind.DESTINATION,
+                        newUri = converterFolderUri,
+                    )
+                    config = LibraryDirectoryManager.syncDefaultUriFromSettings(
+                        config = config,
+                        kind = DefaultDirectoryKind.EXCLUDER_MANGA,
+                        newUri = excluderFolderUri,
+                    )
+                    repository.setLibraryDirectoriesConfig(config)
+                    mangaCoordinator.onSafFolderPicked(mangaFolderUri)
+                    quickConverterCoordinator.refreshOutputFolderDisplay()
+                    _directoryHealth.value = DirectoryHealthChecker.evaluate(
+                        appContext,
+                        repository.settings.first(),
+                    )
+                    if (libraryState.value.isLibraryOpen) {
+                        libraryCoordinator.refreshLibrary(
+                            preferredSelectionId = LibraryDirectoryConfig.DEFAULT_MANGA_LIBRARY_ID,
+                        )
+                    }
+                    _events.tryEmit(
+                        BrowserUiEvent.ShowMessage(
+                            appContext.getString(R.string.setup_root_folder_ready),
+                        ),
+                    )
+                }
+            }
+
             PendingSafRequest.MangaLibrary -> {
                 if (!SafLibrarySaver.persistTreePermission(appContext, treeUri)) {
                     _events.tryEmit(
@@ -3310,6 +3405,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         pendingSafRequest = PendingSafRequest.MangaLibrary
         when (request) {
             PendingSafRequest.MangaLibrary -> mangaCoordinator.onSafPickerCancelled()
+            PendingSafRequest.InitialRootFolder,
             PendingSafRequest.ConverterOutput,
             PendingSafRequest.ExcluderManga,
             PendingSafRequest.CbzReformatOutput,

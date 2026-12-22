@@ -891,6 +891,27 @@ class CbzDuplicateScannerCoordinator(
         _state.update { it.copy(isOpen = true) }
     }
 
+    /** Opens Duplicate Manager without starting a scan; each mode is activated explicitly by the user. */
+    fun open(initialTab: DuplicateManagerTab = DuplicateManagerTab.DUPLICATES_IN_PATH) {
+        val current = _state.value
+        if (current.isScanning || current.isDeleting || !current.activeProcessJobId.isNullOrBlank()) {
+            _state.update { it.copy(isOpen = true, activeTab = initialTab) }
+            return
+        }
+        if (current.groups.isEmpty() && restoreWaitingWorkflow(isOpen = true)) {
+            selectTab(initialTab)
+            return
+        }
+        _state.update {
+            it.copy(
+                isOpen = true,
+                activeTab = initialTab,
+                currentStage = it.currentStage.takeIf { stage -> stage == "Completed" }.orEmpty(),
+                errorMessage = null,
+            )
+        }
+    }
+
     fun restoreWaitingWorkflowOnStartup() {
         restoreWaitingWorkflow(isOpen = false)
     }
@@ -1058,6 +1079,13 @@ class CbzDuplicateScannerCoordinator(
         forceRescan: Boolean = false,
     ) {
         val cur = _state.value
+        val activeWorkflowJob = cur.activeProcessJobId?.let { id ->
+            processCenter?.uiState?.value?.jobs?.firstOrNull { it.jobId == id && it.status.isActive }
+        }
+        if (cur.isScanning || cur.isDeleting || activeWorkflowJob != null) {
+            _state.update { it.copy(isOpen = true, activeTab = initialTab) }
+            return
+        }
         if (!forceRescan && cur.activeProcessJobId != null && cur.groups.isNotEmpty()) {
             _state.update { it.copy(isOpen = true, activeTab = initialTab) }
             return
@@ -1632,7 +1660,7 @@ class CbzDuplicateScannerCoordinator(
         onCacheReused: () -> Unit,
     ): List<ScannedCbzEntry> = withContext(Dispatchers.IO) {
         val rootTreeUri = Uri.parse(rootTreeUriStr)
-        val rootDocId = DocumentsContract.getTreeDocumentId(rootTreeUri)
+        val rootDocId = SafLibrarySaver.directoryDocumentId(rootTreeUri)
         val visited = HashSet<String>()
         data class Target(val uri: Uri, val name: String, val relPath: String, val size: Long, val lastMod: Long)
         val targets = mutableListOf<Target>()

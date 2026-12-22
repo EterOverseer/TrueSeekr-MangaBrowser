@@ -154,6 +154,17 @@ class CompareAndDeleteCoordinator(
         _state.update { it.copy(isOpen = true) }
     }
 
+    /** Opens Compare & Delete without scanning until the user presses Activate. */
+    fun openWithoutScanning() {
+        val current = _state.value
+        if (current.isScanning || current.isDeleting || !current.processJobId.isNullOrBlank()) {
+            _state.update { it.copy(isOpen = true) }
+            return
+        }
+        if (current.results.isEmpty() && restoreWaitingWorkflow(isOpen = true)) return
+        _state.update { it.copy(isOpen = true, errorMessage = null) }
+    }
+
     fun restoreWaitingWorkflowOnStartup() {
         restoreWaitingWorkflow(isOpen = false)
     }
@@ -289,6 +300,13 @@ class CompareAndDeleteCoordinator(
 
     fun openAndStartScan(forceRescan: Boolean = false) {
         val current = _state.value
+        val activeWorkflowJob = current.processJobId?.let { id ->
+            processCenter?.uiState?.value?.jobs?.firstOrNull { it.jobId == id && it.status.isActive }
+        }
+        if (current.isScanning || current.isDeleting || activeWorkflowJob != null) {
+            _state.update { it.copy(isOpen = true) }
+            return
+        }
         if (!forceRescan && current.processJobId != null && current.results.isNotEmpty()) {
             _state.update { it.copy(isOpen = true) }
             return
@@ -1205,7 +1223,7 @@ class CompareAndDeleteCoordinator(
     ): List<CompareSourceDoc> = withContext(Dispatchers.IO) {
         if (!SafLibrarySaver.hasReadTreePermission(context, treeUriString)) return@withContext emptyList()
         val rootTreeUri = Uri.parse(treeUriString)
-        val rootDocId = DocumentsContract.getTreeDocumentId(rootTreeUri)
+        val rootDocId = SafLibrarySaver.directoryDocumentId(rootTreeUri)
         val visited = HashSet<String>()
         val results = mutableListOf<CompareSourceDoc>()
 
