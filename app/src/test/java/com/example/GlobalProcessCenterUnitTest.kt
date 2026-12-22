@@ -27,7 +27,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -380,8 +380,10 @@ class GlobalProcessCenterUnitTest {
             ),
         )
 
-        val cancelledWorker = launch(start = CoroutineStart.UNDISPATCHED) {
+        val workerStarted = CompletableDeferred<Unit>()
+        val cancelledWorker = launch {
             try {
+                workerStarted.complete(Unit)
                 awaitCancellation()
             } catch (_: kotlinx.coroutines.CancellationException) {
                 center.completeCancelledJobSafely(
@@ -396,6 +398,7 @@ class GlobalProcessCenterUnitTest {
                 )
             }
         }
+        workerStarted.await()
         cancelledWorker.cancelAndJoin()
 
         val cancelled = center.uiState.value.jobs.first { it.jobId == job.jobId }
