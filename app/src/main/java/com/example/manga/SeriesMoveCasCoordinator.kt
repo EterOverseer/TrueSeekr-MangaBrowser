@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.provider.DocumentsContract
 import com.example.data.repository.BrowserRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -128,18 +129,7 @@ class SeriesMoveCasCoordinator(
                 selectedRootTreeUri = currentTreeUri,
             )
         }
-        loadJob = scope.launch {
-            val (roots, folders) = loadRootsAndSeriesFolders(currentTreeUri)
-            _state.update {
-                it.copy(
-                    isLoadingDestinations = false,
-                    availableRoots = roots,
-                    existingSeriesFolders = folders,
-                    selectedRootTreeUri = roots.firstOrNull { r -> r.treeUri == currentTreeUri }?.treeUri
-                        ?: roots.firstOrNull()?.treeUri.orEmpty(),
-                )
-            }
-        }
+        loadDestinationOptions(currentTreeUri, forCas = false)
     }
 
     fun openCasDialog(selectedChapters: List<CbzChapterItem>, currentTreeUri: String) {
@@ -157,18 +147,7 @@ class SeriesMoveCasCoordinator(
                 selectedRootTreeUri = currentTreeUri,
             )
         }
-        loadJob = scope.launch {
-            val (roots, folders) = loadRootsAndSeriesFolders(currentTreeUri)
-            _state.update {
-                it.copy(
-                    isLoadingDestinations = false,
-                    availableRoots = roots,
-                    existingSeriesFolders = folders,
-                    selectedRootTreeUri = roots.firstOrNull { r -> r.treeUri == currentTreeUri }?.treeUri
-                        ?: roots.firstOrNull()?.treeUri.orEmpty(),
-                )
-            }
-        }
+        loadDestinationOptions(currentTreeUri, forCas = true)
     }
 
     fun selectCasRoot(treeUri: String) {
@@ -756,6 +735,46 @@ class SeriesMoveCasCoordinator(
             false
         } catch (_: Throwable) {
             false
+        }
+    }
+
+    private fun loadDestinationOptions(currentTreeUri: String, forCas: Boolean) {
+        loadJob = scope.launch {
+            try {
+                val (roots, folders) = loadRootsAndSeriesFolders(currentTreeUri)
+                _state.update {
+                    it.copy(
+                        isLoadingDestinations = false,
+                        availableRoots = roots,
+                        existingSeriesFolders = folders,
+                        selectedRootTreeUri = roots.firstOrNull { root -> root.treeUri == currentTreeUri }?.treeUri
+                            ?: roots.firstOrNull()?.treeUri.orEmpty(),
+                        casValidationError = if (forCas && roots.isEmpty()) {
+                            "ไม่พบโฟลเดอร์ปลายทางที่มีสิทธิ์เขียน กรุณาเพิ่มหรือเชื่อมต่อโฟลเดอร์ปลายทาง"
+                        } else if (forCas) {
+                            null
+                        } else {
+                            it.casValidationError
+                        },
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                val detail = error.message?.takeIf { it.isNotBlank() }?.take(120)
+                val message = if (detail == null) {
+                    "ไม่สามารถโหลดโฟลเดอร์ปลายทางได้"
+                } else {
+                    "ไม่สามารถโหลดโฟลเดอร์ปลายทางได้: $detail"
+                }
+                _state.update {
+                    it.copy(
+                        isLoadingDestinations = false,
+                        casValidationError = if (forCas) message else it.casValidationError,
+                    )
+                }
+                onNotify(message)
+            }
         }
     }
 

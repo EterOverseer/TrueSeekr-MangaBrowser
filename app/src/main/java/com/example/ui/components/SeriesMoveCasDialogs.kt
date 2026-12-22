@@ -232,6 +232,24 @@ fun SeriesMoveCasDialogs(
                         }
                     }
 
+                    if (!state.isLoadingDestinations && state.availableRoots.isEmpty()) {
+                        OutlinedButton(
+                            onClick = {
+                                onDismiss()
+                                onOpenSafFolderPicker()
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.FolderOpen,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(stringResource(R.string.library_open_saf_folder))
+                        }
+                    }
+
                     OutlinedTextField(
                         value = state.casSeriesNameInput,
                         onValueChange = onUpdateCasSeriesName,
@@ -268,7 +286,9 @@ fun SeriesMoveCasDialogs(
             confirmButton = {
                 Button(
                     onClick = { onConfirmCas(false) },
-                    enabled = !state.isLoadingDestinations && state.casSeriesNameInput.isNotBlank(),
+                    enabled = !state.isLoadingDestinations &&
+                        state.selectedRootTreeUri.isNotBlank() &&
+                        state.casSeriesNameInput.isNotBlank(),
                     modifier = Modifier.testTag("cas_confirm_create_button"),
                 ) {
                     Icon(

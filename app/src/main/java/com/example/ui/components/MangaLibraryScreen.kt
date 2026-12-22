@@ -359,7 +359,6 @@ fun MangaLibraryScreen(
                             }
                             TextButton(
                                 onClick = onCasSelectedClick,
-                                enabled = selectedCbzCount > 0,
                                 modifier = Modifier
                                     .weight(1f)
                                     .minimumInteractiveComponentSize()
