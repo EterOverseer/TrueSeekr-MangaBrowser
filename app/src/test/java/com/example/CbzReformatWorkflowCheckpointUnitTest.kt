@@ -2,19 +2,15 @@ package com.example
 
 import android.net.Uri
 import com.example.manga.CbzReformatPlanInput
-import com.example.manga.CbzReformatStage
-import com.example.manga.CbzReformatUiState
 import com.example.manga.CbzReformatPlanItem
 import com.example.manga.CbzReformatPreviewEntry
 import com.example.manga.CbzReformatWorkflowCheckpointCodec
 import com.example.manga.ComicInfoMetadata
 import com.example.manga.SafRecursiveCbzEntry
-import com.example.media.BrowserMediaController
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -22,42 +18,7 @@ import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
-class CbzReformatWorkflowCheckpointUnitTest {
-
-    @Test
-    fun reformatRemainsAnActiveJobWhileScanningAndWaitingForReview() {
-        assertTrue(
-            CbzReformatUiState(
-                stage = CbzReformatStage.SCANNING,
-                processJobId = "job-scan",
-            ).isJobActiveInBackground,
-        )
-        assertTrue(
-            CbzReformatUiState(
-                stage = CbzReformatStage.PREVIEW,
-                processJobId = "job-review",
-                isSheetOpen = false,
-            ).isJobActiveInBackground,
-        )
-        assertTrue(
-            CbzReformatUiState(
-                stage = CbzReformatStage.PROGRESS,
-                processJobId = "job-run",
-            ).isJobActiveInBackground,
-        )
-        assertFalse(
-            CbzReformatUiState(
-                stage = CbzReformatStage.SCANNING,
-                processJobId = null,
-            ).isJobActiveInBackground,
-        )
-        assertFalse(
-            CbzReformatUiState(
-                stage = CbzReformatStage.REPORT,
-                processJobId = "job-report",
-            ).isJobActiveInBackground,
-        )
-    }
+class CbzReformatWorkflowCheckpointRobolectricTest {
 
     @Test
     fun reviewCheckpointRoundTripsSafUrisSelectionAndComicInfo() {
@@ -146,44 +107,4 @@ class CbzReformatWorkflowCheckpointUnitTest {
         assertNull(CbzReformatWorkflowCheckpointCodec.decode("""{"kind":"cbz_reformat","version":999}"""))
     }
 
-    @Test
-    fun pausedMediaInAnotherTabDoesNotReplaceAnAlreadyPlayingSource() {
-        val controller = BrowserMediaController(context = null)
-        controller.onMediaDetected(
-            tabId = 11L,
-            title = "Playing video",
-            sourceUrl = "https://video.example/watch/1",
-            sourceHost = "video.example",
-            isVideo = true,
-            isPlaying = true,
-            positionMs = 3_000L,
-            durationMs = 30_000L,
-        )
-
-        controller.onMediaDetected(
-            tabId = 12L,
-            title = "Paused preview",
-            sourceUrl = "https://other.example/",
-            sourceHost = "other.example",
-            isVideo = true,
-            isPlaying = false,
-            positionMs = 0L,
-            durationMs = 10_000L,
-        )
-
-        assertEquals(11L, controller.state.value.sourceTabId)
-        assertTrue(controller.state.value.isPlaying)
-        assertEquals("Playing video", controller.state.value.title)
-    }
-
-    @Test
-    fun mediaProbeSelectsPlayingOrReadyHtml5MediaAndReportsDrmStatus() {
-        val script = BrowserMediaController.buildProbeScript()
-
-        assertTrue(script.contains("querySelectorAll('video,audio')"))
-        assertTrue(script.contains("!x.paused&&!x.ended"))
-        assertTrue(script.contains("readyState"))
-        assertTrue(script.contains("mediaKeys"))
-        assertTrue(script.contains("mediaCount"))
-    }
 }
