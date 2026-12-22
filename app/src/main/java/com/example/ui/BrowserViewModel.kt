@@ -756,7 +756,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 if (mediaController.state.value.autoDetectEnabled) {
                     probeActiveTabMedia()
                 }
-                delay(1_200L)
+                // Keep the foreground source responsive when Android backgrounds the Activity.
+                // A shorter cadence reduces the chance that the MediaSession starts after Home is pressed.
+                delay(if (mediaController.state.value.isActive) 500L else 650L)
             }
         }
 
@@ -2202,6 +2204,12 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             )
         }
         if (url == "about:blank" || UrlUtils.isHomeUrl(url)) return
+
+        // Probe as soon as navigation finishes instead of waiting for the next periodic tick.
+        viewModelScope.launch {
+            delay(250L)
+            probeMediaInTab(tabId)
+        }
 
         val resolvedTitle = title.ifBlank { UrlUtils.displayHostOrUrl(url) }
         viewModelScope.launch {

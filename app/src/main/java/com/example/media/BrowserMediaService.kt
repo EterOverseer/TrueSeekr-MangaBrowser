@@ -27,6 +27,11 @@ class BrowserMediaService : Service() {
         super.onCreate()
         ensureChannel()
         mediaSession = MediaSession(this, "TrueSeekrMediaSession").apply {
+            // Publish transport controls to Android System UI, lock screen, and Bluetooth devices.
+            setFlags(
+                MediaSession.FLAG_HANDLES_MEDIA_BUTTONS or
+                    MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS,
+            )
             setCallback(object : MediaSession.Callback() {
                 override fun onPlay() {
                     BrowserMediaController.getInstance(this@BrowserMediaService).play()

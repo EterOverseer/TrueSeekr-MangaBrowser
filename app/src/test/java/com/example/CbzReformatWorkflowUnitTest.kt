@@ -16,6 +16,7 @@ class CbzReformatWorkflowUnitTest {
             CbzReformatUiState(
                 stage = CbzReformatStage.SCANNING,
                 processJobId = "job-scan",
+                isSheetOpen = false,
             ).isJobActiveInBackground,
         )
         assertTrue(
@@ -82,6 +83,9 @@ class CbzReformatWorkflowUnitTest {
         assertTrue(script.contains("querySelectorAll('video,audio')"))
         assertTrue(script.contains("!x.paused&&!x.ended"))
         assertTrue(script.contains("readyState"))
+        assertTrue(script.contains("currentSrc"))
+        assertTrue(script.contains("navigator.mediaSession"))
+        assertTrue(script.contains("playing.find"))
         assertTrue(script.contains("mediaKeys"))
         assertTrue(script.contains("mediaCount"))
     }

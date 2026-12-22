@@ -439,21 +439,37 @@ class BrowserMediaController(
         fun buildProbeScript(): String = """
             (function(){
                 var list=Array.prototype.slice.call(document.querySelectorAll('video,audio'));
-                var el=list.find(function(x){return !x.paused&&!x.ended;})||
-                        list.find(function(x){return x.readyState>0&&!!(x.currentSrc||x.src);})||list[0];
+                if(!list.length) return JSON.stringify({found:false});
+                var playing=list.filter(function(x){return !x.paused&&!x.ended;});
+                var ready=list.filter(function(x){return x.readyState>0||!!(x.currentSrc||x.src);});
+                // Prefer audible active video first (including MSE/blob-backed YouTube video),
+                // then other active media, then a ready video/audio element.
+                var el=playing.find(function(x){return x.tagName.toLowerCase()==='video'&&!x.muted;})||
+                       playing.find(function(x){return !x.muted;})||
+                       playing[0]||
+                       ready.find(function(x){return x.tagName.toLowerCase()==='video';})||
+                       ready[0]||list[0];
                 if(!el) return JSON.stringify({found:false});
-                var dur = isFinite(el.duration) ? Math.round(el.duration * 1000) : 0;
-                var pos = isFinite(el.currentTime) ? Math.round(el.currentTime * 1000) : 0;
+                var dur=isFinite(el.duration)?Math.round(el.duration*1000):0;
+                var pos=isFinite(el.currentTime)?Math.round(el.currentTime*1000):0;
+                var sessionTitle='';
+                try {
+                    sessionTitle=navigator.mediaSession&&navigator.mediaSession.metadata
+                        ?(navigator.mediaSession.metadata.title||''):'';
+                } catch(e) {}
                 return JSON.stringify({
-                    found: true,
-                    isVideo: el.tagName.toLowerCase() === 'video',
-                    playing: !el.paused && !el.ended,
-                    title: document.title || '',
-                    posMs: pos,
-                    durMs: dur,
-                    readyState: el.readyState || 0,
-                    drm: !!el.mediaKeys,
-                    mediaCount: list.length
+                    found:true,
+                    isVideo:el.tagName.toLowerCase()==='video',
+                    playing:!el.paused&&!el.ended,
+                    title:sessionTitle||document.title||'',
+                    posMs:pos,
+                    durMs:dur,
+                    readyState:el.readyState||0,
+                    networkState:el.networkState||0,
+                    currentSrc:el.currentSrc||el.src||'',
+                    muted:!!el.muted,
+                    drm:!!el.mediaKeys,
+                    mediaCount:list.length
                 });
             })();
         """.trimIndent()
