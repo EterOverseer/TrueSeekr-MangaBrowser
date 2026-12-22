@@ -24,6 +24,10 @@ import com.example.process.ProcessWorkflowStepSpec
 import com.example.process.ProcessWorkflowStepStatus
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -356,7 +360,7 @@ class GlobalProcessCenterUnitTest {
     }
 
     @Test
-    fun `cancelled re-formatted job can be finalized into history`() = runBlocking {
+    fun `cancelled worker can finalize a re-formatted job into history`() = runBlocking {
         val center = newCenter()
         val job = (center.submitJob(
             JobSubmissionRequest(
@@ -376,16 +380,23 @@ class GlobalProcessCenterUnitTest {
             ),
         )
 
-        center.completeCancelledJobSafely(
-            jobId = job.jobId,
-            skippedWorkflowSteps = mapOf(
-                "scan" to "Scan cancelled",
-                "select" to "Cancelled before review",
-                "reformat" to "Cancelled before reformat",
-                "report" to "No report generated",
-            ),
-            summaryMessage = "Re-Formatted scan cancelled",
-        )
+        val cancelledWorker = launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                awaitCancellation()
+            } catch (_: kotlinx.coroutines.CancellationException) {
+                center.completeCancelledJobSafely(
+                    jobId = job.jobId,
+                    skippedWorkflowSteps = mapOf(
+                        "scan" to "Scan cancelled",
+                        "select" to "Cancelled before review",
+                        "reformat" to "Cancelled before reformat",
+                        "report" to "No report generated",
+                    ),
+                    summaryMessage = "Re-Formatted scan cancelled",
+                )
+            }
+        }
+        cancelledWorker.cancelAndJoin()
 
         val cancelled = center.uiState.value.jobs.first { it.jobId == job.jobId }
         assertEquals(ProcessJobStatus.CANCELLED, cancelled.status)
