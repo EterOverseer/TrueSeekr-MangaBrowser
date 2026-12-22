@@ -770,6 +770,9 @@ class SeriesMoveCasCoordinator(
                 _state.update {
                     it.copy(
                         isLoadingDestinations = false,
+                        availableRoots = if (forCas) emptyList() else it.availableRoots,
+                        existingSeriesFolders = if (forCas) emptyList() else it.existingSeriesFolders,
+                        selectedRootTreeUri = if (forCas) "" else it.selectedRootTreeUri,
                         casValidationError = if (forCas) message else it.casValidationError,
                     )
                 }
