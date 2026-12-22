@@ -86,6 +86,8 @@ class BrowserMediaController(
     private val audioManager = appContext?.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     private var focusRequest: AudioFocusRequest? = null
     private var webViewProvider: ((Long) -> WebView?)? = null
+    @Volatile
+    private var backgroundPlaybackRequested = false
 
     private val _state = MutableStateFlow(BrowserMediaUiState())
     val state: StateFlow<BrowserMediaUiState> = _state.asStateFlow()
@@ -119,9 +121,15 @@ class BrowserMediaController(
     fun onHostActivityLeaving() {
         val current = _state.value
         if (current.isPlaying && current.backgroundPlaybackEnabled) {
+            backgroundPlaybackRequested = true
             requestAudioFocus()
             syncService()
         }
+    }
+
+    /** Clears the background guard only after the browser Activity is visible again. */
+    fun onHostActivityReturned() {
+        backgroundPlaybackRequested = false
     }
 
     fun applyPreferences(
@@ -210,10 +218,27 @@ class BrowserMediaController(
         ) syncService()
     }
 
-    /** Stops advertising background playback when the source tab no longer owns a media element. */
+    /** Stops advertising playback only when a missing media element is confirmed in the foreground. */
     fun onMediaUnavailable(tabId: Long) {
         val current = _state.value
         if (current.sourceTabId != tabId || !current.isActive) return
+
+        // WebView/YouTube can temporarily stop exposing its media element as Android backgrounds
+        // the Activity. Keep the source and MediaSession so the lock-screen Resume action remains
+        // available; a later user-initiated play can still target the retained WebView.
+        if (backgroundPlaybackRequested && current.backgroundPlaybackEnabled) {
+            abandonAudioFocus()
+            _state.update { latest ->
+                if (latest.sourceTabId == tabId && latest.isActive) {
+                    latest.copy(status = MediaPlaybackStatus.PAUSED)
+                } else {
+                    latest
+                }
+            }
+            syncService()
+            return
+        }
+
         abandonAudioFocus()
         _state.update {
             it.copy(
@@ -322,6 +347,7 @@ class BrowserMediaController(
     }
 
     fun stop() {
+        backgroundPlaybackRequested = false
         val tabId = _state.value.sourceTabId
         if (tabId != null) {
             evalOnTab(tabId, mediaElementCommand("m.pause();"))

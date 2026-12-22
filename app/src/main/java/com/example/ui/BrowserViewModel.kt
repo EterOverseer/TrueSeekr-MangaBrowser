@@ -1419,6 +1419,11 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         mediaController.onHostActivityLeaving()
     }
 
+    /** Lets the media controller resume normal DOM-miss handling after the Activity returns. */
+    fun onHostActivityReturned() {
+        mediaController.onHostActivityReturned()
+    }
+
     fun probeActiveTabMedia() {
         if (!mediaController.state.value.autoDetectEnabled) return
         val current = mediaController.state.value

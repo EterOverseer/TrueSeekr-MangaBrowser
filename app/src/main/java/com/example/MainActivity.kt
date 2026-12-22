@@ -3,6 +3,8 @@ package com.example
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -136,9 +138,16 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        // Also cover exits/transitions that do not invoke onUserLeaveHint (for example Back).
+        viewModel.prepareForBackgroundPlayback()
         super.onPause()
         // Do not call WebView.onPause()/pauseTimers(): doing so can pause background HTML5 audio.
         viewModel.persistAllWebViewStates()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        viewModel.onHostActivityReturned()
     }
 
     private fun handleViewIntent(intent: Intent?) {
@@ -159,6 +168,12 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }
 
 @Composable
@@ -397,6 +412,17 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
             !UrlUtils.isHomeUrl(state.activeTab?.url),
     ) {
         viewModel.goBack()
+    }
+    // At the browser root, Back should background (not destroy) a playing WebView session.
+    BackHandler(
+        enabled = mediaState.isPlaying &&
+            mediaState.backgroundPlaybackEnabled &&
+            state.activeSheet == BrowserSheet.NONE &&
+            !isEditingAddress &&
+            (!state.activeLiveState.canGoBack || UrlUtils.isHomeUrl(state.activeTab?.url)),
+    ) {
+        viewModel.prepareForBackgroundPlayback()
+        context.findActivity()?.moveTaskToBack(true)
     }
 
     val activeTab = state.activeTab

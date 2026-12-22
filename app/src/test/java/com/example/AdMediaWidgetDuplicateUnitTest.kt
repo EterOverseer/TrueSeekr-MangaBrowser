@@ -102,6 +102,35 @@ class AdMediaWidgetDuplicateUnitTest {
     }
 
     @Test
+    fun backgroundMediaSessionRemainsResumableAfterTemporaryWebViewProbeMiss() {
+        val ctrl = BrowserMediaController(context = null)
+        ctrl.onMediaDetected(
+            tabId = 42L,
+            title = "Example track",
+            sourceUrl = "https://media.example/watch",
+            sourceHost = "media.example",
+            isVideo = true,
+            isPlaying = true,
+            positionMs = 12_000L,
+            durationMs = 90_000L,
+        )
+
+        ctrl.onHostActivityLeaving()
+        ctrl.onMediaUnavailable(42L)
+
+        assertEquals(com.example.media.MediaPlaybackStatus.PAUSED, ctrl.state.value.status)
+        assertEquals(42L, ctrl.state.value.sourceTabId)
+        assertEquals("Example track", ctrl.state.value.title)
+        assertTrue(ctrl.state.value.isActive)
+
+        // Once the Activity returns, normal missing-source handling can end a stale session.
+        ctrl.onHostActivityReturned()
+        ctrl.onMediaUnavailable(42L)
+        assertEquals(com.example.media.MediaPlaybackStatus.ENDED, ctrl.state.value.status)
+        assertEquals(null, ctrl.state.value.sourceTabId)
+    }
+
+    @Test
     fun customLayoutKeepsMediaPlayerDisabledByDefaultAndDecouplesDisplayMode() {
         val defaultConfig = BrowserCustomLayoutConfig.decode(null)
         assertFalse(defaultConfig.bottomBarIds.contains(BrowserActionId.MEDIA_PLAYER.id))
