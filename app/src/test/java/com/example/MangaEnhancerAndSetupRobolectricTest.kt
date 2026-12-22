@@ -77,6 +77,7 @@ class MangaEnhancerAndSetupRobolectricTest {
     @Test
     fun initialSetupScreen_displaysImportBackupCardAndInvokesCallback() {
         var importClicked = false
+        var rootFolderPicked = false
         val emptyRole = com.example.manga.SystemDirectoryRoleStatus(
             kind = com.example.manga.DefaultDirectoryKind.MANGA_LIBRARY,
             title = "MangaFolder",
@@ -102,6 +103,7 @@ class MangaEnhancerAndSetupRobolectricTest {
                 InitialSetupScreen(
                     health = health,
                     canDismissBack = false,
+                    onChooseRootFolder = { rootFolderPicked = true },
                     onChooseMangaFolder = {},
                     onChooseConverterPath = {},
                     onChooseExcluderManga = {},
@@ -112,6 +114,9 @@ class MangaEnhancerAndSetupRobolectricTest {
                 )
             }
         }
+        composeRule.onNodeWithTag("setup_root_folder_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("setup_root_folder_button").performClick()
+        assertTrue(rootFolderPicked)
         composeRule.onNodeWithTag("setup_import_backup_card").assertIsDisplayed()
         composeRule.onNodeWithTag("setup_import_backup_button").performClick()
         assertTrue(importClicked)
