@@ -41,6 +41,7 @@ data class RecursiveScanLimits(
         const val DEFAULT_MAX_TOTAL_BYTES = 1_536L * MB
         const val DEFAULT_MAX_SINGLE_ENTRY_BYTES = 100L * MB
         const val DEFAULT_MAX_NESTED_ARCHIVE_BYTES = 250L * MB
+        val ARCHIVE_SIZE_OPTIONS_MB = listOf(250L, 500L, 750L, 1_024L)
         const val DEFAULT_MAX_COMPRESSION_RATIO = 200
 
         fun encode(limits: RecursiveScanLimits): String {

@@ -1257,6 +1257,7 @@ private fun BrowserOverlayDialogs(
             onStartReFix = { viewModel.reFixCoordinator.startBatchReFix() },
             onCancelProcessing = { viewModel.reFixCoordinator.cancelProcessing() },
             onDeleteSucceededNow = { viewModel.reFixCoordinator.deleteSucceededSourceFoldersNow() },
+            onArchiveSizeLimitSelected = { limits -> viewModel.reFixCoordinator.updateScanLimits(limits) },
         )
     }
 

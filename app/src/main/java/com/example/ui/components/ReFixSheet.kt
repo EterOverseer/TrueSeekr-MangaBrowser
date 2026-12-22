@@ -37,6 +37,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -62,6 +64,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.manga.ReFixFolderResult
+import com.example.manga.RecursiveScanLimits
 import com.example.manga.ReFixFolderStatus
 import com.example.manga.ReFixStage
 import com.example.manga.ReFixUiState
@@ -74,6 +77,7 @@ fun ReFixDialog(
     onStartReFix: () -> Unit,
     onCancelProcessing: () -> Unit,
     onDeleteSucceededNow: () -> Unit,
+    onArchiveSizeLimitSelected: (RecursiveScanLimits) -> Unit,
 ) {
     BackHandler {
         onDismiss()
@@ -203,6 +207,7 @@ fun ReFixDialog(
                         onToggleDeleteSucceededSources = onToggleDeleteSucceededSources,
                         onStartReFix = onStartReFix,
                         onClose = onDismiss,
+                        onArchiveSizeLimitSelected = onArchiveSizeLimitSelected,
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -235,6 +240,7 @@ private fun ReFixReadyContent(
     onToggleDeleteSucceededSources: (Boolean) -> Unit,
     onStartReFix: () -> Unit,
     onClose: () -> Unit,
+    onArchiveSizeLimitSelected: (RecursiveScanLimits) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier.fillMaxWidth()) {
@@ -355,6 +361,12 @@ private fun ReFixReadyContent(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
         )
 
+        ArchiveSizeLimitSelector(
+            limits = state.scanLimits,
+            onSelected = onArchiveSizeLimitSelected,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+        )
+
         LazyColumn(
             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -466,6 +478,86 @@ private fun ReFixReadyContent(
                             state.discoveredFolders.size,
                         ),
                     )
+                }
+            }
+        }
+    }
+}
+
+
+@Composable
+private fun ArchiveSizeLimitSelector(
+    limits: RecursiveScanLimits,
+    onSelected: (RecursiveScanLimits) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val currentLimitMb = (limits.maxNestedArchiveBytes / (1024L * 1024L)).coerceAtLeast(1L)
+    val currentLabel = if (currentLimitMb == 1_024L) {
+        stringResource(R.string.refix_archive_size_limit_1gb)
+    } else {
+        stringResource(R.string.refix_archive_size_limit_mb, currentLimitMb.toInt())
+    }
+
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.refix_archive_size_limit_title),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = stringResource(R.string.refix_archive_size_limit_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Box {
+                OutlinedButton(
+                    onClick = { expanded = true },
+                    modifier = Modifier
+                        .heightIn(min = 40.dp)
+                        .testTag("refix_archive_size_limit_button"),
+                ) {
+                    Text(currentLabel)
+                }
+                DropdownMenu(
+                    expanded = expanded,
+                    onDismissRequest = { expanded = false },
+                ) {
+                    RecursiveScanLimits.ARCHIVE_SIZE_OPTIONS_MB.forEach { optionMb ->
+                        val optionLabel = if (optionMb == 1_024L) {
+                            stringResource(R.string.refix_archive_size_limit_1gb)
+                        } else {
+                            stringResource(R.string.refix_archive_size_limit_mb, optionMb.toInt())
+                        }
+                        DropdownMenuItem(
+                            text = { Text(optionLabel) },
+                            onClick = {
+                                expanded = false
+                                onSelected(
+                                    limits.copy(
+                                        maxNestedArchiveBytes = optionMb * 1024L * 1024L,
+                                    ).sanitized(),
+                                )
+                            },
+                            modifier = Modifier.testTag("refix_archive_size_limit_option_$optionMb"),
+                        )
+                    }
                 }
             }
         }

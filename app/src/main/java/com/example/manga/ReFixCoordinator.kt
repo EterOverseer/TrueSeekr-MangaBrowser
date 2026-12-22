@@ -160,6 +160,7 @@ class ReFixCoordinator(
             startScanningExcluder(
                 excluderUri = settings.excluderMangaUri.trim(),
                 converterUri = settings.converterOutputUri.trim(),
+                scanLimits = RecursiveScanLimits.decode(settings.refixScanLimitsEncoded),
             )
         }
     }
@@ -213,6 +214,7 @@ class ReFixCoordinator(
                 discoveredFolders = folders,
                 deleteSucceededSourcesChecked = checkpoint.optBoolean("deleteSucceededSourcesChecked"),
                 totalFoldersScanned = folders.size,
+                scanLimits = RecursiveScanLimits.decode(checkpoint.optString("scanLimitsEncoded")),
             )
             processCenter.registerWorkflowContinueHandler(waitingJob.jobId) {
                 _state.update { it.copy(isSheetOpen = true) }
@@ -233,6 +235,7 @@ class ReFixCoordinator(
         outputDisplay: String,
         folders: List<ExcluderTopFolder>,
         deleteSucceededSourcesChecked: Boolean,
+        scanLimits: RecursiveScanLimits,
     ): String = JSONObject().apply {
         put("kind", "refix")
         put("version", 1)
@@ -241,6 +244,7 @@ class ReFixCoordinator(
         put("excluderDisplay", excluderDisplay)
         put("outputDisplay", outputDisplay)
         put("deleteSucceededSourcesChecked", deleteSucceededSourcesChecked)
+        put("scanLimitsEncoded", RecursiveScanLimits.encode(scanLimits))
         put("folders", JSONArray().apply {
             folders.forEach { folder ->
                 put(
@@ -279,6 +283,7 @@ class ReFixCoordinator(
                 outputDisplay = snapshot.outputDisplay,
                 folders = snapshot.discoveredFolders,
                 deleteSucceededSourcesChecked = checked,
+                scanLimits = snapshot.scanLimits,
             )
             processCenter?.updateProgress(
                 jobId = jobId,
@@ -301,10 +306,41 @@ class ReFixCoordinator(
     }
 
     fun updateScanLimits(limits: RecursiveScanLimits) {
-        _state.update { it.copy(scanLimits = limits.sanitized()) }
+        val sanitized = limits.sanitized()
+        _state.update { it.copy(scanLimits = sanitized) }
+        scope.launch {
+            repository.setRefixScanLimitsEncoded(RecursiveScanLimits.encode(sanitized))
+            val snapshot = _state.value
+            val jobId = snapshot.processJobId ?: return@launch
+            val checkpoint = buildWorkflowCheckpoint(
+                excluderUri = snapshot.excluderTreeUri,
+                outputUri = snapshot.outputTreeUri,
+                excluderDisplay = snapshot.excluderDisplay,
+                outputDisplay = snapshot.outputDisplay,
+                folders = snapshot.discoveredFolders,
+                deleteSucceededSourcesChecked = snapshot.deleteSucceededSourcesChecked,
+                scanLimits = snapshot.scanLimits,
+            )
+            processCenter?.updateProgress(
+                jobId = jobId,
+                currentStage = "Review recovered folders and archive size limit",
+                checkpointJson = checkpoint,
+            )
+            processCenter?.updateWorkflowStep(
+                jobId = jobId,
+                stepKey = "select",
+                status = com.example.process.ProcessWorkflowStepStatus.WAITING_FOR_USER,
+                description = "Review folders, archive size limit, and source cleanup preference",
+                checkpointJson = checkpoint,
+            )
+        }
     }
 
-    private fun startScanningExcluder(excluderUri: String, converterUri: String) {
+    private fun startScanningExcluder(
+        excluderUri: String,
+        converterUri: String,
+        scanLimits: RecursiveScanLimits,
+    ) {
         val excluderDisplay = SafLibrarySaver.formatTreeDisplayName(context, excluderUri)
         val outputDisplay = SafLibrarySaver.formatTreeDisplayName(context, converterUri)
         _state.value = ReFixUiState(
@@ -317,6 +353,7 @@ class ReFixCoordinator(
             isExcluderReady = true,
             isConverterPathReady = true,
             deleteSucceededSourcesChecked = false,
+            scanLimits = scanLimits.sanitized(),
         )
 
         scanJob = scope.launch {
@@ -408,6 +445,7 @@ class ReFixCoordinator(
                         outputDisplay = outputDisplay,
                         folders = folders,
                         deleteSucceededSourcesChecked = _state.value.deleteSucceededSourcesChecked,
+                        scanLimits = _state.value.scanLimits,
                     )
                     val parked = scanPcJob?.let {
                         processCenter?.waitForUser(
@@ -486,6 +524,7 @@ class ReFixCoordinator(
         if (cur.stage == ReFixStage.PROCESSING || cur.discoveredFolders.isEmpty()) return
 
         scope.launch {
+            repository.setRefixScanLimitsEncoded(RecursiveScanLimits.encode(cur.scanLimits))
             val settings = repository.settings.first()
             val excluderUriStr = cur.excluderTreeUri.ifBlank { settings.excluderMangaUri.trim() }
             val outputUriStr = cur.outputTreeUri.ifBlank { settings.converterOutputUri.trim() }
@@ -507,6 +546,7 @@ class ReFixCoordinator(
                 outputDisplay = cur.outputDisplay,
                 folders = folders,
                 deleteSucceededSourcesChecked = deleteAfterVerified,
+                scanLimits = cur.scanLimits,
             )
             cur.processJobId?.let { waitingJobId ->
                 processCenter?.updateProgress(

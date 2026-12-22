@@ -14,6 +14,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.util.zip.Deflater
 import java.util.zip.ZipEntry
+import java.util.Random
 import java.util.zip.ZipOutputStream
 
 class RecursiveArchiveScannerUnitTest {
@@ -313,6 +314,47 @@ class RecursiveArchiveScannerUnitTest {
         assertEquals(2, images.size)
         val stagedPaths = images.map { it.file.absolutePath }.toSet()
         assertEquals(2, stagedPaths.size)
+    }
+
+    @Test
+    fun `archive size options round trip and respect the one gigabyte safety ceiling`() {
+        assertEquals(listOf(250L, 500L, 750L, 1_024L), RecursiveScanLimits.ARCHIVE_SIZE_OPTIONS_MB)
+
+        RecursiveScanLimits.ARCHIVE_SIZE_OPTIONS_MB.forEach { megabytes ->
+            val expectedBytes = megabytes * 1024L * 1024L
+            val encoded = RecursiveScanLimits.encode(
+                RecursiveScanLimits(maxNestedArchiveBytes = expectedBytes),
+            )
+            assertEquals(expectedBytes, RecursiveScanLimits.decode(encoded).maxNestedArchiveBytes)
+        }
+
+        val overLimit = RecursiveScanLimits(
+            maxNestedArchiveBytes = 2L * 1024L * 1024L * 1024L,
+        ).sanitized()
+        assertEquals(1_024L * 1024L * 1024L, overLimit.maxNestedArchiveBytes)
+    }
+
+    @Test
+    fun `selected archive size limit blocks larger CBZ or ZIP files`() {
+        val source = tempFolder.newFolder("archive_size_limit")
+        val archive = File(source, "large.zip")
+        val payload = ByteArray(1_100 * 1024)
+        Random(1234L).nextBytes(payload)
+        writeZip(archive, listOf("payload.bin" to payload))
+        assertTrue("Test archive must exceed 1 MiB", archive.length() > 1024L * 1024L)
+
+        val result = RecursiveArchiveScanner.scanDirectory(
+            source,
+            tempFolder.newFolder("archive_size_limit_stage"),
+            RecursiveScanLimits(maxNestedArchiveBytes = 1024L * 1024L),
+        )
+
+        assertTrue(result.mediaEntries.isEmpty())
+        assertTrue(
+            result.diagnostics.limitHitReasons.any {
+                it.contains("Archive exceeds size limit", ignoreCase = true)
+            },
+        )
     }
 
     @Test

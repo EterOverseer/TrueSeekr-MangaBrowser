@@ -647,6 +647,10 @@
     <string name="refix_summary_toast">Re-Fix: สำเร็จ %1$d โฟลเดอร์, ล้มเหลว %2$d โฟลเดอร์</string>
     <string name="refix_excluder_source_label">ต้นทาง (FIXED): Excluder Manga — %1$s</string>
     <string name="refix_discover_count">พบโฟลเดอร์ระดับบนใน Excluder Manga จำนวน %1$d โฟลเดอร์ (1 โฟลเดอร์ = 1 .cbz)</string>
+    <string name="refix_archive_size_limit_title">ขนาด Archive สูงสุด</string>
+    <string name="refix_archive_size_limit_desc">กำหนดขนาดสูงสุดของ CBZ/ZIP แต่ละไฟล์ รวมถึง ZIP ที่ซ้อนอยู่ ส่วนขนาดข้อมูลที่แตกออกมา จำนวน Entry และ Compression Ratio ยังมีขีดจำกัดป้องกันเหมือนเดิม</string>
+    <string name="refix_archive_size_limit_mb">%1$d MB</string>
+    <string name="refix_archive_size_limit_1gb">1 GB</string>
     <string name="refix_folder_file_count">%1$d ไฟล์ภายในโฟลเดอร์</string>
     <string name="refix_folder_media_breakdown">ภาพ: %1$d • หน้า PDF: %2$d • อ่านไม่ได้: %3$d</string>
     <string name="refix_folder_source_deleted_badge">ลบโฟลเดอร์ต้นฉบับที่กู้คืนสำเร็จแล้ว</string>
