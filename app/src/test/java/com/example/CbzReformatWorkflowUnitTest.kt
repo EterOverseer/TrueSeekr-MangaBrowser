@@ -12,13 +12,13 @@ class CbzReformatWorkflowUnitTest {
 
     @Test
     fun reformatRemainsAnActiveJobWhileScanningAndWaitingForReview() {
-        assertTrue(
-            CbzReformatUiState(
-                stage = CbzReformatStage.SCANNING,
-                processJobId = "job-scan",
-                isSheetOpen = false,
-            ).isJobActiveInBackground,
+        val scanning = CbzReformatUiState(
+            stage = CbzReformatStage.SCANNING,
+            processJobId = "job-scan",
+            isSheetOpen = false,
         )
+        assertTrue(scanning.isJobActiveInBackground)
+        assertFalse("ReFormatted must not open a blocking Loading sheet during scan", scanning.isSheetOpen)
         assertTrue(
             CbzReformatUiState(
                 stage = CbzReformatStage.PREVIEW,
@@ -44,6 +44,26 @@ class CbzReformatWorkflowUnitTest {
                 processJobId = "job-report",
             ).isJobActiveInBackground,
         )
+    }
+
+    @Test
+    fun leavingActivityDoesNotPauseDetectedMediaPlayback() {
+        val controller = BrowserMediaController(context = null)
+        controller.onMediaDetected(
+            tabId = 7L,
+            title = "Background audio",
+            sourceUrl = "https://audio.example/track",
+            sourceHost = "audio.example",
+            isVideo = false,
+            isPlaying = true,
+            positionMs = 2_000L,
+            durationMs = 120_000L,
+        )
+
+        controller.onHostActivityLeaving()
+
+        assertTrue(controller.state.value.isPlaying)
+        assertEquals(7L, controller.state.value.sourceTabId)
     }
 
     @Test

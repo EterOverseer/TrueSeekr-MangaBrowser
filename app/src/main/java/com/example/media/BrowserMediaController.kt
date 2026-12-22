@@ -115,6 +115,15 @@ class BrowserMediaController(
         _state.update { it.copy(isExpandedSheetOpen = false) }
     }
 
+    /** Called while the Activity is still visible, immediately before the user leaves the app. */
+    fun onHostActivityLeaving() {
+        val current = _state.value
+        if (current.isPlaying && current.backgroundPlaybackEnabled) {
+            requestAudioFocus()
+            syncService()
+        }
+    }
+
     fun applyPreferences(
         autoDetect: Boolean,
         backgroundPlayback: Boolean,

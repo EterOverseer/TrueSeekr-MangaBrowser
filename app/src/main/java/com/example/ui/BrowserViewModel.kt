@@ -1414,6 +1414,11 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { repository.setMediaMiniControlsEnabled(enabled) }
     }
 
+    /** Starts/refreshes the media foreground service before Android backgrounds the Activity. */
+    fun prepareForBackgroundPlayback() {
+        mediaController.onHostActivityLeaving()
+    }
+
     fun probeActiveTabMedia() {
         if (!mediaController.state.value.autoDetectEnabled) return
         val current = mediaController.state.value

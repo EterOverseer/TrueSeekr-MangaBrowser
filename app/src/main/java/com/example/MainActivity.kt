@@ -129,8 +129,15 @@ class MainActivity : ComponentActivity() {
         handleViewIntent(intent)
     }
 
+    override fun onUserLeaveHint() {
+        // Start/refresh the media FGS while the Activity is still eligible to do so.
+        viewModel.prepareForBackgroundPlayback()
+        super.onUserLeaveHint()
+    }
+
     override fun onPause() {
         super.onPause()
+        // Do not call WebView.onPause()/pauseTimers(): doing so can pause background HTML5 audio.
         viewModel.persistAllWebViewStates()
     }
 
