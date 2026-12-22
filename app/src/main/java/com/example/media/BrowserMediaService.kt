@@ -144,8 +144,8 @@ class BrowserMediaService : Service() {
             PlaybackState.ACTION_PAUSE or
             PlaybackState.ACTION_PLAY_PAUSE or
             PlaybackState.ACTION_STOP or
-            (if (state.canSkipPrevious) PlaybackState.ACTION_SKIP_TO_PREVIOUS else 0L) or
-            (if (state.canSkipNext) PlaybackState.ACTION_SKIP_TO_NEXT else 0L) or
+            PlaybackState.ACTION_SKIP_TO_PREVIOUS or
+            PlaybackState.ACTION_SKIP_TO_NEXT or
             (if (state.supportsSeek) PlaybackState.ACTION_SEEK_TO else 0L)
 
         val pbState = when (state.status) {
@@ -175,8 +175,10 @@ class BrowserMediaService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        val togglePending = servicePendingIntent(ACTION_TOGGLE, 1)
-        val stopPending = servicePendingIntent(ACTION_STOP, 2)
+        val previousPending = servicePendingIntent(ACTION_PREV, 1)
+        val togglePending = servicePendingIntent(ACTION_TOGGLE, 2)
+        val nextPending = servicePendingIntent(ACTION_NEXT, 3)
+        val stopPending = servicePendingIntent(ACTION_STOP, 4)
 
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(this, CHANNEL_ID)
@@ -196,14 +198,28 @@ class BrowserMediaService : Service() {
             .setOnlyAlertOnce(true)
             .addAction(
                 Notification.Action.Builder(
-                    null,
+                    android.R.drawable.ic_media_previous,
+                    getString(R.string.media_player_prev),
+                    previousPending,
+                ).build(),
+            )
+            .addAction(
+                Notification.Action.Builder(
+                    if (state.isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
                     getString(if (state.isPlaying) R.string.media_player_pause else R.string.media_player_play),
                     togglePending,
                 ).build(),
             )
             .addAction(
                 Notification.Action.Builder(
-                    null,
+                    android.R.drawable.ic_media_next,
+                    getString(R.string.media_player_next),
+                    nextPending,
+                ).build(),
+            )
+            .addAction(
+                Notification.Action.Builder(
+                    android.R.drawable.ic_media_stop,
                     getString(R.string.media_player_stop),
                     stopPending,
                 ).build(),
@@ -213,7 +229,7 @@ class BrowserMediaService : Service() {
             builder.setStyle(
                 Notification.MediaStyle()
                     .setMediaSession(token)
-                    .setShowActionsInCompactView(0, 1),
+                    .setShowActionsInCompactView(0, 1, 2),
             )
         }
         return builder.build()

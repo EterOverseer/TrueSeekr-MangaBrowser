@@ -67,6 +67,7 @@ fun SeriesMoveCasDialogs(
     onDismissCasDuplicateWarning: () -> Unit = {},
     onDismissPostCasPrompt: () -> Unit = {},
     onOpenDuplicateScanner: () -> Unit = {},
+    onDeleteSourceAfterCasChange: (Boolean) -> Unit = {},
 ) {
     // 1. Move to existing physical Series folder picker
     if (state.isMovePickerOpen) {
@@ -189,6 +190,20 @@ fun SeriesMoveCasDialogs(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
 
+                    if (state.isLoadingDestinations) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                    if (state.isPreparing) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            Text(
+                                text = stringResource(R.string.cas_preparing),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+
                     if (state.availableRoots.size > 1) {
                         Text(
                             text = stringResource(R.string.library_cas_root_label),
@@ -263,6 +278,28 @@ fun SeriesMoveCasDialogs(
                             .testTag("cas_series_name_input"),
                     )
 
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(
+                            checked = state.deleteSourceAfterCas,
+                            onCheckedChange = onDeleteSourceAfterCasChange,
+                            enabled = !state.isPreparing,
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.cas_delete_source_after_title),
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            Text(
+                                text = stringResource(R.string.cas_delete_source_after_hint),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+
                     state.casValidationError?.let { err ->
                         Text(
                             text = err,
@@ -277,6 +314,7 @@ fun SeriesMoveCasDialogs(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("cas_merge_existing_button"),
+                            enabled = !state.isPreparing,
                         ) {
                             Text(stringResource(R.string.library_cas_merge_existing))
                         }
@@ -287,6 +325,7 @@ fun SeriesMoveCasDialogs(
                 Button(
                     onClick = { onConfirmCas(false) },
                     enabled = !state.isLoadingDestinations &&
+                        !state.isPreparing &&
                         state.selectedRootTreeUri.isNotBlank() &&
                         state.casSeriesNameInput.isNotBlank(),
                     modifier = Modifier.testTag("cas_confirm_create_button"),
@@ -301,7 +340,7 @@ fun SeriesMoveCasDialogs(
                 }
             },
             dismissButton = {
-                TextButton(onClick = onDismiss) {
+                TextButton(onClick = onDismiss, enabled = !state.isPreparing) {
                     Text(stringResource(R.string.action_cancel))
                 }
             },

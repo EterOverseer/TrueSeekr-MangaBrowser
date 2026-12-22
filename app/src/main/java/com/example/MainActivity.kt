@@ -55,7 +55,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.browser.BrowserActionId
 import com.example.browser.BrowserBarBlock
 import com.example.browser.UrlUtils
-import com.example.data.backup.ImportMode
 import com.example.manga.PageTaskStatus
 import com.example.ui.BrowserSheet
 import com.example.ui.BrowserUiEvent
@@ -71,7 +70,6 @@ import com.example.ui.components.CustomLayoutScreen
 import com.example.ui.components.DownloadsBottomSheet
 import com.example.ui.components.ExcluderMangaViewerScreen
 import com.example.ui.components.HistoryBottomSheet
-import com.example.ui.components.ImportBackupConfirmDialog
 import com.example.ui.components.InitialSetupScreen
 import com.example.ui.components.LibraryDirectoryDialogs
 import com.example.ui.components.MangaCaptureDialog
@@ -201,7 +199,6 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
     val duplicateScannerState by viewModel.duplicateScannerState.collectAsStateWithLifecycle()
     val longPressTarget by viewModel.longPressTarget.collectAsStateWithLifecycle()
     val directoryDialogState by viewModel.directoryDialogState.collectAsStateWithLifecycle()
-    val pendingImportConfirmation by viewModel.pendingImportConfirmation.collectAsStateWithLifecycle()
     val openTabsSheetInGroupOrganizer by viewModel.openTabsSheetInGroupOrganizer.collectAsStateWithLifecycle()
     val directoryHealth by viewModel.directoryHealth.collectAsStateWithLifecycle()
     val showInitialSetup by viewModel.showInitialSetup.collectAsStateWithLifecycle()
@@ -232,27 +229,11 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
         }
     }
 
-    val backupExportLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/zip"),
-    ) { exportUri ->
-        if (exportUri != null) {
-            viewModel.onBackupExportUriPicked(exportUri)
-        }
-    }
-
     val processLogExportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("text/plain"),
     ) { exportUri ->
         if (exportUri != null) {
             viewModel.onProcessLogsExportUriPicked(exportUri)
-        }
-    }
-
-    val backupImportLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument(),
-    ) { importUri ->
-        if (importUri != null) {
-            viewModel.onBackupImportUriPicked(importUri)
         }
     }
 
@@ -351,30 +332,9 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
                     }
                 }
 
-                is BrowserUiEvent.LaunchBackupExportPicker -> {
-                    try {
-                        backupExportLauncher.launch(event.suggestedFileName)
-                    } catch (_: Exception) {
-                    }
-                }
-
                 is BrowserUiEvent.LaunchProcessLogExportPicker -> {
                     try {
                         processLogExportLauncher.launch(event.suggestedFileName)
-                    } catch (_: Exception) {
-                    }
-                }
-
-                BrowserUiEvent.LaunchBackupImportPicker -> {
-                    try {
-                        backupImportLauncher.launch(
-                            arrayOf(
-                                "application/zip",
-                                "application/x-zip-compressed",
-                                "application/json",
-                                "*/*",
-                            ),
-                        )
                     } catch (_: Exception) {
                     }
                 }
@@ -751,8 +711,7 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
             onResetConverterOutputFolder = { viewModel.resetConverterOutputFolder() },
             onChooseExcluderMangaFolder = { viewModel.requestExcluderMangaFolderPicker() },
             onOpenInitialSetup = { viewModel.openInitialSetup() },
-            onExportBackup = { viewModel.requestExportBackup() },
-            onImportBackup = { viewModel.requestImportBackup() },
+            onChooseWorkspaceFolder = { viewModel.requestWorkspaceFolderPicker() },
             onClearHistory = { viewModel.clearHistory() },
             onClearCache = { viewModel.clearCache() },
             onClearCookies = { viewModel.clearCookies() },
@@ -965,7 +924,6 @@ private fun BrowserOverlayDialogs(
     val duplicateScannerState by viewModel.duplicateScannerState.collectAsStateWithLifecycle()
     val longPressTarget by viewModel.longPressTarget.collectAsStateWithLifecycle()
     val directoryDialogState by viewModel.directoryDialogState.collectAsStateWithLifecycle()
-    val pendingImportConfirmation by viewModel.pendingImportConfirmation.collectAsStateWithLifecycle()
     val directoryHealth by viewModel.directoryHealth.collectAsStateWithLifecycle()
     val showInitialSetup by viewModel.showInitialSetup.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -1041,6 +999,9 @@ private fun BrowserOverlayDialogs(
         },
         onOpenDuplicateScanner = {
             viewModel.duplicateScannerCoordinator.open()
+        },
+        onDeleteSourceAfterCasChange = { enabled ->
+            viewModel.seriesMoveCasCoordinator.setDeleteSourceAfterCas(enabled)
         },
     )
 
@@ -1327,17 +1288,6 @@ private fun BrowserOverlayDialogs(
         )
     }
 
-    pendingImportConfirmation?.let { pending ->
-        ImportBackupConfirmDialog(
-            pending = pending,
-            onConfirmMerge = { viewModel.confirmApplyBackupImport(ImportMode.MERGE) },
-            onConfirmReplace = { viewModel.confirmApplyBackupImport(ImportMode.REPLACE) },
-            onRemapPath = { itemId -> viewModel.requestRemapBackupPath(itemId) },
-            onRemapRoot = { viewModel.requestRemapBackupRoot() },
-            onDismiss = { viewModel.dismissImportBackupConfirm() },
-        )
-    }
-
     LibraryDirectoryDialogs(
         directoryDialogState = directoryDialogState,
         onUpdateAddDirectoryName = { name -> viewModel.updateAddDirectoryName(name) },
@@ -1361,7 +1311,6 @@ private fun BrowserOverlayDialogs(
             onNotificationPermissionResult = { viewModel.refreshDirectoryHealth() },
             onContinueAllReady = { viewModel.completeInitialSetup() },
             onContinueLimited = { viewModel.dismissInitialSetupAllowLimited() },
-            onImportBackup = { viewModel.requestImportBackup() },
         )
     }
 

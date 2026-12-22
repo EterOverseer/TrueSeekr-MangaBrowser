@@ -81,7 +81,9 @@ data class SeriesMoveCasUiState(
     val isMovePickerOpen: Boolean = false,
     val isCasDialogOpen: Boolean = false,
     val isLoadingDestinations: Boolean = false,
+    val isPreparing: Boolean = false,
     val isProcessing: Boolean = false,
+    val deleteSourceAfterCas: Boolean = false,
     val selectedChapters: List<CbzChapterItem> = emptyList(),
     val existingSeriesFolders: List<ExistingSeriesFolderOption> = emptyList(),
     val availableRoots: List<SeriesRootOption> = emptyList(),
@@ -111,6 +113,7 @@ class SeriesMoveCasCoordinator(
 
     private val tempDir = File(context.cacheDir, "series_move_cas_temp")
     private var loadJob: Job? = null
+    private var casPreparationJob: Job? = null
     private var batchJob: Job? = null
     private var conflictDeferred: CompletableDeferred<Pair<BatchConflictAction, Boolean>>? = null
 
@@ -133,6 +136,7 @@ class SeriesMoveCasCoordinator(
     }
 
     fun openCasDialog(selectedChapters: List<CbzChapterItem>, currentTreeUri: String) {
+        casPreparationJob?.cancel()
         val cbzOnly = selectedChapters.filter { it.isCbz }
         if (cbzOnly.isEmpty()) {
             onNotify("กรุณาเลือกไฟล์ CBZ อย่างน้อย 1 ไฟล์")
@@ -170,9 +174,14 @@ class SeriesMoveCasCoordinator(
         }
     }
 
+    fun setDeleteSourceAfterCas(enabled: Boolean) {
+        _state.update { it.copy(deleteSourceAfterCas = enabled) }
+    }
+
     fun dismissDialogs() {
-        if (_state.value.isProcessing) return
+        if (_state.value.isProcessing || _state.value.isPreparing) return
         loadJob?.cancel()
+        casPreparationJob?.cancel()
         _state.update { SeriesMoveCasUiState() }
     }
 
@@ -206,6 +215,7 @@ class SeriesMoveCasCoordinator(
             destFolderName = targetFolder.folderName,
             destSeriesDisplayName = targetFolder.folderName,
             destFolderDocUri = targetFolder.folderDocUri,
+            deleteSourceAfter = true,
         )
     }
 
@@ -214,7 +224,11 @@ class SeriesMoveCasCoordinator(
         allowProceedWithDuplicates: Boolean = false,
     ) {
         val current = _state.value
-        if (current.isProcessing) return
+        if (current.isProcessing || current.isPreparing) return
+        if (current.selectedChapters.isEmpty()) {
+            _state.update { it.copy(casValidationError = "ไม่พบไฟล์ CBZ ที่เลือก กรุณาเลือกไฟล์ใหม่แล้วลองอีกครั้ง") }
+            return
+        }
         val rootUri = current.selectedRootTreeUri
         if (rootUri.isBlank() || !SafLibrarySaver.hasValidTreePermission(context, rootUri)) {
             _state.update { it.copy(casValidationError = "กรุณาเลือกโฟลเดอร์ปลายทางที่มีสิทธิ์เขียน") }
@@ -249,8 +263,16 @@ class SeriesMoveCasCoordinator(
             return
         }
 
-        scope.launch {
-            if (!allowProceedWithDuplicates) {
+        _state.update {
+            it.copy(
+                isPreparing = true,
+                casValidationError = null,
+                progressText = "กำลังตรวจสอบไฟล์และเตรียม CAS…",
+            )
+        }
+        casPreparationJob = scope.launch {
+            try {
+                if (!allowProceedWithDuplicates) {
                 val (existingNames, selectedEntries, existingEntries) = withContext(Dispatchers.IO) {
                     val rootTree = Uri.parse(rootUri)
                     val rootDocId = SafLibrarySaver.directoryDocumentId(rootTree)
@@ -351,7 +373,13 @@ class SeriesMoveCasCoordinator(
                     existingEntries = existingEntries,
                 )
                 if (dupHits.isNotEmpty()) {
-                    _state.update { it.copy(casSelectionDuplicates = dupHits) }
+                    _state.update {
+                        it.copy(
+                            isPreparing = false,
+                            progressText = "",
+                            casSelectionDuplicates = dupHits,
+                        )
+                    }
                     return@launch
                 }
             }
@@ -359,6 +387,8 @@ class SeriesMoveCasCoordinator(
             _state.update {
                 it.copy(
                     isCasDialogOpen = false,
+                    isPreparing = false,
+                    progressText = "",
                     casValidationError = null,
                     casDuplicateFolderWarning = null,
                     casSelectionDuplicates = emptyList(),
@@ -371,14 +401,10 @@ class SeriesMoveCasCoordinator(
             if (folderDocUri == null) {
                 _state.update {
                     it.copy(
-                        summary = SeriesBatchSummary(
-                            operationLabel = "Create As Series",
-                            destinationSeriesName = validation.displaySeriesName,
-                            succeededCount = 0,
-                            failedCount = current.selectedChapters.size,
-                            skippedCount = 0,
-                            failureDetails = listOf("ไม่สามารถสร้างโฟลเดอร์ซีรีส์ \"${validation.sanitizedFolderName}\" ได้"),
-                        ),
+                        isCasDialogOpen = true,
+                        isPreparing = false,
+                        progressText = "",
+                        casValidationError = "ไม่สามารถสร้างโฟลเดอร์ซีรีส์ \"${validation.sanitizedFolderName}\" ได้ กรุณาตรวจสอบสิทธิ์โฟลเดอร์ปลายทาง",
                     )
                 }
                 return@launch
@@ -390,7 +416,27 @@ class SeriesMoveCasCoordinator(
                 destFolderName = validation.sanitizedFolderName,
                 destSeriesDisplayName = validation.displaySeriesName,
                 destFolderDocUri = folderDocUri,
+                deleteSourceAfter = current.deleteSourceAfterCas,
             )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                val detail = error.message?.takeIf { it.isNotBlank() }?.take(160)
+                val message = if (detail == null) {
+                    "เตรียม CAS ไม่สำเร็จ กรุณาลองใหม่"
+                } else {
+                    "เตรียม CAS ไม่สำเร็จ: $detail"
+                }
+                _state.update {
+                    it.copy(
+                        isCasDialogOpen = true,
+                        isPreparing = false,
+                        progressText = "",
+                        casValidationError = message,
+                    )
+                }
+                onNotify(message)
+            }
         }
     }
 
@@ -401,10 +447,12 @@ class SeriesMoveCasCoordinator(
         destFolderName: String,
         destSeriesDisplayName: String,
         destFolderDocUri: Uri,
+        deleteSourceAfter: Boolean = true,
     ) {
         batchJob?.cancel()
         _state.update {
             it.copy(
+                isPreparing = false,
                 isProcessing = true,
                 progressCurrent = 0,
                 progressTotal = chapters.size,
@@ -434,7 +482,7 @@ class SeriesMoveCasCoordinator(
                     destinationLocation = destSeriesDisplayName,
                     totalItems = chapters.size,
                     supportsPause = true,
-                    isDestructive = false,
+                    isDestructive = deleteSourceAfter,
                     dedupeKey = "${jobType.id}_${destFolderName.lowercase()}",
                     resourceKeys = chapters.map { it.documentUri.toString() }.toSet() + destFolderName,
                     lockMode = com.example.process.JobLockMode.WRITE,
@@ -523,13 +571,25 @@ class SeriesMoveCasCoordinator(
                         }
                     }
 
-                    val errorMsg = rebuildVerifyAndMoveSingleCbz(
+                    val isSameSourceDocument = existingConflict?.first == chapter.documentUri
+                    if (isSameSourceDocument && jobType == com.example.process.ProcessJobType.CAS) {
+                        // CAS is a copy operation: never overwrite the source in-place, even when
+                        // the chosen destination folder is the source folder.
+                        val existingNames = withContext(Dispatchers.IO) {
+                            listChildNamesLower(rootTreeUri, destFolderDocUri)
+                        }
+                        targetFileName = buildUniqueConflictFileName(targetFileName, existingNames)
+                    }
+
+                    val errorMsg = rebuildVerifyAndCopySingleCbz(
                         chapter = chapter,
                         destRootTreeUri = destRootTreeUri,
                         destFolderDocUri = destFolderDocUri,
                         destSeriesDisplayName = destSeriesDisplayName,
                         targetFileName = targetFileName,
-                        inPlaceSameDocument = existingConflict?.first == chapter.documentUri,
+                        inPlaceSameDocument = isSameSourceDocument &&
+                            jobType != com.example.process.ProcessJobType.CAS,
+                        deleteSourceAfter = deleteSourceAfter,
                     )
                     if (errorMsg == null) {
                         succeeded++
@@ -541,7 +601,15 @@ class SeriesMoveCasCoordinator(
                                 destinationRef = destSeriesDisplayName,
                                 fileName = targetFileName,
                                 description = "$operationLabel verified: $targetFileName",
-                                result = "Moved & updated ComicInfo <Series>",
+                                result = if (jobType == com.example.process.ProcessJobType.CAS) {
+                                    if (deleteSourceAfter) {
+                                        "Copied, verified & deleted source; updated ComicInfo <Series>"
+                                    } else {
+                                        "Copied & verified; source retained; updated ComicInfo <Series>"
+                                    }
+                                } else {
+                                    "Moved & updated ComicInfo <Series>"
+                                },
                             )
                         }
                     } else {
@@ -622,15 +690,16 @@ class SeriesMoveCasCoordinator(
      * 3. Validate XML + ZIP integrity + decode-test all images locally.
      * 4. Write to destination physical Series folder (never silent overwrite).
      * 5. Re-verify destination size, XML Series, ZIP integrity & image decode.
-     * 6. Delete original ONLY after verified.
+     * 6. Delete original ONLY after verified when requested; CAS defaults to Copy.
      */
-    private suspend fun rebuildVerifyAndMoveSingleCbz(
+    private suspend fun rebuildVerifyAndCopySingleCbz(
         chapter: CbzChapterItem,
         destRootTreeUri: String,
         destFolderDocUri: Uri,
         destSeriesDisplayName: String,
         targetFileName: String,
         inPlaceSameDocument: Boolean,
+        deleteSourceAfter: Boolean,
     ): String? = withContext(Dispatchers.IO) {
         val rawCopy = File(tempDir, "src_${System.nanoTime()}.cbz")
         val rebuiltFile = File(tempDir, "out_${System.nanoTime()}.cbz")
@@ -700,7 +769,7 @@ class SeriesMoveCasCoordinator(
                 return@withContext "ตรวจสอบไฟล์ปลายทางหรือ ComicInfo.xml ไม่ผ่าน (เก็บต้นฉบับไว้)"
             }
 
-            if (!inPlaceSameDocument && targetUri != chapter.documentUri) {
+            if (deleteSourceAfter && !inPlaceSameDocument && targetUri != chapter.documentUri) {
                 val deleted = SafLibrarySaver.deleteSafDocument(context, chapter.documentUri)
                 if (!deleted) {
                     return@withContext "บันทึกปลายทางสำเร็จแล้ว แต่ไม่สามารถลบไฟล์ต้นฉบับได้"

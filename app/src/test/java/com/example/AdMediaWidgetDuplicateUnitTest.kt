@@ -102,7 +102,7 @@ class AdMediaWidgetDuplicateUnitTest {
     }
 
     @Test
-    fun backgroundMediaSessionRemainsResumableAfterTemporaryWebViewProbeMiss() {
+    fun backgroundMediaSessionRemainsPlayingAfterTemporaryWebViewProbeMiss() {
         val ctrl = BrowserMediaController(context = null)
         ctrl.onMediaDetected(
             tabId = 42L,
@@ -118,10 +118,11 @@ class AdMediaWidgetDuplicateUnitTest {
         ctrl.onHostActivityLeaving()
         ctrl.onMediaUnavailable(42L)
 
-        assertEquals(com.example.media.MediaPlaybackStatus.PAUSED, ctrl.state.value.status)
+        assertEquals(com.example.media.MediaPlaybackStatus.PLAYING, ctrl.state.value.status)
         assertEquals(42L, ctrl.state.value.sourceTabId)
         assertEquals("Example track", ctrl.state.value.title)
         assertTrue(ctrl.state.value.isActive)
+        assertTrue(ctrl.state.value.isPlaying)
 
         // Once the Activity returns, normal missing-source handling can end a stale session.
         ctrl.onHostActivityReturned()

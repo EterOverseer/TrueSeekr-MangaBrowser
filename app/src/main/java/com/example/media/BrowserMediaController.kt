@@ -227,14 +227,10 @@ class BrowserMediaController(
         // the Activity. Keep the source and MediaSession so the lock-screen Resume action remains
         // available; a later user-initiated play can still target the retained WebView.
         if (backgroundPlaybackRequested && current.backgroundPlaybackEnabled) {
-            abandonAudioFocus()
-            _state.update { latest ->
-                if (latest.sourceTabId == tabId && latest.isActive) {
-                    latest.copy(status = MediaPlaybackStatus.PAUSED)
-                } else {
-                    latest
-                }
-            }
+            // A backgrounded WebView can temporarily stop answering DOM probes while its HTML5
+            // media pipeline continues playing. Do not publish PAUSED or release audio focus here:
+            // the foreground media service must retain PLAYING state and its playback wake lock
+            // until the Activity returns and a real foreground probe can confirm playback state.
             syncService()
             return
         }

@@ -36,6 +36,7 @@ data class BrowserSettingsState(
     val mangaLibraryUri: String = "",
     val converterOutputUri: String = "",
     val excluderMangaUri: String = "",
+    val workspaceFolderUri: String = "",
     val initialSetupCompleted: Boolean = false,
     val deleteAfterConvertedEnabled: Boolean = false,
     val refixDeleteSucceededSources: Boolean = false,
@@ -98,6 +99,7 @@ class BrowserPreferences(private val context: Context) {
         val MANGA_LIBRARY_URI = stringPreferencesKey("manga_library_uri")
         val CONVERTER_OUTPUT_URI = stringPreferencesKey("converter_output_uri")
         val EXCLUDER_MANGA_URI = stringPreferencesKey("excluder_manga_uri")
+        val WORKSPACE_FOLDER_URI = stringPreferencesKey("workspace_folder_uri")
         val INITIAL_SETUP_COMPLETED = booleanPreferencesKey("initial_setup_completed")
         val DELETE_AFTER_CONVERTED_ENABLED = booleanPreferencesKey("delete_after_converted_enabled")
         val REFIX_DELETE_SUCCEEDED_SOURCES = booleanPreferencesKey("refix_delete_succeeded_sources")
@@ -154,6 +156,7 @@ class BrowserPreferences(private val context: Context) {
             MANGA_LIBRARY_URI.name,
             CONVERTER_OUTPUT_URI.name,
             EXCLUDER_MANGA_URI.name,
+            WORKSPACE_FOLDER_URI.name,
             INITIAL_SETUP_COMPLETED.name,
             DELETE_AFTER_CONVERTED_ENABLED.name,
             REFIX_DELETE_SUCCEEDED_SOURCES.name,
@@ -221,6 +224,7 @@ class BrowserPreferences(private val context: Context) {
             mangaLibraryUri = prefs[Keys.MANGA_LIBRARY_URI].orEmpty(),
             converterOutputUri = prefs[Keys.CONVERTER_OUTPUT_URI].orEmpty(),
             excluderMangaUri = prefs[Keys.EXCLUDER_MANGA_URI].orEmpty(),
+            workspaceFolderUri = prefs[Keys.WORKSPACE_FOLDER_URI].orEmpty(),
             initialSetupCompleted = prefs[Keys.INITIAL_SETUP_COMPLETED] ?: false,
             deleteAfterConvertedEnabled = prefs[Keys.DELETE_AFTER_CONVERTED_ENABLED] ?: false,
             refixDeleteSucceededSources = prefs[Keys.REFIX_DELETE_SUCCEEDED_SOURCES] ?: false,
@@ -300,6 +304,10 @@ class BrowserPreferences(private val context: Context) {
 
     suspend fun setExcluderMangaUri(uri: String) {
         context.browserDataStore.edit { it[Keys.EXCLUDER_MANGA_URI] = uri }
+    }
+
+    suspend fun setWorkspaceFolderUri(uri: String) {
+        context.browserDataStore.edit { it[Keys.WORKSPACE_FOLDER_URI] = uri.trim() }
     }
 
     suspend fun setInitialSetupCompleted(completed: Boolean) {

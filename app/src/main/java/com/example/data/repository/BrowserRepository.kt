@@ -260,6 +260,8 @@ class BrowserRepository(
 
     suspend fun setExcluderMangaUri(uri: String) = preferences.setExcluderMangaUri(uri)
 
+    suspend fun setWorkspaceFolderUri(uri: String) = preferences.setWorkspaceFolderUri(uri)
+
     suspend fun setInitialSetupCompleted(completed: Boolean) =
         preferences.setInitialSetupCompleted(completed)
 
