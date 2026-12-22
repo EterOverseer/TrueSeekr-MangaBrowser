@@ -200,7 +200,7 @@ class DuplicateManagerAndAutoSelectUnitTest {
             "other",
             "Chapter_001.cbz",
             relPath = "OtherSeries/Chapter_001.cbz",
-            sha = "OTHER_HASH",
+            sha = "SOURCE_HASH",
         )
         val hits = CbzDuplicateEngine.checkCasSelectionDuplicates(
             selectedNames = listOf(selected.displayName),
@@ -208,7 +208,13 @@ class DuplicateManagerAndAutoSelectUnitTest {
             selectedEntries = listOf(selected),
             existingEntries = listOf(selected, other),
         )
-        assertTrue(hits.any { it.fileName == selected.displayName && it.existingMatch == other.displayName })
+        assertTrue(
+            hits.any {
+                it.fileName == selected.displayName &&
+                    it.existingMatch == other.displayName &&
+                    it.isConfirmedContentMatch
+            },
+        )
     }
 
     @Test

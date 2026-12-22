@@ -765,11 +765,18 @@ object CbzDuplicateEngine {
     ): List<CasDuplicateHit> {
         val hits = mutableListOf<CasDuplicateHit>()
         val seenKeys = HashSet<String>()
+        val selectedSourceUris = selectedEntries
+            .map { it.docUriString }
+            .filter { it.isNotBlank() }
+            .toSet()
 
-        // Confirmed content matches via SHA-256 if entry fingerprints are provided
+        // Confirmed content matches via SHA-256 if entry fingerprints are provided.
+        // Exclude selected source documents so they cannot mask a real external match.
         if (selectedEntries.isNotEmpty()) {
             val seenSelectionHash = mutableMapOf<String, ScannedCbzEntry>()
-            val existingByHash = existingEntries.filter { it.sha256.isNotBlank() }.associateBy { it.sha256 }
+            val existingByHash = existingEntries
+                .filter { it.sha256.isNotBlank() && it.docUriString !in selectedSourceUris }
+                .associateBy { it.sha256 }
             selectedEntries.forEach { sel ->
                 if (sel.sha256.isNotBlank()) {
                     val dupSel = seenSelectionHash[sel.sha256]
@@ -809,10 +816,6 @@ object CbzDuplicateEngine {
         // The destination root may also be the source root. Exclude the exact selected
         // documents from the destination candidates so a file is never reported as a
         // duplicate of itself when creating a series in-place.
-        val selectedSourceUris = selectedEntries
-            .map { it.docUriString }
-            .filter { it.isNotBlank() }
-            .toSet()
         val destinationNamesForComparison = if (selectedSourceUris.isNotEmpty() && existingEntries.isNotEmpty()) {
             existingEntries
                 .filterNot { it.docUriString in selectedSourceUris }
