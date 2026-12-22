@@ -141,10 +141,6 @@ class ReFixCoordinator(
             return
         }
         if (restoreWaitingWorkflow(isSheetOpen = true)) return
-        if (MangaBackgroundWorkCoordinator.isAnyJobRunning()) {
-            onNotify(context.getString(R.string.qc_duplicate_job_running))
-            return
-        }
         scanJob?.cancel()
         scope.launch {
             val settings = repository.settings.first()
@@ -302,7 +298,12 @@ class ReFixCoordinator(
 
     fun cancelProcessing() {
         cancelRequested = true
-        MangaBackgroundWorkCoordinator.requestCancel()
+        val jobId = _state.value.processJobId
+        if (jobId.isNullOrBlank()) {
+            scanJob?.cancel()
+        } else {
+            processCenter?.requestCancel(jobId)
+        }
     }
 
     fun updateScanLimits(limits: RecursiveScanLimits) {
@@ -478,19 +479,15 @@ class ReFixCoordinator(
                 }
             } catch (e: CancellationException) {
                 scanPcJob?.let {
-                    processCenter?.finishWorkflowStep(
-                        it.jobId,
-                        "scan",
-                        com.example.process.ProcessWorkflowStepStatus.SKIPPED,
-                        description = "Scan cancelled",
-                    )
-                    processCenter?.finishWorkflowStep(it.jobId, "select", com.example.process.ProcessWorkflowStepStatus.SKIPPED)
-                    processCenter?.finishWorkflowStep(it.jobId, "repair", com.example.process.ProcessWorkflowStepStatus.SKIPPED)
-                    processCenter?.finishWorkflowStep(it.jobId, "verify", com.example.process.ProcessWorkflowStepStatus.SKIPPED)
-                    processCenter?.finishWorkflowStep(it.jobId, "report", com.example.process.ProcessWorkflowStepStatus.SKIPPED)
-                    processCenter?.completeJob(
+                    processCenter?.completeCancelledJobSafely(
                         jobId = it.jobId,
-                        finalStatus = com.example.process.ProcessJobStatus.CANCELLED,
+                        skippedWorkflowSteps = mapOf(
+                            "scan" to "Scan cancelled",
+                            "select" to "Cancelled before review",
+                            "repair" to "Cancelled before repair",
+                            "verify" to "No output to verify",
+                            "report" to "No report generated",
+                        ),
                         summaryMessage = "Re-Fix scan cancelled",
                     )
                 }
@@ -555,19 +552,6 @@ class ReFixCoordinator(
                     checkpointJson = checkpoint,
                 )
             }
-            val jobId = MangaBackgroundWorkCoordinator.tryAcquireJob(
-                context = context,
-                kind = BackgroundJobKind.RE_FIX,
-                title = context.getString(R.string.refix_title),
-                total = folders.size,
-                currentLabel = folders.firstOrNull()?.folderName.orEmpty(),
-                onCancelRequested = { cancelRequested = true },
-            )
-            if (jobId == null) {
-                onNotify(context.getString(R.string.qc_duplicate_job_running))
-                return@launch
-            }
-
             cancelRequested = false
             _state.update {
                 it.copy(
@@ -621,7 +605,13 @@ class ReFixCoordinator(
                             isDestructive = deleteAfterVerified,
                         ) == true
                         if (!resumed) {
-                            MangaBackgroundWorkCoordinator.releaseJob(context, jobId)
+                            _state.update {
+                                it.copy(
+                                    stage = ReFixStage.READY,
+                                    processJobId = existingPcJob.jobId,
+                                    isSheetOpen = true,
+                                )
+                            }
                             onNotify("ไม่สามารถดำเนินการต่อได้ เนื่องจากมีงานอื่นล็อกไฟล์หรือโฟลเดอร์อยู่")
                             return@launch
                         }
@@ -667,7 +657,6 @@ class ReFixCoordinator(
                 }
                 _state.update { it.copy(processJobId = pcJob?.jobId) }
                 if (processCenter != null && pcJob == null) {
-                    MangaBackgroundWorkCoordinator.releaseJob(context, jobId)
                     workRoot.deleteRecursively()
                     _state.update {
                         it.copy(
@@ -683,7 +672,7 @@ class ReFixCoordinator(
                 try {
                     for ((idx, topFolder) in folders.withIndex()) {
                         pcJob?.let { processCenter?.awaitIfPaused(it.jobId) }
-                        if (cancelRequested || MangaBackgroundWorkCoordinator.isCancelRequested(jobId) ||
+                        if (cancelRequested ||
                             (pcJob != null && processCenter?.isCancelRequested(pcJob.jobId) == true)
                         ) {
                             cancelRequested = true
@@ -697,13 +686,6 @@ class ReFixCoordinator(
                                 currentFolderName = topFolder.folderName,
                             )
                         }
-                        MangaBackgroundWorkCoordinator.updateProgress(
-                            context = context,
-                            jobId = jobId,
-                            processed = idx,
-                            total = folders.size,
-                            currentLabel = topFolder.folderName,
-                        )
                         pcJob?.let {
                             processCenter?.updateProgress(
                                 jobId = it.jobId,
@@ -833,25 +815,13 @@ class ReFixCoordinator(
                     }
                 } catch (e: CancellationException) {
                     pcJob?.let {
-                        processCenter?.finishWorkflowStep(
-                            it.jobId,
-                            "repair",
-                            com.example.process.ProcessWorkflowStepStatus.SKIPPED,
-                            description = "Cancelled by user",
-                        )
-                        processCenter?.finishWorkflowStep(
-                            it.jobId,
-                            "verify",
-                            com.example.process.ProcessWorkflowStepStatus.SKIPPED,
-                        )
-                        processCenter?.finishWorkflowStep(
-                            it.jobId,
-                            "report",
-                            com.example.process.ProcessWorkflowStepStatus.SKIPPED,
-                        )
-                        processCenter?.completeJob(
+                        processCenter?.completeCancelledJobSafely(
                             jobId = it.jobId,
-                            finalStatus = com.example.process.ProcessJobStatus.CANCELLED,
+                            skippedWorkflowSteps = mapOf(
+                                "repair" to "Cancelled by user",
+                                "verify" to "Cancelled before output verification",
+                                "report" to "No final report generated",
+                            ),
                             completedItems = totalSucceeded,
                             totalItems = folders.size,
                             failedItems = totalFailed,
@@ -903,7 +873,6 @@ class ReFixCoordinator(
                         )
                     }
                 } finally {
-                    MangaBackgroundWorkCoordinator.releaseJob(context, jobId)
                     workRoot.deleteRecursively()
                 }
 
