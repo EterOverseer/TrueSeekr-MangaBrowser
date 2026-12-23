@@ -359,7 +359,6 @@ fun MangaLibraryScreen(
                             }
                             TextButton(
                                 onClick = onCasSelectedClick,
-                                enabled = selectedCbzCount > 0,
                                 modifier = Modifier
                                     .weight(1f)
                                     .minimumInteractiveComponentSize()
@@ -547,6 +546,13 @@ fun MangaLibraryScreen(
                                                 color = MaterialTheme.colorScheme.error,
                                             )
                                         }
+                                        if (!state.isConverterPathReady) {
+                                            Text(
+                                                text = stringResource(R.string.cbz_reformat_pick_folder_prompt),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.error,
+                                            )
+                                        }
                                     }
                                 },
                                 leadingIcon = {
@@ -581,28 +587,12 @@ fun MangaLibraryScreen(
                                         contentDescription = null,
                                     )
                                 },
-                                enabled = state.isExcluderReady && state.isConverterPathReady,
+                                enabled = true,
                                 onClick = {
                                     overflowMenuExpanded = false
                                     onReFixClick()
                                 },
                                 modifier = Modifier.testTag("library_overflow_refix"),
-                            )
-                            DropdownMenuItem(
-                                text = {
-                                    Text(stringResource(R.string.excluder_viewer_menu_item))
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Visibility,
-                                        contentDescription = null,
-                                    )
-                                },
-                                onClick = {
-                                    overflowMenuExpanded = false
-                                    onExcluderViewerClick()
-                                },
-                                modifier = Modifier.testTag("library_overflow_excluder_viewer"),
                             )
                             // Duplicate Manager (consolidated Compare & Delete + Duplicate Detection):
                             // Accessible ONLY when browsing CBZ Converter Path (DESTINATION)

@@ -20,6 +20,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
@@ -88,6 +90,7 @@ data class CompareAndDeleteUiState(
     val isOpen: Boolean = false,
     val isScanning: Boolean = false,
     val isDeleting: Boolean = false,
+    val processJobId: String? = null,
     val scanStatusText: String = "",
     val scanCompleted: Int = 0,
     val scanTotal: Int = 0,
@@ -104,7 +107,7 @@ data class CompareAndDeleteUiState(
     val previewState: ComparePreviewState? = null,
 ) {
     val isJobActiveInBackground: Boolean
-        get() = (isScanning || isDeleting) && !isOpen
+        get() = (isScanning || isDeleting || !processJobId.isNullOrBlank()) && !isOpen
 
     val exactCount: Int get() = results.count { it.classification == MatchClassification.EXACT_MATCH }
     val probableCount: Int get() = results.count { it.classification == MatchClassification.PROBABLE_MATCH }
@@ -151,8 +154,164 @@ class CompareAndDeleteCoordinator(
         _state.update { it.copy(isOpen = true) }
     }
 
+    /** Opens Compare & Delete without scanning until the user presses Activate. */
+    fun openWithoutScanning() {
+        val current = _state.value
+        if (current.isScanning || current.isDeleting || !current.processJobId.isNullOrBlank()) {
+            _state.update { it.copy(isOpen = true) }
+            return
+        }
+        if (current.results.isEmpty() && restoreWaitingWorkflow(isOpen = true)) return
+        _state.update { it.copy(isOpen = true, errorMessage = null) }
+    }
+
+    fun restoreWaitingWorkflowOnStartup() {
+        restoreWaitingWorkflow(isOpen = false)
+    }
+
+    private fun restoreWaitingWorkflow(isOpen: Boolean): Boolean {
+        val waitingJob = processCenter?.uiState?.value?.jobs?.firstOrNull { job ->
+            job.type == com.example.process.ProcessJobType.COMPARE &&
+                job.status == com.example.process.ProcessJobStatus.WAITING_FOR_USER &&
+                runCatching { JSONObject(job.checkpointJson).optString("kind") == "compare_delete" }.getOrDefault(false)
+        } ?: return false
+        return try {
+            val json = JSONObject(waitingJob.checkpointJson)
+            val resultsJson = json.getJSONArray("results")
+            val results = buildList {
+                for (index in 0 until resultsJson.length()) {
+                    val item = resultsJson.getJSONObject(index)
+                    val fileType = LibraryFileType.entries.firstOrNull { it.name == item.optString("sourceFileType") }
+                        ?: continue
+                    val classification = MatchClassification.entries.firstOrNull { it.name == item.optString("classification") }
+                        ?: MatchClassification.INSPECTION_REQUIRED
+                    val src = item.optString("sourceUri")
+                    if (src.isBlank()) continue
+                    val dest = item.optString("matchedDestUri")
+                    add(
+                        CompareMatchItem(
+                            id = item.optString("id", src),
+                            sourceUri = Uri.parse(src),
+                            sourceFileName = item.optString("sourceFileName"),
+                            sourceRelativePath = item.optString("sourceRelativePath"),
+                            sourceFileType = fileType,
+                            sourcePageCount = item.optInt("sourcePageCount"),
+                            sourceSizeBytes = item.optLong("sourceSizeBytes"),
+                            sourceSequenceHash = item.optString("sourceSequenceHash"),
+                            matchedDestUri = dest.takeIf { it.isNotBlank() }?.let(Uri::parse),
+                            matchedDestFileName = item.optString("matchedDestFileName"),
+                            matchedDestRelativePath = item.optString("matchedDestRelativePath"),
+                            matchedDestPageCount = item.optInt("matchedDestPageCount"),
+                            matchedDestSequenceHash = item.optString("matchedDestSequenceHash"),
+                            classification = classification,
+                            exactPageRatioPercent = item.optInt("exactPageRatioPercent"),
+                            similarityPercent = item.optInt("similarityPercent"),
+                            detailReason = item.optString("detailReason"),
+                        ),
+                    )
+                }
+            }
+            if (results.isEmpty()) return false
+            val sourceUri = json.optString("sourceTreeUri")
+            val destUri = json.optString("destTreeUri")
+            _state.value = CompareAndDeleteUiState(
+                isOpen = isOpen,
+                processJobId = waitingJob.jobId,
+                sourceFolderName = json.optString("sourceFolderName"),
+                destFolderName = json.optString("destFolderName"),
+                sourceTreeUri = sourceUri,
+                destTreeUri = destUri,
+                scanCompleted = json.optInt("scanCompleted"),
+                scanTotal = json.optInt("scanTotal"),
+                results = results,
+                selectedFilter = CompareFilter.entries.firstOrNull { it.name == json.optString("selectedFilter") }
+                    ?: CompareFilter.EXACT_MATCHES,
+                selectedSourceIds = buildSet {
+                    val selected = json.optJSONArray("selectedSourceIds") ?: JSONArray()
+                    for (index in 0 until selected.length()) add(selected.optString(index))
+                }.filter { id -> results.any { it.id == id && it.canSelectForDelete } }.toSet(),
+                scanStatusText = "กู้คืนผลการเปรียบเทียบจาก Process Center",
+            )
+            processCenter.registerWorkflowContinueHandler(waitingJob.jobId) {
+                _state.update { it.copy(isOpen = true) }
+            }
+            processCenter.registerCancelCallback(waitingJob.jobId) {
+                _state.update { it.copy(processJobId = null, isOpen = false) }
+            }
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun buildWorkflowCheckpoint(state: CompareAndDeleteUiState): String =
+        JSONObject().apply {
+            put("kind", "compare_delete")
+            put("version", 1)
+            put("sourceFolderName", state.sourceFolderName)
+            put("destFolderName", state.destFolderName)
+            put("sourceTreeUri", state.sourceTreeUri)
+            put("destTreeUri", state.destTreeUri)
+            put("scanCompleted", state.scanCompleted)
+            put("scanTotal", state.scanTotal)
+            put("selectedFilter", state.selectedFilter.name)
+            put("selectedSourceIds", JSONArray().apply { state.selectedSourceIds.forEach(::put) })
+            put("results", JSONArray().apply {
+                state.results.forEach { item ->
+                    put(
+                        JSONObject().apply {
+                            put("id", item.id)
+                            put("sourceUri", item.sourceUri.toString())
+                            put("sourceFileName", item.sourceFileName)
+                            put("sourceRelativePath", item.sourceRelativePath)
+                            put("sourceFileType", item.sourceFileType.name)
+                            put("sourcePageCount", item.sourcePageCount)
+                            put("sourceSizeBytes", item.sourceSizeBytes)
+                            put("sourceSequenceHash", item.sourceSequenceHash)
+                            put("matchedDestUri", item.matchedDestUri?.toString().orEmpty())
+                            put("matchedDestFileName", item.matchedDestFileName)
+                            put("matchedDestRelativePath", item.matchedDestRelativePath)
+                            put("matchedDestPageCount", item.matchedDestPageCount)
+                            put("matchedDestSequenceHash", item.matchedDestSequenceHash)
+                            put("classification", item.classification.name)
+                            put("exactPageRatioPercent", item.exactPageRatioPercent)
+                            put("similarityPercent", item.similarityPercent)
+                            put("detailReason", item.detailReason)
+                        },
+                    )
+                }
+            })
+        }.toString()
+
+    private fun persistReviewCheckpoint() {
+        val snapshot = _state.value
+        val jobId = snapshot.processJobId ?: return
+        val checkpoint = runCatching { buildWorkflowCheckpoint(snapshot) }.getOrNull() ?: return
+        scope.launch(Dispatchers.IO) {
+            val status = processCenter?.uiState?.value?.jobs?.firstOrNull { it.jobId == jobId }?.status
+            if (status == com.example.process.ProcessJobStatus.WAITING_FOR_USER) {
+                processCenter?.updateProgress(
+                    jobId = jobId,
+                    checkpointJson = checkpoint,
+                )
+            }
+        }
+    }
+
     fun openAndStartScan(forceRescan: Boolean = false) {
         val current = _state.value
+        val activeWorkflowJob = current.processJobId?.let { id ->
+            processCenter?.uiState?.value?.jobs?.firstOrNull { it.jobId == id && it.status.isActive }
+        }
+        if (current.isScanning || current.isDeleting || activeWorkflowJob != null) {
+            _state.update { it.copy(isOpen = true) }
+            return
+        }
+        if (!forceRescan && current.processJobId != null && current.results.isNotEmpty()) {
+            _state.update { it.copy(isOpen = true) }
+            return
+        }
+        if (!forceRescan && current.results.isEmpty() && restoreWaitingWorkflow(isOpen = true)) return
         if (!forceRescan && (current.isScanning || current.isDeleting)) {
             _state.update { it.copy(isOpen = true) }
             return
@@ -256,10 +415,28 @@ class CompareAndDeleteCoordinator(
                     supportsPause = true,
                     isDestructive = false,
                     dedupeKey = "compare_scan_${sourceUri.hashCode()}_${destUri.hashCode()}",
+                    resourceKeys = setOf(sourceUri, destUri),
+                    lockMode = com.example.process.JobLockMode.READ,
                     onCancelRequested = { scanJob?.cancel() },
                 ),
             )
+            if (processCenter != null && pcJob == null) {
+                _state.update { it.copy(isScanning = false, errorMessage = "Process Center ไม่สามารถเริ่ม Scan ได้ กรุณาลองใหม่") }
+                return@launch
+            }
+            pcJob?.let { job ->
+                processCenter?.defineWorkflow(
+                    jobId = job.jobId,
+                    steps = listOf(
+                        com.example.process.ProcessWorkflowStepSpec("scan", "Compare MangaFolder and CBZ Converter Path"),
+                        com.example.process.ProcessWorkflowStepSpec("select", "Review exact matches", requiresUserAction = true),
+                        com.example.process.ProcessWorkflowStepSpec("delete", "Re-verify and delete source files"),
+                        com.example.process.ProcessWorkflowStepSpec("report", "Deletion report"),
+                    ),
+                )
+            }
             activeScanProcessJobId = pcJob?.jobId
+            _state.update { it.copy(processJobId = pcJob?.jobId) }
 
             try {
                 // Step 1: Fingerprint destination CBZ files in CBZ Converter Path
@@ -446,14 +623,38 @@ class CompareAndDeleteCoordinator(
                         scanStatusText = "สแกนเสร็จสิ้น (${sortedResults.size} ไฟล์ต้นทาง เทียบกับ ${allDestFingerprints.size} CBZ)",
                     )
                 }
-                pcJob?.let {
-                    processCenter?.completeJob(
-                        jobId = it.jobId,
-                        finalStatus = com.example.process.ProcessJobStatus.COMPLETED,
-                        completedItems = processed,
-                        totalItems = totalFiles,
-                        summaryMessage = "Compare scan complete: ${sortedResults.size} source vs ${allDestFingerprints.size} CBZ (${sortedResults.count { r -> r.classification == MatchClassification.EXACT_MATCH }} exact)",
-                    )
+                pcJob?.let { job ->
+                    if (sortedResults.isNotEmpty()) {
+                        val checkpoint = buildWorkflowCheckpoint(_state.value.copy(processJobId = job.jobId))
+                        val parked = processCenter?.waitForUser(
+                            jobId = job.jobId,
+                            completedStepKey = "scan",
+                            waitingStepKey = "select",
+                            stageLabel = "Review ${sortedResults.size} comparison result(s) and select exact matches to delete",
+                            checkpointJson = checkpoint,
+                        ) == true
+                        if (!parked) error("Could not persist Compare & Delete review checkpoint")
+                        processCenter?.registerWorkflowContinueHandler(job.jobId) {
+                            _state.update { state -> state.copy(isOpen = true) }
+                        }
+                        processCenter?.registerCancelCallback(job.jobId) {
+                            _state.update { state -> state.copy(processJobId = null, isOpen = false) }
+                        }
+                        _state.update { it.copy(processJobId = job.jobId) }
+                    } else {
+                        processCenter?.finishWorkflowStep(job.jobId, "scan")
+                        processCenter?.finishWorkflowStep(job.jobId, "select", com.example.process.ProcessWorkflowStepStatus.SKIPPED, "No source files found to compare")
+                        processCenter?.finishWorkflowStep(job.jobId, "delete", com.example.process.ProcessWorkflowStepStatus.SKIPPED)
+                        processCenter?.finishWorkflowStep(job.jobId, "report", com.example.process.ProcessWorkflowStepStatus.SKIPPED)
+                        processCenter?.completeJob(
+                            jobId = job.jobId,
+                            finalStatus = com.example.process.ProcessJobStatus.COMPLETED,
+                            completedItems = processed,
+                            totalItems = totalFiles,
+                            summaryMessage = "Compare scan complete: no source matches to review",
+                        )
+                        _state.update { it.copy(processJobId = null) }
+                    }
                 }
                 if (!_state.value.isOpen) {
                     val exact = sortedResults.count { it.classification == MatchClassification.EXACT_MATCH }
@@ -461,6 +662,10 @@ class CompareAndDeleteCoordinator(
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 pcJob?.let {
+                    processCenter?.finishWorkflowStep(it.jobId, "scan", com.example.process.ProcessWorkflowStepStatus.SKIPPED, "Scan cancelled")
+                    processCenter?.finishWorkflowStep(it.jobId, "select", com.example.process.ProcessWorkflowStepStatus.SKIPPED)
+                    processCenter?.finishWorkflowStep(it.jobId, "delete", com.example.process.ProcessWorkflowStepStatus.SKIPPED)
+                    processCenter?.finishWorkflowStep(it.jobId, "report", com.example.process.ProcessWorkflowStepStatus.SKIPPED)
                     processCenter?.completeJob(
                         jobId = it.jobId,
                         finalStatus = com.example.process.ProcessJobStatus.CANCELLED,
@@ -470,10 +675,31 @@ class CompareAndDeleteCoordinator(
                 _state.update {
                     it.copy(
                         isScanning = false,
+                        processJobId = null,
                         scanStatusText = "ยกเลิกการสแกนแล้ว",
                     )
                 }
                 throw e
+            } catch (e: Throwable) {
+                pcJob?.let {
+                    processCenter?.finishWorkflowStep(it.jobId, "scan", com.example.process.ProcessWorkflowStepStatus.FAILED, e.message ?: "Compare scan failed")
+                    processCenter?.finishWorkflowStep(it.jobId, "select", com.example.process.ProcessWorkflowStepStatus.SKIPPED)
+                    processCenter?.finishWorkflowStep(it.jobId, "delete", com.example.process.ProcessWorkflowStepStatus.SKIPPED)
+                    processCenter?.finishWorkflowStep(it.jobId, "report", com.example.process.ProcessWorkflowStepStatus.SKIPPED)
+                    processCenter?.completeJob(
+                        jobId = it.jobId,
+                        finalStatus = com.example.process.ProcessJobStatus.FAILED,
+                        summaryMessage = "Compare scan failed",
+                        errorMessage = e.message.orEmpty(),
+                    )
+                }
+                _state.update {
+                    it.copy(
+                        isScanning = false,
+                        processJobId = null,
+                        errorMessage = e.message ?: "Compare scan failed",
+                    )
+                }
             } finally {
                 activeScanProcessJobId = null
             }
@@ -486,7 +712,7 @@ class CompareAndDeleteCoordinator(
      */
     fun close() {
         previewJob?.cancel()
-        val running = _state.value.isScanning || _state.value.isDeleting
+        val running = _state.value.isScanning || _state.value.isDeleting || _state.value.processJobId != null
         if (running) {
             _state.update { it.copy(isOpen = false, previewState = null) }
             onNotify("Compare & Delete กำลังทำงานในเบื้องหลัง (ดูความคืบหน้าได้ใน Process Center)")
@@ -516,6 +742,7 @@ class CompareAndDeleteCoordinator(
 
     fun selectFilter(filter: CompareFilter) {
         _state.update { it.copy(selectedFilter = filter) }
+        persistReviewCheckpoint()
     }
 
     fun toggleSelectItem(item: CompareMatchItem) {
@@ -528,6 +755,7 @@ class CompareAndDeleteCoordinator(
             }
             current.copy(selectedSourceIds = updated)
         }
+        persistReviewCheckpoint()
     }
 
     fun toggleSelectAllExact() {
@@ -540,6 +768,7 @@ class CompareAndDeleteCoordinator(
             }
             current.copy(selectedSourceIds = updated)
         }
+        persistReviewCheckpoint()
     }
 
     fun requestDeleteSelected() {
@@ -582,29 +811,48 @@ class CompareAndDeleteCoordinator(
         deleteJob = scope.launch(Dispatchers.IO) {
             var deletedCount = 0
             var failedCount = 0
+            var cancelled = false
             val failureDetails = mutableListOf<String>()
             val deletedIds = mutableSetOf<String>()
-            val pcJob = processCenter?.startJobOrNull(
-                com.example.process.JobSubmissionRequest(
-                    type = com.example.process.ProcessJobType.DELETE,
-                    displayName = "Compare & Delete (${targets.size})",
-                    sourceLocation = snapshot.sourceFolderName,
-                    destinationLocation = snapshot.destFolderName,
-                    totalItems = targets.size,
+            val existingJob = snapshot.processJobId?.let { id ->
+                processCenter?.uiState?.value?.jobs?.firstOrNull { it.jobId == id }
+            }
+            val resumed = existingJob?.status == com.example.process.ProcessJobStatus.WAITING_FOR_USER &&
+                processCenter?.resumeWorkflowStep(
+                    jobId = existingJob.jobId,
+                    stepKey = "delete",
+                    stageLabel = "Re-verifying exact matches and deleting source files",
+                    resourceKeys = targets.map { it.sourceUri.toString() }.toSet() + snapshot.destTreeUri,
+                    lockMode = com.example.process.JobLockMode.WRITE,
                     supportsPause = true,
                     isDestructive = true,
-                    dedupeKey = "compare_delete_${snapshot.sourceTreeUri.hashCode()}",
-                    resourceKeys = targets.map { it.sourceUri.toString() }.toSet(),
-                    onCancelRequested = { deleteJob?.cancel() },
-                ),
-            )
+                ) == true
+            if (processCenter != null && !resumed) {
+                _state.update { it.copy(isDeleting = false, errorMessage = "ไม่สามารถดำเนินการต่อใน Process Center ได้ กรุณาลองใหม่") }
+                onNotify("ไม่สามารถดำเนินการต่อได้ เนื่องจากมีงานอื่นล็อกไฟล์หรือโฟลเดอร์อยู่")
+                return@launch
+            }
+            val pcJob = existingJob?.takeIf { resumed }
+            if (pcJob != null) {
+                processCenter?.registerCancelCallback(pcJob.jobId) { deleteJob?.cancel() }
+                processCenter?.updateProgress(
+                    jobId = pcJob.jobId,
+                    completedItems = 0,
+                    failedItems = 0,
+                    totalItems = targets.size,
+                    currentStage = "Re-verifying selected files",
+                )
+            }
             activeDeleteProcessJobId = pcJob?.jobId
 
             try {
                 for (item in targets) {
                     if (pcJob != null) {
                         processCenter?.awaitIfPaused(pcJob.jobId)
-                        if (processCenter?.isCancelRequested(pcJob.jobId) == true) break
+                        if (processCenter?.isCancelRequested(pcJob.jobId) == true) {
+                            cancelled = true
+                            break
+                        }
                     }
                     pcJob?.let {
                         processCenter?.updateProgress(
@@ -702,9 +950,26 @@ class CompareAndDeleteCoordinator(
                     }
                 }
                 pcJob?.let {
+                    processCenter?.finishWorkflowStep(
+                        it.jobId,
+                        "delete",
+                        when {
+                            cancelled -> com.example.process.ProcessWorkflowStepStatus.SKIPPED
+                            failedCount > 0 && deletedCount == 0 -> com.example.process.ProcessWorkflowStepStatus.FAILED
+                            else -> com.example.process.ProcessWorkflowStepStatus.COMPLETED
+                        },
+                        description = "$deletedCount deleted, $failedCount failed",
+                    )
+                    if (cancelled) {
+                        processCenter?.finishWorkflowStep(it.jobId, "report", com.example.process.ProcessWorkflowStepStatus.SKIPPED)
+                    } else {
+                        processCenter?.updateWorkflowStep(it.jobId, "report", com.example.process.ProcessWorkflowStepStatus.CURRENT)
+                        processCenter?.finishWorkflowStep(it.jobId, "report", com.example.process.ProcessWorkflowStepStatus.COMPLETED)
+                    }
                     processCenter?.completeJob(
                         jobId = it.jobId,
                         finalStatus = when {
+                            cancelled -> com.example.process.ProcessJobStatus.CANCELLED
                             failedCount > 0 && deletedCount == 0 -> com.example.process.ProcessJobStatus.FAILED
                             failedCount > 0 -> com.example.process.ProcessJobStatus.COMPLETED_WITH_WARNINGS
                             else -> com.example.process.ProcessJobStatus.COMPLETED
@@ -712,11 +977,17 @@ class CompareAndDeleteCoordinator(
                         completedItems = deletedCount,
                         totalItems = targets.size,
                         failedItems = failedCount,
-                        summaryMessage = "Compare & Delete: $deletedCount deleted, $failedCount failed",
+                        summaryMessage = if (cancelled) {
+                            "Compare & Delete cancelled after $deletedCount file(s)"
+                        } else {
+                            "Compare & Delete: $deletedCount deleted, $failedCount failed"
+                        },
                     )
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 pcJob?.let {
+                    processCenter?.finishWorkflowStep(it.jobId, "delete", com.example.process.ProcessWorkflowStepStatus.SKIPPED, "Cancelled by user")
+                    processCenter?.finishWorkflowStep(it.jobId, "report", com.example.process.ProcessWorkflowStepStatus.SKIPPED)
                     processCenter?.completeJob(
                         jobId = it.jobId,
                         finalStatus = com.example.process.ProcessJobStatus.CANCELLED,
@@ -726,7 +997,44 @@ class CompareAndDeleteCoordinator(
                         summaryMessage = "Compare & Delete cancelled",
                     )
                 }
+                _state.update { it.copy(isDeleting = false, processJobId = null) }
                 throw e
+            } catch (e: Throwable) {
+                pcJob?.let {
+                    processCenter?.finishWorkflowStep(
+                        it.jobId,
+                        "delete",
+                        com.example.process.ProcessWorkflowStepStatus.FAILED,
+                        e.message ?: "Delete failed unexpectedly",
+                    )
+                    processCenter?.finishWorkflowStep(
+                        it.jobId,
+                        "report",
+                        com.example.process.ProcessWorkflowStepStatus.COMPLETED,
+                        description = "Report created with deletion error",
+                    )
+                    processCenter?.completeJob(
+                        jobId = it.jobId,
+                        finalStatus = com.example.process.ProcessJobStatus.FAILED,
+                        completedItems = deletedCount,
+                        totalItems = targets.size,
+                        failedItems = failedCount + 1,
+                        summaryMessage = "Compare & Delete failed unexpectedly",
+                        errorMessage = e.message.orEmpty(),
+                    )
+                }
+                _state.update {
+                    it.copy(
+                        isDeleting = false,
+                        processJobId = null,
+                        lastDeleteSummary = CompareDeleteSummary(
+                            deletedCount = deletedCount,
+                            failedCount = failedCount + 1,
+                            failureDetails = failureDetails + (e.message ?: "Unexpected delete error"),
+                        ),
+                    )
+                }
+                return@launch
             } finally {
                 activeDeleteProcessJobId = null
             }
@@ -734,6 +1042,7 @@ class CompareAndDeleteCoordinator(
             _state.update { cur ->
                 cur.copy(
                     isDeleting = false,
+                    processJobId = null,
                     results = cur.results.filterNot { it.id in deletedIds },
                     selectedSourceIds = cur.selectedSourceIds - deletedIds,
                     lastDeleteSummary = CompareDeleteSummary(
@@ -914,7 +1223,7 @@ class CompareAndDeleteCoordinator(
     ): List<CompareSourceDoc> = withContext(Dispatchers.IO) {
         if (!SafLibrarySaver.hasReadTreePermission(context, treeUriString)) return@withContext emptyList()
         val rootTreeUri = Uri.parse(treeUriString)
-        val rootDocId = DocumentsContract.getTreeDocumentId(rootTreeUri)
+        val rootDocId = SafLibrarySaver.directoryDocumentId(rootTreeUri)
         val visited = HashSet<String>()
         val results = mutableListOf<CompareSourceDoc>()
 

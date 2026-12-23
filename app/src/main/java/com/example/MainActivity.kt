@@ -3,6 +3,8 @@ package com.example
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -53,7 +55,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.browser.BrowserActionId
 import com.example.browser.BrowserBarBlock
 import com.example.browser.UrlUtils
-import com.example.data.backup.ImportMode
 import com.example.manga.PageTaskStatus
 import com.example.ui.BrowserSheet
 import com.example.ui.BrowserUiEvent
@@ -69,7 +70,6 @@ import com.example.ui.components.CustomLayoutScreen
 import com.example.ui.components.DownloadsBottomSheet
 import com.example.ui.components.ExcluderMangaViewerScreen
 import com.example.ui.components.HistoryBottomSheet
-import com.example.ui.components.ImportBackupConfirmDialog
 import com.example.ui.components.InitialSetupScreen
 import com.example.ui.components.LibraryDirectoryDialogs
 import com.example.ui.components.MangaCaptureDialog
@@ -129,9 +129,23 @@ class MainActivity : ComponentActivity() {
         handleViewIntent(intent)
     }
 
+    override fun onUserLeaveHint() {
+        // Start/refresh the media FGS while the Activity is still eligible to do so.
+        viewModel.prepareForBackgroundPlayback()
+        super.onUserLeaveHint()
+    }
+
     override fun onPause() {
+        // Also cover exits/transitions that do not invoke onUserLeaveHint (for example Back).
+        viewModel.prepareForBackgroundPlayback()
         super.onPause()
+        // Do not call WebView.onPause()/pauseTimers(): doing so can pause background HTML5 audio.
         viewModel.persistAllWebViewStates()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        viewModel.onHostActivityReturned()
     }
 
     private fun handleViewIntent(intent: Intent?) {
@@ -152,6 +166,12 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }
 
 @Composable
@@ -179,7 +199,6 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
     val duplicateScannerState by viewModel.duplicateScannerState.collectAsStateWithLifecycle()
     val longPressTarget by viewModel.longPressTarget.collectAsStateWithLifecycle()
     val directoryDialogState by viewModel.directoryDialogState.collectAsStateWithLifecycle()
-    val pendingImportConfirmation by viewModel.pendingImportConfirmation.collectAsStateWithLifecycle()
     val openTabsSheetInGroupOrganizer by viewModel.openTabsSheetInGroupOrganizer.collectAsStateWithLifecycle()
     val directoryHealth by viewModel.directoryHealth.collectAsStateWithLifecycle()
     val showInitialSetup by viewModel.showInitialSetup.collectAsStateWithLifecycle()
@@ -210,27 +229,11 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
         }
     }
 
-    val backupExportLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/zip"),
-    ) { exportUri ->
-        if (exportUri != null) {
-            viewModel.onBackupExportUriPicked(exportUri)
-        }
-    }
-
     val processLogExportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("text/plain"),
     ) { exportUri ->
         if (exportUri != null) {
             viewModel.onProcessLogsExportUriPicked(exportUri)
-        }
-    }
-
-    val backupImportLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument(),
-    ) { importUri ->
-        if (importUri != null) {
-            viewModel.onBackupImportUriPicked(importUri)
         }
     }
 
@@ -316,6 +319,9 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
                     }
                 }
 
+                is BrowserUiEvent.LaunchBackupExportPicker,
+                BrowserUiEvent.LaunchBackupImportPicker -> Unit
+
                 BrowserUiEvent.LaunchZipPicker -> {
                     try {
                         zipPickerLauncher.launch(
@@ -329,30 +335,9 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
                     }
                 }
 
-                is BrowserUiEvent.LaunchBackupExportPicker -> {
-                    try {
-                        backupExportLauncher.launch(event.suggestedFileName)
-                    } catch (_: Exception) {
-                    }
-                }
-
                 is BrowserUiEvent.LaunchProcessLogExportPicker -> {
                     try {
                         processLogExportLauncher.launch(event.suggestedFileName)
-                    } catch (_: Exception) {
-                    }
-                }
-
-                BrowserUiEvent.LaunchBackupImportPicker -> {
-                    try {
-                        backupImportLauncher.launch(
-                            arrayOf(
-                                "application/zip",
-                                "application/x-zip-compressed",
-                                "application/json",
-                                "*/*",
-                            ),
-                        )
                     } catch (_: Exception) {
                     }
                 }
@@ -390,6 +375,17 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
             !UrlUtils.isHomeUrl(state.activeTab?.url),
     ) {
         viewModel.goBack()
+    }
+    // At the browser root, Back should background (not destroy) a playing WebView session.
+    BackHandler(
+        enabled = mediaState.isPlaying &&
+            mediaState.backgroundPlaybackEnabled &&
+            state.activeSheet == BrowserSheet.NONE &&
+            !isEditingAddress &&
+            (!state.activeLiveState.canGoBack || UrlUtils.isHomeUrl(state.activeTab?.url)),
+    ) {
+        viewModel.prepareForBackgroundPlayback()
+        context.findActivity()?.moveTaskToBack(true)
     }
 
     val activeTab = state.activeTab
@@ -626,13 +622,6 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
             }
         }
 
-        SnackbarHost(
-            hostState = snackbarHostState,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(bottom = 64.dp),
-        )
     }
 
     when (state.activeSheet) {
@@ -725,8 +714,7 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
             onResetConverterOutputFolder = { viewModel.resetConverterOutputFolder() },
             onChooseExcluderMangaFolder = { viewModel.requestExcluderMangaFolderPicker() },
             onOpenInitialSetup = { viewModel.openInitialSetup() },
-            onExportBackup = { viewModel.requestExportBackup() },
-            onImportBackup = { viewModel.requestImportBackup() },
+            onChooseWorkspaceFolder = { viewModel.requestWorkspaceFolderPicker() },
             onClearHistory = { viewModel.clearHistory() },
             onClearCache = { viewModel.clearCache() },
             onClearCookies = { viewModel.clearCookies() },
@@ -786,8 +774,6 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
             state = processCenterState,
             settings = state.settings,
             onClose = { viewModel.closeSheet() },
-            onRequestExportLogs = { viewModel.requestExportProcessLogs() },
-            onClearFinishedLogs = { viewModel.clearFinishedProcessLogs() },
             onClearFinishedHistory = { viewModel.clearFinishedProcessHistory() },
         )
     }
@@ -842,7 +828,14 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
             onSelectGridSeries = { folderKey ->
                 viewModel.libraryCoordinator.selectGridSeries(folderKey)
             },
-            onSelectDirectory = { entryId -> viewModel.libraryCoordinator.selectDirectory(entryId) },
+            onSelectDirectory = { entryId ->
+                val selectedEntry = libraryState.directories.firstOrNull { it.id == entryId }
+                if (selectedEntry?.defaultKind == com.example.manga.DefaultDirectoryKind.EXCLUDER_MANGA) {
+                    viewModel.openExcluderViewer()
+                } else {
+                    viewModel.libraryCoordinator.selectDirectory(entryId)
+                }
+            },
             onAddDirectoryClick = { viewModel.requestAddLibraryDirectory() },
             onEditDirectoryClick = { entry -> viewModel.openEditDirectoryDialog(entry) },
             onRemoveDirectoryClick = { entry -> viewModel.requestRemoveDirectory(entry) },
@@ -863,7 +856,7 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
             onExcluderViewerClick = { viewModel.openExcluderViewer() },
             onCompareAndDeleteClick = { viewModel.openCompareAndDelete() },
             onDuplicateScannerClick = {
-                viewModel.duplicateScannerCoordinator.openAndScan(
+                viewModel.duplicateScannerCoordinator.open(
                     initialTab = com.example.manga.DuplicateManagerTab.DUPLICATES_IN_PATH,
                 )
             },
@@ -905,6 +898,40 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
     }
 
     // Compare & Delete is now consolidated inside DuplicateScannerDialog (Duplicate Manager).
+
+    BrowserOverlayDialogs(
+        viewModel = viewModel,
+        snackbarHostState = snackbarHostState,
+    )
+}
+@Composable
+private fun BrowserOverlayDialogs(
+    viewModel: BrowserViewModel,
+    snackbarHostState: SnackbarHostState,
+) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val mangaState by viewModel.mangaState.collectAsStateWithLifecycle()
+    val readerState by viewModel.readerState.collectAsStateWithLifecycle()
+    val seriesPresets by viewModel.seriesPresets.collectAsStateWithLifecycle()
+    val mangaTags by viewModel.mangaTags.collectAsStateWithLifecycle()
+    val quickConverterState by viewModel.quickConverterState.collectAsStateWithLifecycle()
+    val seriesEditState by viewModel.seriesEditState.collectAsStateWithLifecycle()
+    val cbzReformatState by viewModel.cbzReformatState.collectAsStateWithLifecycle()
+    val reFixState by viewModel.reFixState.collectAsStateWithLifecycle()
+    val excluderViewerState by viewModel.excluderViewerState.collectAsStateWithLifecycle()
+    val compareAndDeleteState by viewModel.compareAndDeleteState.collectAsStateWithLifecycle()
+    val quickMoveFailedState by viewModel.quickMoveFailedState.collectAsStateWithLifecycle()
+    val seriesMoveCasState by viewModel.seriesMoveCasState.collectAsStateWithLifecycle()
+    val enhancerState by viewModel.enhancerState.collectAsStateWithLifecycle()
+    val mediaState by viewModel.mediaState.collectAsStateWithLifecycle()
+    val duplicateScannerState by viewModel.duplicateScannerState.collectAsStateWithLifecycle()
+    val longPressTarget by viewModel.longPressTarget.collectAsStateWithLifecycle()
+    val directoryDialogState by viewModel.directoryDialogState.collectAsStateWithLifecycle()
+    val directoryHealth by viewModel.directoryHealth.collectAsStateWithLifecycle()
+    val showInitialSetup by viewModel.showInitialSetup.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    val copiedLinkMsg = androidx.compose.ui.res.stringResource(R.string.long_press_copied_msg)
 
     QuickMoveFailedDialog(
         state = quickMoveFailedState,
@@ -974,7 +1001,10 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
             viewModel.seriesMoveCasCoordinator.dismissPostCasPrompt()
         },
         onOpenDuplicateScanner = {
-            viewModel.duplicateScannerCoordinator.openAndScan()
+            viewModel.duplicateScannerCoordinator.open()
+        },
+        onDeleteSourceAfterCasChange = { enabled ->
+            viewModel.seriesMoveCasCoordinator.setDeleteSourceAfterCas(enabled)
         },
     )
 
@@ -985,16 +1015,7 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
             onDismiss = { viewModel.duplicateScannerCoordinator.dismiss() },
             onRescan = { viewModel.duplicateScannerCoordinator.openAndScan(forceRescan = true) },
             onCancelScan = { viewModel.duplicateScannerCoordinator.cancelActiveScan() },
-            onSelectTab = { tab ->
-                viewModel.duplicateScannerCoordinator.selectTab(tab)
-                if (tab == com.example.manga.DuplicateManagerTab.COMPARE_WITH_LIBRARY &&
-                    !compareAndDeleteState.isScanning &&
-                    !compareAndDeleteState.isDeleting &&
-                    compareAndDeleteState.results.isEmpty()
-                ) {
-                    viewModel.compareAndDeleteCoordinator.openAndStartScan()
-                }
-            },
+            onSelectTab = { tab -> viewModel.duplicateScannerCoordinator.selectTab(tab) },
             onSelectCategoryFilter = { category ->
                 viewModel.duplicateScannerCoordinator.setCategoryFilter(category)
             },
@@ -1014,7 +1035,7 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
             onDismissDeleteSummary = {
                 viewModel.duplicateScannerCoordinator.clearDeleteSummary()
             },
-            onCompareStartOrRescan = { viewModel.compareAndDeleteCoordinator.openAndStartScan() },
+            onCompareStartOrRescan = { viewModel.compareAndDeleteCoordinator.openAndStartScan(forceRescan = true) },
             onCompareSelectFilter = { filter -> viewModel.compareAndDeleteCoordinator.selectFilter(filter) },
             onCompareToggleSelect = { item -> viewModel.compareAndDeleteCoordinator.toggleSelectItem(item) },
             onCompareToggleSelectAllExact = { viewModel.compareAndDeleteCoordinator.toggleSelectAllExact() },
@@ -1229,6 +1250,7 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
             onStartReFix = { viewModel.reFixCoordinator.startBatchReFix() },
             onCancelProcessing = { viewModel.reFixCoordinator.cancelProcessing() },
             onDeleteSucceededNow = { viewModel.reFixCoordinator.deleteSucceededSourceFoldersNow() },
+            onArchiveSizeLimitSelected = { limits -> viewModel.reFixCoordinator.updateScanLimits(limits) },
         )
     }
 
@@ -1269,17 +1291,6 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
         )
     }
 
-    pendingImportConfirmation?.let { pending ->
-        ImportBackupConfirmDialog(
-            pending = pending,
-            onConfirmMerge = { viewModel.confirmApplyBackupImport(ImportMode.MERGE) },
-            onConfirmReplace = { viewModel.confirmApplyBackupImport(ImportMode.REPLACE) },
-            onRemapPath = { itemId -> viewModel.requestRemapBackupPath(itemId) },
-            onRemapRoot = { viewModel.requestRemapBackupRoot() },
-            onDismiss = { viewModel.dismissImportBackupConfirm() },
-        )
-    }
-
     LibraryDirectoryDialogs(
         directoryDialogState = directoryDialogState,
         onUpdateAddDirectoryName = { name -> viewModel.updateAddDirectoryName(name) },
@@ -1296,13 +1307,27 @@ fun TrueSeekrBrowserScreen(viewModel: BrowserViewModel) {
         InitialSetupScreen(
             health = directoryHealth,
             canDismissBack = state.settings.initialSetupCompleted && directoryHealth.coreLibraryReady,
+            onChooseRootFolder = { viewModel.requestInitialRootFolderPicker() },
             onChooseMangaFolder = { viewModel.requestSafFolderPicker() },
             onChooseConverterPath = { viewModel.requestConverterOutputFolderPicker() },
             onChooseExcluderManga = { viewModel.requestExcluderMangaFolderPicker() },
             onNotificationPermissionResult = { viewModel.refreshDirectoryHealth() },
             onContinueAllReady = { viewModel.completeInitialSetup() },
             onContinueLimited = { viewModel.dismissInitialSetupAllowLimited() },
-            onImportBackup = { viewModel.requestImportBackup() },
+        )
+    }
+
+    // Keep transient feedback above all full-screen sheets and dialogs.
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(bottom = 64.dp),
         )
     }
 }

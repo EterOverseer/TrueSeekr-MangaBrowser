@@ -40,7 +40,8 @@ data class RecursiveScanLimits(
         const val DEFAULT_MAX_ENTRIES = 5_000
         const val DEFAULT_MAX_TOTAL_BYTES = 1_536L * MB
         const val DEFAULT_MAX_SINGLE_ENTRY_BYTES = 100L * MB
-        const val DEFAULT_MAX_NESTED_ARCHIVE_BYTES = 250L * MB
+        const val DEFAULT_MAX_NESTED_ARCHIVE_BYTES = 1_024L * MB
+        val ARCHIVE_SIZE_OPTIONS_MB = listOf(250L, 500L, 750L, 1_024L)
         const val DEFAULT_MAX_COMPRESSION_RATIO = 200
 
         fun encode(limits: RecursiveScanLimits): String {
@@ -476,6 +477,7 @@ object RecursiveArchiveScanner {
         val beforeMediaCount = ctx.mediaEntries.size
         var entriesSeenInArchive = 0
         var openedWithZipFile = false
+        var entryReadFailure = false
         try {
             ZipFile(archiveFile).use { zipFile ->
                 openedWithZipFile = true
@@ -489,6 +491,7 @@ object RecursiveArchiveScanner {
                     val entry = try {
                         enumEntries.nextElement()
                     } catch (e: Throwable) {
+                        entryReadFailure = true
                         ctx.corruptEntries++
                         ctx.archiveErrors.add("Corrupt entry table in $archiveNesting: ${e.message}")
                         break
@@ -509,6 +512,7 @@ object RecursiveArchiveScanner {
                     // Check compression method: ZipFile supports only STORED (0) and DEFLATED (8)
                     val method = entry.method
                     if (method != ZipEntry.STORED && method != ZipEntry.DEFLATED && method != -1) {
+                        entryReadFailure = true
                         ctx.unsupportedCompressionEntries++
                         ctx.corruptEntries++
                         ctx.archiveErrors.add("Unsupported compression method ($method) for $rawName in $archiveNesting")
@@ -526,6 +530,7 @@ object RecursiveArchiveScanner {
                                     ctx.comicInfoXmlBytes = readBoundedBytes(zin, 2 * 1024 * 1024)
                                 }
                             } catch (_: Throwable) {
+                                entryReadFailure = true
                             }
                         }
                         continue
@@ -553,6 +558,7 @@ object RecursiveArchiveScanner {
                         ctx.addLimitHit(e.message ?: "Archive expansion limit hit in $archiveNesting")
                         false
                     } catch (e: ZipException) {
+                        entryReadFailure = true
                         tempEntry.delete()
                         val msg = e.message.orEmpty()
                         if (msg.contains("method", ignoreCase = true) || msg.contains("unsupported", ignoreCase = true)) {
@@ -562,6 +568,7 @@ object RecursiveArchiveScanner {
                         ctx.archiveErrors.add("Corrupt entry $rawName in $archiveNesting: $msg")
                         false
                     } catch (e: Throwable) {
+                        entryReadFailure = true
                         tempEntry.delete()
                         ctx.corruptEntries++
                         ctx.archiveErrors.add("Unreadable entry $rawName in $archiveNesting: ${e.message}")
@@ -582,8 +589,8 @@ object RecursiveArchiveScanner {
             }
         } catch (e: Throwable) {
             if (!openedWithZipFile) {
-                // Attempt tolerant streaming ZipInputStream fallback for partially damaged central directories
-                entriesSeenInArchive += inspectArchiveViaStreamFallback(
+                // Attempt tolerant streaming ZipInputStream fallback for partially damaged central directories.
+                val fallbackCount = inspectArchiveViaStreamFallback(
                     ctx = ctx,
                     archiveFile = archiveFile,
                     logicalPrefix = logicalPrefix,
@@ -591,9 +598,91 @@ object RecursiveArchiveScanner {
                     depth = depth,
                     primaryError = e.message,
                 )
+                entriesSeenInArchive += fallbackCount
+                if (fallbackCount > 0) {
+                    ctx.archiveErrors.add(
+                        "Recovered $fallbackCount entry/entries using ZipInputStream fallback in $archiveNesting",
+                    )
+                }
             } else {
+                entryReadFailure = true
                 ctx.corruptEntries++
                 ctx.archiveErrors.add("Error reading archive $archiveNesting: ${e.message}")
+            }
+        }
+
+        // Some CBZ archives have a central directory that ZipFile can open, while
+        // individual entries still fail to inflate/read. The Manga Reader streams
+        // entries with ZipInputStream, so retry with that same tolerant path only
+        // when this archive produced no usable media and no safety limit was hit.
+        // The retry receives only the remaining global budgets, so it cannot bypass
+        // entry-count, single-entry, nested-size, or total-decompressed-byte limits.
+        if (
+            openedWithZipFile &&
+            entryReadFailure &&
+            !ctx.limitAborted()
+        ) {
+            val remainingEntries = ctx.limits.maxEntries - ctx.totalEntriesProcessed
+            val remainingBytes = ctx.limits.maxTotalDecompressedBytes - ctx.totalDecompressedBytes
+            if (remainingEntries > 0 && remainingBytes > 0L) {
+                val fallbackCtx = ScanContext(
+                    sourceFolder = ctx.sourceFolder,
+                    stagingDir = File(
+                        ctx.stagingDir,
+                        "zipstream_fallback_${System.nanoTime()}",
+                    ).apply { mkdirs() },
+                    limits = ctx.limits.copy(
+                        maxEntries = remainingEntries,
+                        maxTotalDecompressedBytes = remainingBytes,
+                    ),
+                    onProgress = ctx.onProgress,
+                )
+                fallbackCtx.visitedArchiveHashes.addAll(ctx.visitedArchiveHashes)
+                val fallbackCount = inspectArchiveViaStreamFallback(
+                    ctx = fallbackCtx,
+                    archiveFile = archiveFile,
+                    logicalPrefix = logicalPrefix,
+                    archiveNesting = archiveNesting,
+                    depth = depth,
+                    primaryError = "ZipFile opened the central directory but could not read one or more entries",
+                )
+                entriesSeenInArchive += fallbackCount
+                // ZipFile may already have recovered some pages before failing on a later
+                // entry. Merge only new content hashes so the streaming retry repairs missing
+                // pages without duplicating pages already found in the first pass.
+                val knownEntries = ctx.mediaEntries.mapTo(HashSet()) { it.logicalPath to it.sha256 }
+                val newlyRecovered = fallbackCtx.mediaEntries.filter {
+                    knownEntries.add(it.logicalPath to it.sha256)
+                }
+                ctx.mediaEntries.addAll(newlyRecovered)
+                if (ctx.comicInfoXmlBytes == null) ctx.comicInfoXmlBytes = fallbackCtx.comicInfoXmlBytes
+                newlyRecovered.forEach { entry ->
+                    when (entry.kind) {
+                        DiscoveredMediaKind.IMAGE -> ctx.recordImageFormat(entry.detectedImageType)
+                        DiscoveredMediaKind.PDF -> ctx.pdfsDiscovered++
+                    }
+                }
+                ctx.visitedArchiveHashes.addAll(fallbackCtx.visitedArchiveHashes)
+                ctx.lastArchiveInspected = fallbackCtx.lastArchiveInspected.ifBlank { ctx.lastArchiveInspected }
+                ctx.maxDepthReached = maxOf(ctx.maxDepthReached, fallbackCtx.maxDepthReached)
+                ctx.directoriesInspected += fallbackCtx.directoriesInspected
+                ctx.archivesInspected += fallbackCtx.archivesInspected
+                ctx.unsupportedFilesIgnored += fallbackCtx.unsupportedFilesIgnored
+                ctx.corruptEntries += fallbackCtx.corruptEntries
+                ctx.unsupportedCompressionEntries += fallbackCtx.unsupportedCompressionEntries
+                ctx.emptyArchives += fallbackCtx.emptyArchives
+                ctx.suspiciousPathEntries += fallbackCtx.suspiciousPathEntries
+                ctx.totalEntriesProcessed += fallbackCtx.totalEntriesProcessed
+                ctx.totalDecompressedBytes += fallbackCtx.totalDecompressedBytes
+                ctx.limitHitReasons.addAll(fallbackCtx.limitHitReasons)
+                ctx.pdfErrors.addAll(fallbackCtx.pdfErrors)
+                ctx.archiveErrors.addAll(fallbackCtx.archiveErrors)
+                ctx.accessErrors.addAll(fallbackCtx.accessErrors)
+                if (newlyRecovered.isNotEmpty()) {
+                    ctx.archiveErrors.add(
+                        "Recovered ${newlyRecovered.size} additional media entry/entries using ZipInputStream fallback in $archiveNesting",
+                    )
+                }
             }
         }
 
@@ -658,7 +747,26 @@ object RecursiveArchiveScanner {
                             compressedHintBytes = entry.compressedSize,
                             entryName = entryLogicalPath,
                         )
-                        classifyExtractedEntry(ctx, tempEntry, leaf, lower, entryLogicalPath, archiveNesting, depth)
+                        val closeError = runCatching { zis.closeEntry() }.exceptionOrNull()
+                        if (closeError != null) {
+                            tempEntry.delete()
+                            ctx.corruptEntries++
+                            ctx.archiveErrors.add("Corrupt stream entry $rawName in $archiveNesting: ${closeError.message}")
+                        } else {
+                            val compressedSize = entry.compressedSize
+                            val expandedSize = tempEntry.length()
+                            val ratioExceeded = compressedSize > 0L &&
+                                expandedSize > 64L * 1024L &&
+                                expandedSize / compressedSize.coerceAtLeast(1L) > ctx.limits.maxCompressionRatio
+                            if (ratioExceeded) {
+                                tempEntry.delete()
+                                ctx.addLimitHit(
+                                    "ZIP bomb protection triggered (ratio ${expandedSize / compressedSize}x) at $entryLogicalPath",
+                                )
+                            } else {
+                                classifyExtractedEntry(ctx, tempEntry, leaf, lower, entryLogicalPath, archiveNesting, depth)
+                            }
+                        }
                     } catch (e: LimitExceededException) {
                         tempEntry.delete()
                         ctx.addLimitHit(e.message ?: "Archive expansion limit hit in $archiveNesting")

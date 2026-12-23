@@ -8,6 +8,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.BufferedInputStream
 import java.io.File
+import java.util.Locale
 
 enum class ConflictResolution {
     REPLACE,
@@ -79,28 +80,41 @@ object SafLibrarySaver {
         }
     }
 
+    /** Returns the selected directory ID even when [uri] points to a child under a granted tree URI. */
+    fun directoryDocumentId(uri: Uri): String = try {
+        DocumentsContract.getDocumentId(uri).ifBlank { DocumentsContract.getTreeDocumentId(uri) }
+    } catch (_: Throwable) {
+        DocumentsContract.getTreeDocumentId(uri)
+    }
+
+    private fun findPersistedTreeGrant(
+        context: Context,
+        requestedUri: Uri,
+        requireWrite: Boolean,
+    ): Uri? {
+        val rootTreeId = DocumentsContract.getTreeDocumentId(requestedUri)
+        return context.contentResolver.persistedUriPermissions.firstOrNull { permission ->
+            permission.uri.authority == requestedUri.authority &&
+                permission.isReadPermission &&
+                (!requireWrite || permission.isWritePermission) &&
+                runCatching { DocumentsContract.getTreeDocumentId(permission.uri) == rootTreeId }.getOrDefault(false)
+        }?.uri
+    }
+
     fun hasValidTreePermission(context: Context, uriString: String): Boolean {
         if (uriString.isBlank()) return false
         return try {
-            val treeUri = Uri.parse(uriString)
-            val persisted = context.contentResolver.persistedUriPermissions
-            val hasFlags = persisted.any {
-                it.uri == treeUri && it.isReadPermission && it.isWritePermission
-            }
-            if (!hasFlags) return false
-            val docUri = DocumentsContract.buildDocumentUriUsingTree(
-                treeUri,
-                DocumentsContract.getTreeDocumentId(treeUri),
-            )
+            val requestedUri = Uri.parse(uriString)
+            val grantedTreeUri = findPersistedTreeGrant(context, requestedUri, requireWrite = true) ?: return false
+            val targetDocId = directoryDocumentId(requestedUri)
+            val docUri = DocumentsContract.buildDocumentUriUsingTree(grantedTreeUri, targetDocId)
             context.contentResolver.query(
                 docUri,
                 arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID),
                 null,
                 null,
                 null,
-            )?.use { cursor ->
-                cursor.moveToFirst()
-            } ?: false
+            )?.use { cursor -> cursor.moveToFirst() } ?: false
         } catch (_: Throwable) {
             false
         }
@@ -109,42 +123,85 @@ object SafLibrarySaver {
     fun hasReadTreePermission(context: Context, uriString: String): Boolean {
         if (uriString.isBlank()) return false
         return try {
-            val treeUri = Uri.parse(uriString)
-            val persisted = context.contentResolver.persistedUriPermissions
-            val hasRead = persisted.any { it.uri == treeUri && it.isReadPermission }
-            if (!hasRead) return false
-            val docUri = DocumentsContract.buildDocumentUriUsingTree(
-                treeUri,
-                DocumentsContract.getTreeDocumentId(treeUri),
-            )
+            val requestedUri = Uri.parse(uriString)
+            val grantedTreeUri = findPersistedTreeGrant(context, requestedUri, requireWrite = false) ?: return false
+            val targetDocId = directoryDocumentId(requestedUri)
+            val docUri = DocumentsContract.buildDocumentUriUsingTree(grantedTreeUri, targetDocId)
             context.contentResolver.query(
                 docUri,
                 arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID),
                 null,
                 null,
                 null,
-            )?.use { cursor ->
-                cursor.moveToFirst()
-            } ?: false
+            )?.use { cursor -> cursor.moveToFirst() } ?: false
         } catch (_: Throwable) {
             false
         }
     }
 
+    /**
+     * Finds an existing child directory by its preferred name or aliases, or creates the
+     * preferred name when none exists. The returned URI remains under the original tree grant.
+     */
+    fun ensureSubdirectoryTreeUri(
+        context: Context,
+        parentTreeUri: Uri,
+        preferredName: String,
+        aliases: Set<String> = emptySet(),
+    ): Uri? {
+        if (preferredName.isBlank()) return null
+        val parentDocId = directoryDocumentId(parentTreeUri)
+        val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(parentTreeUri, parentDocId)
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(parentTreeUri, parentDocId)
+        val acceptedNames = (aliases + preferredName).map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .map { it.lowercase(Locale.ROOT) }
+            .toSet()
+        val projection = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE,
+        )
+        var existingId: String? = null
+        context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+            val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+            val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+            val mimeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+            while (cursor.moveToNext()) {
+                if (idIdx < 0 || nameIdx < 0 || mimeIdx < 0) continue
+                if (cursor.getString(mimeIdx) != DocumentsContract.Document.MIME_TYPE_DIR) continue
+                val name = cursor.getString(nameIdx)?.trim().orEmpty()
+                if (name.lowercase(Locale.ROOT) !in acceptedNames) continue
+                existingId = cursor.getString(idIdx)
+                if (name.equals(preferredName, ignoreCase = true)) break
+            }
+        }
+        val childDocId = existingId ?: try {
+            val created = DocumentsContract.createDocument(
+                context.contentResolver,
+                parentDocUri,
+                DocumentsContract.Document.MIME_TYPE_DIR,
+                preferredName,
+            ) ?: return null
+            DocumentsContract.getDocumentId(created)
+        } catch (_: Throwable) {
+            return null
+        }
+        return runCatching {
+            DocumentsContract.buildDocumentUriUsingTree(parentTreeUri, childDocId)
+        }.getOrNull()
+    }
+
     fun suggestFolderDisplayName(context: Context, treeUri: Uri): String {
         return try {
-            val docUri = DocumentsContract.buildDocumentUriUsingTree(
-                treeUri,
-                DocumentsContract.getTreeDocumentId(treeUri),
-            )
+            val docId = directoryDocumentId(treeUri)
+            val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
             val queried = queryDocumentDisplayName(context, docUri).trim()
             if (queried.isNotEmpty()) return queried
-            val docId = DocumentsContract.getTreeDocumentId(treeUri)
-            val leaf = docId.substringAfter(':', docId)
+            docId.substringAfter(':', docId)
                 .trimEnd('/')
                 .substringAfterLast('/')
                 .trim()
-            leaf.ifBlank { treeUri.lastPathSegment?.substringAfterLast('/')?.trim().orEmpty() }
                 .ifBlank { "โฟลเดอร์ใหม่" }
         } catch (_: Throwable) {
             "โฟลเดอร์ใหม่"
@@ -154,9 +211,12 @@ object SafLibrarySaver {
     fun formatTreeDisplayName(context: Context, uriString: String): String {
         if (uriString.isBlank()) return ""
         return try {
-            val treeUri = Uri.parse(uriString)
-            val docId = DocumentsContract.getTreeDocumentId(treeUri)
-            docId.substringAfter(':', docId).ifBlank { treeUri.lastPathSegment.orEmpty() }
+            val selectedUri = Uri.parse(uriString)
+            val docId = directoryDocumentId(selectedUri)
+            val docUri = DocumentsContract.buildDocumentUriUsingTree(selectedUri, docId)
+            queryDocumentDisplayName(context, docUri).trim().ifBlank {
+                docId.substringAfter(':', docId).trimEnd('/').substringAfterLast('/')
+            }
         } catch (_: Throwable) {
             uriString
         }
@@ -281,7 +341,7 @@ object SafLibrarySaver {
         val rootTreeUri = Uri.parse(outputTreeUriString)
         val rootDocUri = DocumentsContract.buildDocumentUriUsingTree(
             rootTreeUri,
-            DocumentsContract.getTreeDocumentId(rootTreeUri),
+            directoryDocumentId(rootTreeUri),
         )
         val cleanSeries = MangaMetadataUtils.sanitizeFilename(seriesName, fallback = "Manga")
         findMatchingSubfolder(context, rootTreeUri, rootDocUri, cleanSeries)?.second
@@ -297,7 +357,7 @@ object SafLibrarySaver {
         val rootTreeUri = Uri.parse(outputTreeUriString)
         val rootDocUri = DocumentsContract.buildDocumentUriUsingTree(
             rootTreeUri,
-            DocumentsContract.getTreeDocumentId(rootTreeUri),
+            directoryDocumentId(rootTreeUri),
         )
         val cleanSeries = MangaMetadataUtils.sanitizeFilename(seriesName, fallback = "Manga")
         val (folderDocUri, matchedFolderName) = findMatchingSubfolder(
@@ -370,7 +430,7 @@ object SafLibrarySaver {
         rootTreeUri: Uri,
         folderName: String,
     ): Uri? {
-        val rootDocId = DocumentsContract.getTreeDocumentId(rootTreeUri)
+        val rootDocId = directoryDocumentId(rootTreeUri)
         val rootDocUri = DocumentsContract.buildDocumentUriUsingTree(rootTreeUri, rootDocId)
         val existing = findMatchingSubfolder(context, rootTreeUri, rootDocUri, folderName)?.first
         if (existing != null) return existing
@@ -597,7 +657,7 @@ object SafLibrarySaver {
         val rootTreeUri = Uri.parse(libraryTreeUriString)
         val rootDocUri = DocumentsContract.buildDocumentUriUsingTree(
             rootTreeUri,
-            DocumentsContract.getTreeDocumentId(rootTreeUri),
+            directoryDocumentId(rootTreeUri),
         )
         val targetFolderDocUri = if (cleanSeries.isBlank()) {
             rootDocUri
@@ -843,7 +903,7 @@ object SafLibrarySaver {
             val rootTreeUri = Uri.parse(libraryTreeUriString)
             val rootDocUri = DocumentsContract.buildDocumentUriUsingTree(
                 rootTreeUri,
-                DocumentsContract.getTreeDocumentId(rootTreeUri),
+                directoryDocumentId(rootTreeUri),
             )
             val folderDocUri = if (oldSeriesFolder.isBlank()) {
                 rootDocUri
@@ -961,7 +1021,7 @@ object SafLibrarySaver {
     ): Map<String, String> = withContext(Dispatchers.IO) {
         if (!hasValidTreePermission(context, treeUriString)) return@withContext emptyMap()
         val rootTreeUri = Uri.parse(treeUriString)
-        val rootDocId = DocumentsContract.getTreeDocumentId(rootTreeUri)
+        val rootDocId = directoryDocumentId(rootTreeUri)
         val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(rootTreeUri, rootDocId)
         val result = linkedMapOf<String, String>()
         val projection = arrayOf(
@@ -991,7 +1051,7 @@ object SafLibrarySaver {
     ): List<SafRecursiveCbzEntry> = withContext(Dispatchers.IO) {
         if (!hasValidTreePermission(context, treeUriString)) return@withContext emptyList()
         val rootTreeUri = Uri.parse(treeUriString)
-        val rootDocId = DocumentsContract.getTreeDocumentId(rootTreeUri)
+        val rootDocId = directoryDocumentId(rootTreeUri)
         val rootDocUri = DocumentsContract.buildDocumentUriUsingTree(rootTreeUri, rootDocId)
         val visitedDirs = HashSet<String>()
         val results = mutableListOf<SafRecursiveCbzEntry>()
@@ -1143,7 +1203,7 @@ object SafLibrarySaver {
     ) {
         if (folderName.isBlank()) return
         try {
-            val rootDocId = DocumentsContract.getTreeDocumentId(rootTreeUri)
+            val rootDocId = directoryDocumentId(rootTreeUri)
             val rootDocUri = DocumentsContract.buildDocumentUriUsingTree(rootTreeUri, rootDocId)
             val subUri = findChildDocument(context, rootTreeUri, rootDocUri, folderName) ?: return
             deleteSafFolderIfEmpty(context, rootTreeUri, subUri)
@@ -1157,7 +1217,7 @@ object SafLibrarySaver {
         folderDocUri: Uri,
     ): Boolean {
         return try {
-            val rootDocId = DocumentsContract.getTreeDocumentId(rootTreeUri)
+            val rootDocId = directoryDocumentId(rootTreeUri)
             val folderDocId = DocumentsContract.getDocumentId(folderDocUri)
             if (folderDocId == rootDocId) return false
             val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(rootTreeUri, folderDocId)
@@ -1403,10 +1463,15 @@ object SafLibrarySaver {
             }
             android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return false
-            val sample = (maxOf(bounds.outWidth, bounds.outHeight) / 256).coerceAtLeast(1)
+
+            // Use the same sampling/configuration policy as Manga Reader. A forced
+            // RGB_565 decoder can reject image types that the reader displays correctly.
+            var sample = 1
+            while (bounds.outWidth / sample > 256 || bounds.outHeight / sample > 256) {
+                sample *= 2
+            }
             val opts = android.graphics.BitmapFactory.Options().apply {
                 inSampleSize = sample
-                inPreferredConfig = android.graphics.Bitmap.Config.RGB_565
             }
             val bmp = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
                 ?: return false
@@ -1431,7 +1496,7 @@ object SafLibrarySaver {
         folderDocUri: Uri,
     ): Boolean = withContext(Dispatchers.IO) {
         try {
-            val rootDocId = DocumentsContract.getTreeDocumentId(rootTreeUri)
+            val rootDocId = directoryDocumentId(rootTreeUri)
             val folderDocId = DocumentsContract.getDocumentId(folderDocUri)
             if (folderDocId == rootDocId) return@withContext false
             DocumentsContract.deleteDocument(context.contentResolver, folderDocUri)
@@ -1595,7 +1660,7 @@ object SafLibrarySaver {
         if (!hasValidTreePermission(context, excluderTreeUriString)) return@withContext null
         try {
             val rootTreeUri = Uri.parse(excluderTreeUriString)
-            val rootDocId = DocumentsContract.getTreeDocumentId(rootTreeUri)
+            val rootDocId = directoryDocumentId(rootTreeUri)
             val rootDocUri = DocumentsContract.buildDocumentUriUsingTree(rootTreeUri, rootDocId)
             val cleanBase = MangaMetadataUtils.sanitizeFilename(baseName, fallback = "FailedItem")
             val ts = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US)

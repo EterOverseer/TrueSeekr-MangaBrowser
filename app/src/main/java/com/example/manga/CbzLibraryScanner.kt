@@ -170,7 +170,7 @@ object CbzLibraryScanner {
 
         for (treeUriString in validTreeUris) {
             val rootTreeUri = Uri.parse(treeUriString)
-            val rootDocId = DocumentsContract.getTreeDocumentId(rootTreeUri)
+            val rootDocId = SafLibrarySaver.directoryDocumentId(rootTreeUri)
             val rootChildren = queryChildren(context, rootTreeUri, rootDocId)
 
             for (child in rootChildren) {
@@ -563,28 +563,8 @@ object CbzLibraryScanner {
         )
     }
 
-    fun hasReadTreePermission(context: Context, uriString: String): Boolean {
-        if (uriString.isBlank()) return false
-        return try {
-            val treeUri = Uri.parse(uriString)
-            val persisted = context.contentResolver.persistedUriPermissions
-            val hasRead = persisted.any { it.uri == treeUri && it.isReadPermission }
-            if (!hasRead) return false
-            val docUri = DocumentsContract.buildDocumentUriUsingTree(
-                treeUri,
-                DocumentsContract.getTreeDocumentId(treeUri),
-            )
-            context.contentResolver.query(
-                docUri,
-                arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID),
-                null,
-                null,
-                null,
-            )?.use { it.moveToFirst() } ?: false
-        } catch (_: Exception) {
-            false
-        }
-    }
+    fun hasReadTreePermission(context: Context, uriString: String): Boolean =
+        SafLibrarySaver.hasReadTreePermission(context, uriString)
 
     private fun queryChildren(
         context: Context,

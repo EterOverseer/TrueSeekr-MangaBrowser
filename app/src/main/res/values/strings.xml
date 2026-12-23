@@ -584,6 +584,20 @@
     <string name="library_dir_system_cannot_remove">โฟลเดอร์ระบบ \"%1$s\" เป็นโฟลเดอร์หลักที่ได้รับการปกป้อง ไม่สามารถนำออกได้</string>
 
     <!-- First-Launch Permission & Directory Setup -->
+    <string name="setup_root_folder_title">เลือกโฟลเดอร์หลักครั้งเดียว</string>
+    <string name="setup_root_folder_desc">TrueSeekr จะตรวจหา MangaFolder, CBZ Converter Path, Excluder Manga และ 2seekr Workspace ในตำแหน่งนี้ หากมีอยู่แล้วจะใช้โฟลเดอร์เดิม หากไม่พบจะสร้างเฉพาะโฟลเดอร์ที่ขาด Workspace จะเก็บการตั้งค่าและข้อมูลแอปแบบ JSON เพื่อให้กู้คืนได้โดยไม่ต้องตั้งค่าใหม่</string>
+    <string name="setup_root_folder_button">เลือกโฟลเดอร์หลัก</string>
+    <string name="setup_root_folder_ready">ตรวจพบหรือสร้าง MangaFolder, CBZ Converter Path, Excluder Manga และ 2seekr Workspace เรียบร้อยแล้ว</string>
+    <string name="setup_root_folder_creation_failed">สร้างหรือเข้าถึงโฟลเดอร์ระบบไม่ครบ กรุณาตรวจสอบสิทธิ์ของโฟลเดอร์หลักแล้วลองอีกครั้ง</string>
+    <string name="workspace_settings_title">2seekr Workspace</string>
+    <string name="workspace_desc">เลือกโฟลเดอร์หลักเดียวกับที่วาง MangaFolder ระบบจะค้นหาหรือสร้างโฟลเดอร์ 2seekr ภายในนั้น เพื่อเก็บ Settings, History, Bookmarks, Tabs และข้อมูล Comic เป็น JSON พร้อมโฟลเดอร์ Cache หน้าปก</string>
+    <string name="workspace_not_configured">ยังไม่ได้เชื่อมต่อ Workspace</string>
+    <string name="workspace_location">Workspace: %1$s</string>
+    <string name="workspace_choose">เลือกโฟลเดอร์หลักของ Workspace</string>
+    <string name="workspace_change">เปลี่ยนโฟลเดอร์หลักของ Workspace</string>
+    <string name="workspace_created_notice">ไม่พบโฟลเดอร์ 2seekr ในโฟลเดอร์ที่เลือก ระบบสร้างโฟลเดอร์ 2seekr ให้แล้วเพื่อใช้เป็น Workspace สำหรับเก็บการตั้งค่าและข้อมูลแอป</string>
+    <string name="workspace_connected_notice">เชื่อมต่อ Workspace 2seekr แล้ว — บันทึกข้อมูลอัตโนมัติ</string>
+    <string name="setup_root_folder_ready_workspace_created">ตั้งค่าโฟลเดอร์หลักเรียบร้อยแล้ว — ไม่พบ 2seekr เดิม จึงสร้างโฟลเดอร์ 2seekr สำหรับเก็บ Workspace และข้อมูลแอปให้แล้ว</string>
     <string name="setup_title">ตั้งค่าโฟลเดอร์และสิทธิ์เริ่มต้น</string>
     <string name="setup_subtitle">กรุณาเลือกโฟลเดอร์หลักทั้ง 3 ตำแหน่งด้วย Storage Access Framework เพื่อใช้งานคลังมังงะ การแปลงไฟล์ และระบบกู้คืนอย่างปลอดภัย</string>
     <string name="setup_reconnect_subtitle">ตรวจพบว่าสิทธิ์เข้าถึงโฟลเดอร์บางส่วนขาดหายหรือถูกเพิกถอน กรุณาเชื่อมต่อโฟลเดอร์ที่จำเป็นใหม่ก่อนทำงานต่อ</string>
@@ -647,6 +661,10 @@
     <string name="refix_summary_toast">Re-Fix: สำเร็จ %1$d โฟลเดอร์, ล้มเหลว %2$d โฟลเดอร์</string>
     <string name="refix_excluder_source_label">ต้นทาง (FIXED): Excluder Manga — %1$s</string>
     <string name="refix_discover_count">พบโฟลเดอร์ระดับบนใน Excluder Manga จำนวน %1$d โฟลเดอร์ (1 โฟลเดอร์ = 1 .cbz)</string>
+    <string name="refix_archive_size_limit_title">ขนาด Archive สูงสุด</string>
+    <string name="refix_archive_size_limit_desc">กำหนดขนาดสูงสุดของ CBZ/ZIP แต่ละไฟล์ รวมถึง ZIP ที่ซ้อนอยู่ ส่วนขนาดข้อมูลที่แตกออกมา จำนวน Entry และ Compression Ratio ยังมีขีดจำกัดป้องกันเหมือนเดิม</string>
+    <string name="refix_archive_size_limit_mb">%1$d MB</string>
+    <string name="refix_archive_size_limit_1gb">1 GB</string>
     <string name="refix_folder_file_count">%1$d ไฟล์ภายในโฟลเดอร์</string>
     <string name="refix_folder_media_breakdown">ภาพ: %1$d • หน้า PDF: %2$d • อ่านไม่ได้: %3$d</string>
     <string name="refix_folder_source_deleted_badge">ลบโฟลเดอร์ต้นฉบับที่กู้คืนสำเร็จแล้ว</string>
@@ -798,11 +816,14 @@
     <string name="library_move_dialog_subtitle">เลือกโฟลเดอร์ซีรีส์ปลายทางสำหรับ %1$d ไฟล์ CBZ (อัปเดตเฉพาะ Series ใน ComicInfo.xml)</string>
     <string name="library_move_no_folders">ยังไม่มีโฟลเดอร์ซีรีส์ในรากที่เข้าถึงได้ กรุณาใช้ Create As Series หรือเชื่อมต่อโฟลเดอร์</string>
     <string name="library_cas_dialog_title">Create As Series (CAS)</string>
-    <string name="library_cas_dialog_subtitle">สร้างโฟลเดอร์ซีรีส์ใหม่และย้าย %1$d ไฟล์ CBZ เข้าไปพร้อมอัปเดต Series ใน ComicInfo.xml</string>
+    <string name="library_cas_dialog_subtitle">สร้างโฟลเดอร์ซีรีส์ใหม่และคัดลอก %1$d ไฟล์ CBZ เข้าไปพร้อมอัปเดต Series ใน ComicInfo.xml</string>
     <string name="library_cas_name_label">ชื่อซีรีส์ใหม่</string>
     <string name="library_cas_name_hint">เช่น One Piece</string>
     <string name="library_cas_root_label">เลือกโฟลเดอร์รากปลายทาง</string>
-    <string name="library_cas_confirm_create">สร้างและย้าย</string>
+    <string name="library_cas_confirm_create">สร้าง Series</string>
+    <string name="cas_preparing">กำลังตรวจสอบไฟล์และเตรียม CAS…</string>
+    <string name="cas_delete_source_after_title">Delete Source After CAS</string>
+    <string name="cas_delete_source_after_hint">ลบไฟล์ต้นฉบับหลังจากไฟล์ปลายทางผ่านการตรวจสอบแล้วเท่านั้น หากไม่เลือก ระบบจะเก็บต้นฉบับไว้</string>
     <string name="library_cas_merge_existing">ย้ายรวมเข้าโฟลเดอร์เดิม</string>
     <string name="library_conflict_title">พบชื่อไฟล์ซ้ำในปลายทาง</string>
     <string name="library_conflict_msg">ในซีรีส์ \"%1$s\" มีไฟล์ \"%2$s\" อยู่แล้ว กรุณาเลือกวิธีจัดการ</string>
@@ -834,6 +855,7 @@
     <string name="pc_action_hide">Hide floating capsule</string>
     <string name="pc_action_pause">Pause</string>
     <string name="pc_action_resume">Resume</string>
+    <string name="pc_action_continue">Continue</string>
     <string name="pc_action_cancel_job">Cancel Job</string>
     <string name="pc_action_keep_running">Keep Running</string>
     <string name="pc_action_view_logs">View Logs</string>

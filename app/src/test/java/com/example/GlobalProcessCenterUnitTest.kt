@@ -7,6 +7,7 @@ import com.example.data.backup.BrowserDataBackupCodec
 import com.example.data.backup.BackupParseResult
 import com.example.data.db.ProcessActivityLogEntity
 import com.example.data.db.ProcessJobEntity
+import com.example.data.db.ProcessWorkflowStepEntity
 import com.example.data.prefs.BrowserPreferences
 import com.example.data.prefs.BrowserSettingsState
 import com.example.process.GlobalProcessCenter
@@ -19,8 +20,14 @@ import com.example.process.ProcessLogFilter
 import com.example.process.ProcessLogSeverity
 import com.example.process.ProcessPersistenceStore
 import com.example.process.ProcessTimestampFormatter
+import com.example.process.ProcessWorkflowStepSpec
+import com.example.process.ProcessWorkflowStepStatus
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -29,11 +36,12 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.time.ZoneId
+import java.util.TimeZone
 
 private class InMemoryProcessStore : ProcessPersistenceStore {
     val jobs = linkedMapOf<String, ProcessJobEntity>()
     val logs = mutableListOf<ProcessActivityLogEntity>()
+    val workflowSteps = linkedMapOf<Pair<String, String>, ProcessWorkflowStepEntity>()
     private var nextLogId = 1L
 
     override suspend fun upsertJob(job: ProcessJobEntity) {
@@ -44,7 +52,7 @@ private class InMemoryProcessStore : ProcessPersistenceStore {
 
     override suspend fun getUnfinishedJobsOnce(): List<ProcessJobEntity> =
         jobs.values.filter {
-            it.status in setOf("QUEUED", "RUNNING", "PAUSE_REQUESTED", "PAUSED", "CANCEL_REQUESTED", "CANCELLING")
+            it.status in setOf("QUEUED", "RUNNING", "PAUSE_REQUESTED", "PAUSED", "WAITING_FOR_USER", "CANCEL_REQUESTED", "CANCELLING")
         }
 
     override suspend fun getAllJobsOnce(): List<ProcessJobEntity> =
@@ -81,7 +89,7 @@ private class InMemoryProcessStore : ProcessPersistenceStore {
         val protectedIds = jobs.values.filter {
             it.status in setOf(
                 "QUEUED", "RUNNING", "PAUSE_REQUESTED", "PAUSED",
-                "CANCEL_REQUESTED", "CANCELLING", "NEEDS_ATTENTION",
+                "CANCEL_REQUESTED", "CANCELLING", "WAITING_FOR_USER", "NEEDS_ATTENTION",
             )
         }.map { it.jobId }.toSet()
         val before = logs.size
@@ -93,12 +101,30 @@ private class InMemoryProcessStore : ProcessPersistenceStore {
         val protectedIds = jobs.values.filter {
             it.status in setOf(
                 "QUEUED", "RUNNING", "PAUSE_REQUESTED", "PAUSED",
-                "CANCEL_REQUESTED", "CANCELLING", "NEEDS_ATTENTION",
+                "CANCEL_REQUESTED", "CANCELLING", "WAITING_FOR_USER", "NEEDS_ATTENTION",
             )
         }.map { it.jobId }.toSet()
         val before = logs.size
         logs.removeAll { it.jobId !in protectedIds }
         return before - logs.size
+    }
+
+    override suspend fun upsertWorkflowStep(step: ProcessWorkflowStepEntity) {
+        workflowSteps[step.jobId to step.stepKey] = step
+    }
+
+    override suspend fun upsertWorkflowSteps(steps: List<ProcessWorkflowStepEntity>) {
+        steps.forEach { upsertWorkflowStep(it) }
+    }
+
+    override suspend fun getAllWorkflowStepsOnce(): List<ProcessWorkflowStepEntity> =
+        workflowSteps.values.sortedWith(compareBy<ProcessWorkflowStepEntity> { it.jobId }.thenBy { it.orderIndex })
+
+    override suspend fun getWorkflowStepsForJobOnce(jobId: String): List<ProcessWorkflowStepEntity> =
+        workflowSteps.values.filter { it.jobId == jobId }.sortedBy { it.orderIndex }
+
+    override suspend fun clearWorkflowStepsForJob(jobId: String) {
+        workflowSteps.keys.removeAll { it.first == jobId }
     }
 }
 
@@ -260,6 +286,164 @@ class GlobalProcessCenterUnitTest {
     }
 
     @Test
+    fun `workflow waits for user action without holding locks and resumes the same job`() = runBlocking {
+        val store = InMemoryProcessStore()
+        val center = newCenter(store, maxHeavy = 3)
+        val job = (center.submitJob(
+            JobSubmissionRequest(
+                type = ProcessJobType.RE_FIX,
+                displayName = "Re-Fix",
+                resourceKeys = setOf("content://excluder/tree"),
+                lockMode = com.example.process.JobLockMode.READ,
+            ),
+        ) as JobSubmissionResult.Accepted).job
+
+        center.defineWorkflow(
+            jobId = job.jobId,
+            steps = listOf(
+                ProcessWorkflowStepSpec("scan", "Scan"),
+                ProcessWorkflowStepSpec("select", "Review", requiresUserAction = true),
+                ProcessWorkflowStepSpec("repair", "Repair"),
+            ),
+        )
+        var continueInvoked = false
+        center.registerWorkflowContinueHandler(job.jobId) { continueInvoked = true }
+
+        assertTrue(
+            center.waitForUser(
+                jobId = job.jobId,
+                completedStepKey = "scan",
+                waitingStepKey = "select",
+                stageLabel = "Review recovered folders",
+                checkpointJson = """{"kind":"refix","folderCount":2}""",
+            ),
+        )
+        assertEquals(ProcessJobStatus.WAITING_FOR_USER, center.uiState.value.jobs.first().status)
+        assertTrue(center.uiState.value.runningJobs.any { it.jobId == job.jobId })
+        assertTrue(center.uiState.value.activeLocks.none { it.ownerJobId == job.jobId })
+        assertTrue(center.requestWorkflowContinue(job.jobId))
+        assertTrue(continueInvoked)
+
+        val independent = center.submitJob(
+            JobSubmissionRequest(
+                type = ProcessJobType.MOVE,
+                displayName = "Other work",
+                resourceKeys = setOf("content://excluder/tree"),
+            ),
+        )
+        assertTrue("Waiting-for-user jobs must release locks", independent is JobSubmissionResult.Accepted)
+        center.completeJob((independent as JobSubmissionResult.Accepted).job.jobId)
+
+        assertTrue(
+            center.resumeWorkflowStep(
+                jobId = job.jobId,
+                stepKey = "repair",
+                stageLabel = "Repairing CBZ",
+                resourceKeys = setOf("content://excluder/tree"),
+                supportsPause = true,
+                isDestructive = true,
+            ),
+        )
+        val resumed = center.uiState.value.jobs.first { it.jobId == job.jobId }
+        assertEquals(ProcessJobStatus.RUNNING, resumed.status)
+        assertTrue(resumed.supportsPause)
+        assertTrue(resumed.isDestructive)
+        assertEquals(
+            ProcessWorkflowStepStatus.COMPLETED,
+            center.uiState.value.workflowStepsByJobId[job.jobId]?.first { it.key == "select" }?.status,
+        )
+        assertEquals(
+            ProcessWorkflowStepStatus.CURRENT,
+            center.uiState.value.workflowStepsByJobId[job.jobId]?.first { it.key == "repair" }?.status,
+        )
+        assertTrue(center.uiState.value.activeLocks.any { it.ownerJobId == job.jobId })
+    }
+
+    @Test
+    fun `cancelled worker can finalize a re-formatted job into history`() = runBlocking {
+        val center = newCenter()
+        val job = (center.submitJob(
+            JobSubmissionRequest(
+                type = ProcessJobType.RE_FORMATTED,
+                displayName = "CBZ Re-Formatted",
+                totalItems = 12,
+                isDestructive = true,
+            ),
+        ) as JobSubmissionResult.Accepted).job
+        center.defineWorkflow(
+            jobId = job.jobId,
+            steps = listOf(
+                ProcessWorkflowStepSpec("scan", "Scan CBZ files"),
+                ProcessWorkflowStepSpec("select", "Review planned changes", requiresUserAction = true),
+                ProcessWorkflowStepSpec("reformat", "Reformat and move CBZ files"),
+                ProcessWorkflowStepSpec("report", "Re-Formatted report"),
+            ),
+        )
+
+        val cancelledWorker = launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                awaitCancellation()
+            } catch (_: kotlinx.coroutines.CancellationException) {
+                center.completeCancelledJobSafely(
+                    jobId = job.jobId,
+                    skippedWorkflowSteps = mapOf(
+                        "scan" to "Scan cancelled",
+                        "select" to "Cancelled before review",
+                        "reformat" to "Cancelled before reformat",
+                        "report" to "No report generated",
+                    ),
+                    summaryMessage = "Re-Formatted scan cancelled",
+                )
+            }
+        }
+        cancelledWorker.cancelAndJoin()
+
+        val cancelled = center.uiState.value.jobs.first { it.jobId == job.jobId }
+        assertEquals(ProcessJobStatus.CANCELLED, cancelled.status)
+        assertFalse(center.uiState.value.activeJobs.any { it.jobId == job.jobId })
+        assertTrue(center.uiState.value.historyJobs.any { it.jobId == job.jobId })
+    }
+
+    @Test
+    fun `waiting workflow checkpoint and stepper survive process restart`() = runBlocking {
+        val store = InMemoryProcessStore()
+        val firstCenter = newCenter(store)
+        val job = (firstCenter.submitJob(
+            JobSubmissionRequest(
+                type = ProcessJobType.RE_FIX,
+                displayName = "Re-Fix",
+                resourceKeys = setOf("content://excluder/tree"),
+            ),
+        ) as JobSubmissionResult.Accepted).job
+        firstCenter.defineWorkflow(
+            job.jobId,
+            listOf(
+                ProcessWorkflowStepSpec("scan", "Scan"),
+                ProcessWorkflowStepSpec("select", "Review", requiresUserAction = true),
+                ProcessWorkflowStepSpec("repair", "Repair"),
+            ),
+        )
+        firstCenter.waitForUser(
+            jobId = job.jobId,
+            completedStepKey = "scan",
+            waitingStepKey = "select",
+            stageLabel = "Review recovered folders",
+            checkpointJson = """{"kind":"refix","folders":[{"id":"one"}]}""",
+        )
+
+        val restartedCenter = newCenter(store)
+        restartedCenter.initializeAndRecoverOnStartup()
+        val recoveredJob = restartedCenter.uiState.value.jobs.first { it.jobId == job.jobId }
+        assertEquals(ProcessJobStatus.WAITING_FOR_USER, recoveredJob.status)
+        assertTrue(recoveredJob.checkpointJson.contains("\"kind\":\"refix\""))
+        val steps = restartedCenter.uiState.value.workflowStepsByJobId[job.jobId].orEmpty()
+        assertEquals(3, steps.size)
+        assertEquals(ProcessWorkflowStepStatus.COMPLETED, steps.first().status)
+        assertEquals(ProcessWorkflowStepStatus.WAITING_FOR_USER, steps[1].status)
+        assertEquals(ProcessWorkflowStepStatus.PENDING, steps[2].status)
+    }
+
+    @Test
     fun `log sanitizer redacts secrets tokens cookies passwords`() {
         val raw = "token=abc123 password=mySecretValue cookie=SID=xyz api_key=AIza12345 Authorization: Bearer eyJhbGciOiJIUzI1NiJ9"
         val clean = LogSanitizer.sanitize(raw)
@@ -273,7 +457,7 @@ class GlobalProcessCenterUnitTest {
     @Test
     fun `timestamp formatter converts UTC epoch to local display string`() {
         val utcMs = 1_766_151_912_000L // 2025-12-19 13:45:12 UTC
-        val bkk = ProcessTimestampFormatter.formatLocalFull(utcMs, ZoneId.of("Asia/Bangkok"))
+        val bkk = ProcessTimestampFormatter.formatLocalFull(utcMs, TimeZone.getTimeZone("Asia/Bangkok"))
         assertEquals("19 Dec 2025, 20:45:12", bkk)
         assertEquals("1m 05s", ProcessTimestampFormatter.formatDuration(65_000L))
     }

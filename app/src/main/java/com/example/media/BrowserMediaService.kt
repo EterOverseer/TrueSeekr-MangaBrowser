@@ -7,11 +7,13 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import com.example.MainActivity
 import com.example.R
 
@@ -22,11 +24,17 @@ import com.example.R
 class BrowserMediaService : Service() {
 
     private var mediaSession: MediaSession? = null
+    private var playbackWakeLock: PowerManager.WakeLock? = null
 
     override fun onCreate() {
         super.onCreate()
         ensureChannel()
         mediaSession = MediaSession(this, "TrueSeekrMediaSession").apply {
+            // Publish transport controls to Android System UI, lock screen, and Bluetooth devices.
+            setFlags(
+                MediaSession.FLAG_HANDLES_MEDIA_BUTTONS or
+                    MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS,
+            )
             setCallback(object : MediaSession.Callback() {
                 override fun onPlay() {
                     BrowserMediaController.getInstance(this@BrowserMediaService).play()
@@ -71,24 +79,56 @@ class BrowserMediaService : Service() {
 
         val state = controller.state.value
         if (!state.isActive) {
+            releasePlaybackWakeLock()
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
         }
 
+        syncPlaybackWakeLock(keepAwake = state.isPlaying)
         updateSession(state)
         val notification = buildNotification(state)
-        startForeground(NOTIFICATION_ID, notification)
-        return START_NOT_STICKY
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(
+                NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
+            )
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
+        return START_STICKY
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        releasePlaybackWakeLock()
         mediaSession?.isActive = false
         mediaSession?.release()
         mediaSession = null
         super.onDestroy()
+    }
+
+    /** WebView HTML5 playback is not backed by Media3, so hold CPU awake only while audio is playing. */
+    private fun syncPlaybackWakeLock(keepAwake: Boolean) {
+        if (keepAwake) {
+            val manager = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+            val lock = playbackWakeLock ?: manager.newWakeLock(
+                PowerManager.PARTIAL_WAKE_LOCK,
+                "$packageName:BrowserMediaPlayback",
+            ).apply {
+                setReferenceCounted(false)
+            }.also { playbackWakeLock = it }
+            if (!lock.isHeld) runCatching { lock.acquire() }
+        } else {
+            releasePlaybackWakeLock()
+        }
+    }
+
+    private fun releasePlaybackWakeLock() {
+        val lock = playbackWakeLock ?: return
+        if (lock.isHeld) runCatching { lock.release() }
     }
 
     private fun updateSession(state: BrowserMediaUiState) {
@@ -104,8 +144,8 @@ class BrowserMediaService : Service() {
             PlaybackState.ACTION_PAUSE or
             PlaybackState.ACTION_PLAY_PAUSE or
             PlaybackState.ACTION_STOP or
-            (if (state.canSkipPrevious) PlaybackState.ACTION_SKIP_TO_PREVIOUS else 0L) or
-            (if (state.canSkipNext) PlaybackState.ACTION_SKIP_TO_NEXT else 0L) or
+            PlaybackState.ACTION_SKIP_TO_PREVIOUS or
+            PlaybackState.ACTION_SKIP_TO_NEXT or
             (if (state.supportsSeek) PlaybackState.ACTION_SEEK_TO else 0L)
 
         val pbState = when (state.status) {
@@ -135,8 +175,9 @@ class BrowserMediaService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        val togglePending = servicePendingIntent(ACTION_TOGGLE, 1)
-        val stopPending = servicePendingIntent(ACTION_STOP, 2)
+        val previousPending = servicePendingIntent(ACTION_PREV, 1)
+        val togglePending = servicePendingIntent(ACTION_TOGGLE, 2)
+        val nextPending = servicePendingIntent(ACTION_NEXT, 3)
 
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(this, CHANNEL_ID)
@@ -146,6 +187,8 @@ class BrowserMediaService : Service() {
         }
 
         builder
+            .setCategory(Notification.CATEGORY_TRANSPORT)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setSmallIcon(R.drawable.trueseekr)
             .setContentTitle(state.title.ifBlank { getString(R.string.media_player_title) })
             .setContentText(state.sourceHost.ifBlank { getString(R.string.app_name) })
@@ -154,24 +197,30 @@ class BrowserMediaService : Service() {
             .setOnlyAlertOnce(true)
             .addAction(
                 Notification.Action.Builder(
-                    null,
+                    android.R.drawable.ic_media_previous,
+                    getString(R.string.media_player_prev),
+                    previousPending,
+                ).build(),
+            )
+            .addAction(
+                Notification.Action.Builder(
+                    if (state.isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
                     getString(if (state.isPlaying) R.string.media_player_pause else R.string.media_player_play),
                     togglePending,
                 ).build(),
             )
             .addAction(
                 Notification.Action.Builder(
-                    null,
-                    getString(R.string.media_player_stop),
-                    stopPending,
+                    android.R.drawable.ic_media_next,
+                    getString(R.string.media_player_next),
+                    nextPending,
                 ).build(),
             )
-
         mediaSession?.sessionToken?.let { token ->
             builder.setStyle(
                 Notification.MediaStyle()
                     .setMediaSession(token)
-                    .setShowActionsInCompactView(0, 1),
+                    .setShowActionsInCompactView(0, 1, 2),
             )
         }
         return builder.build()

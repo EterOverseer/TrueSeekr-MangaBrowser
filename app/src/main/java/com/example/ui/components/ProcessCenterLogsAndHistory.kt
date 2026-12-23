@@ -400,7 +400,6 @@ private fun TerminalLogRow(
 internal fun ProcessHistoryTabContent(
     state: ProcessCenterUiState,
     compactRows: Boolean,
-    onOpenLogsForJob: (String) -> Unit,
     onSelectHistoryDetail: (String) -> Unit,
     onClearHistory: () -> Unit,
 ) {
@@ -463,7 +462,6 @@ internal fun ProcessHistoryTabContent(
                     HistoryJobCard(
                         job = job,
                         compact = compactRows,
-                        onOpenLogs = { onOpenLogsForJob(job.jobId) },
                         onOpenReport = { onSelectHistoryDetail(job.jobId) },
                     )
                 }
@@ -503,7 +501,6 @@ internal fun ProcessHistoryTabContent(
 private fun HistoryJobCard(
     job: ProcessJobRecord,
     compact: Boolean,
-    onOpenLogs: () -> Unit,
     onOpenReport: () -> Unit,
 ) {
     val statusColor = jobStatusColor(job.status)
@@ -579,16 +576,6 @@ private fun HistoryJobCard(
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     IconButton(
-                        onClick = onOpenLogs,
-                        modifier = Modifier.testTag("pc_history_logs_${job.jobId}"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Terminal,
-                            contentDescription = stringResource(R.string.pc_action_view_logs),
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                    IconButton(
                         onClick = onOpenReport,
                         modifier = Modifier.testTag("pc_history_report_${job.jobId}"),
                     ) {
@@ -659,7 +646,6 @@ internal fun ProcessLogDetailDialog(
 @Composable
 internal fun ProcessJobReportDialog(
     job: ProcessJobRecord,
-    onViewLogs: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     AlertDialog(
@@ -693,17 +679,6 @@ internal fun ProcessJobReportDialog(
             }
         },
         confirmButton = {
-            OutlinedButton(onClick = onViewLogs) {
-                Icon(
-                    imageVector = Icons.Rounded.Terminal,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(stringResource(R.string.pc_action_view_logs))
-            }
-        },
-        dismissButton = {
             TextButton(onClick = onDismiss) {
                 Text(stringResource(R.string.action_close))
             }
@@ -752,6 +727,7 @@ internal fun jobStatusColor(status: ProcessJobStatus): Color = when (status) {
     ProcessJobStatus.PAUSED,
     ProcessJobStatus.CANCELLED,
     ProcessJobStatus.WAITING_FOR_RESOURCE,
+    ProcessJobStatus.WAITING_FOR_USER,
     ProcessJobStatus.INTERRUPTED,
     -> Color(0xFFFFCA61)
     ProcessJobStatus.FAILED,

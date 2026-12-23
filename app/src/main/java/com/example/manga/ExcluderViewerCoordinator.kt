@@ -262,7 +262,7 @@ class ExcluderViewerCoordinator(
             val rootTreeUri = Uri.parse(excluderUri)
             val rootDocUri = DocumentsContract.buildDocumentUriUsingTree(
                 rootTreeUri,
-                DocumentsContract.getTreeDocumentId(rootTreeUri),
+                SafLibrarySaver.directoryDocumentId(rootTreeUri),
             )
             val rootCrumb = ExcluderBreadcrumb(rootDocUri, displayName)
             _state.update {

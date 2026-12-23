@@ -102,6 +102,80 @@ class AdMediaWidgetDuplicateUnitTest {
     }
 
     @Test
+    fun backgroundMediaSessionRemainsPlayingAfterTemporaryWebViewProbeMiss() {
+        val ctrl = BrowserMediaController(context = null)
+        ctrl.onMediaDetected(
+            tabId = 42L,
+            title = "Example track",
+            sourceUrl = "https://media.example/watch",
+            sourceHost = "media.example",
+            isVideo = true,
+            isPlaying = true,
+            positionMs = 12_000L,
+            durationMs = 90_000L,
+        )
+
+        ctrl.onHostActivityLeaving()
+        ctrl.onMediaUnavailable(42L)
+
+        assertEquals(com.example.media.MediaPlaybackStatus.PLAYING, ctrl.state.value.status)
+        assertEquals(42L, ctrl.state.value.sourceTabId)
+        assertEquals("Example track", ctrl.state.value.title)
+        assertTrue(ctrl.state.value.isActive)
+        assertTrue(ctrl.state.value.isPlaying)
+
+        // Once the Activity returns, normal missing-source handling can end a stale session.
+        ctrl.onHostActivityReturned()
+        ctrl.onMediaUnavailable(42L)
+        assertEquals(com.example.media.MediaPlaybackStatus.ENDED, ctrl.state.value.status)
+        assertEquals(null, ctrl.state.value.sourceTabId)
+    }
+
+    @Test
+    fun backgroundPlaybackIgnoresTemporaryPausedProbeUntilHostReturns() {
+        val ctrl = BrowserMediaController(context = null)
+        ctrl.onMediaDetected(
+            tabId = 77L,
+            title = "Background music",
+            sourceUrl = "https://music.example/player",
+            sourceHost = "music.example",
+            isVideo = false,
+            isPlaying = true,
+            positionMs = 8_000L,
+            durationMs = 120_000L,
+        )
+
+        ctrl.onHostActivityLeaving()
+        ctrl.onMediaDetected(
+            tabId = 77L,
+            title = "Background music",
+            sourceUrl = "https://music.example/player",
+            sourceHost = "music.example",
+            isVideo = false,
+            isPlaying = false,
+            positionMs = 8_000L,
+            durationMs = 120_000L,
+        )
+
+        assertEquals(com.example.media.MediaPlaybackStatus.PLAYING, ctrl.state.value.status)
+        assertTrue(ctrl.state.value.isPlaying)
+        assertEquals(77L, ctrl.state.value.sourceTabId)
+
+        ctrl.onHostActivityReturned()
+        ctrl.onMediaDetected(
+            tabId = 77L,
+            title = "Background music",
+            sourceUrl = "https://music.example/player",
+            sourceHost = "music.example",
+            isVideo = false,
+            isPlaying = false,
+            positionMs = 8_000L,
+            durationMs = 120_000L,
+        )
+        assertEquals(com.example.media.MediaPlaybackStatus.PAUSED, ctrl.state.value.status)
+    }
+
+    @Test
     fun customLayoutKeepsMediaPlayerDisabledByDefaultAndDecouplesDisplayMode() {
         val defaultConfig = BrowserCustomLayoutConfig.decode(null)
         assertFalse(defaultConfig.bottomBarIds.contains(BrowserActionId.MEDIA_PLAYER.id))

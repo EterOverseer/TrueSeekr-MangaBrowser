@@ -328,12 +328,7 @@ fun DuplicateScannerDialog(
                 )
                 Tab(
                     selected = state.activeTab == DuplicateManagerTab.COMPARE_WITH_LIBRARY,
-                    onClick = {
-                        onSelectTab(DuplicateManagerTab.COMPARE_WITH_LIBRARY)
-                        if (!compareState.isScanning && compareState.results.isEmpty()) {
-                            onCompareStartOrRescan()
-                        }
-                    },
+                    onClick = { onSelectTab(DuplicateManagerTab.COMPARE_WITH_LIBRARY) },
                     text = { Text("Compare & Delete") },
                     modifier = Modifier.testTag("dup_manager_tab_compare"),
                 )
@@ -536,13 +531,24 @@ fun DuplicateScannerDialog(
                 }
 
                 state.filteredGroups.isEmpty() -> {
+                    val awaitingActivation = state.scannedCount == 0 &&
+                        state.totalToScan == 0 && state.currentStage.isBlank() &&
+                        state.errorMessage == null
                     Box(
                         modifier = Modifier.weight(1f).fillMaxWidth().padding(24.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
                             Text(
-                                text = "No matching duplicate groups found.",
+                                text = if (awaitingActivation) {
+                                    "Duplicate scan is inactive. Activate it when you are ready."
+                                } else {
+                                    "No matching duplicate groups found."
+                                },
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -552,6 +558,13 @@ fun DuplicateScannerDialog(
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
+                            }
+                            Button(
+                                onClick = onRescan,
+                                enabled = !state.isScanning && !state.isDeleting,
+                                modifier = Modifier.testTag("dup_manager_activate_button"),
+                            ) {
+                                Text(if (awaitingActivation) "Activate Duplicate Scan" else "Scan Again")
                             }
                         }
                     }

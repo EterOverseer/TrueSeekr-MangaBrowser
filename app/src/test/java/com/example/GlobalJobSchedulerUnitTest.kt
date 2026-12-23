@@ -81,6 +81,11 @@ class GlobalJobSchedulerUnitTest {
         assertTrue(JobStateMachine.canTransition(ProcessJobStatus.RUNNING, ProcessJobStatus.COMPLETED))
         assertFalse(JobStateMachine.canTransition(ProcessJobStatus.COMPLETED, ProcessJobStatus.RUNNING))
         assertTrue(JobStateMachine.canTransition(ProcessJobStatus.FAILED, ProcessJobStatus.QUEUED))
+        assertTrue(JobStateMachine.canTransition(ProcessJobStatus.RUNNING, ProcessJobStatus.WAITING_FOR_USER))
+        assertTrue(JobStateMachine.canTransition(ProcessJobStatus.WAITING_FOR_USER, ProcessJobStatus.RUNNING))
+        assertTrue(JobStateMachine.canTransition(ProcessJobStatus.WAITING_FOR_USER, ProcessJobStatus.CANCELLED))
+        assertFalse(JobStateMachine.canTransition(ProcessJobStatus.PENDING, ProcessJobStatus.WAITING_FOR_USER))
+        assertTrue(ProcessJobStatus.WAITING_FOR_USER.isActive)
     }
 
     @Test

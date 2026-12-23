@@ -166,6 +166,26 @@ data class ProcessJobEntity(
 )
 
 @Entity(
+    tableName = "process_workflow_steps",
+    primaryKeys = ["jobId", "stepKey"],
+    indices = [
+        Index(value = ["jobId"]),
+        Index(value = ["jobId", "orderIndex"]),
+    ],
+)
+data class ProcessWorkflowStepEntity(
+    val jobId: String,
+    val stepKey: String,
+    val orderIndex: Int,
+    val title: String,
+    val description: String = "",
+    val status: String,
+    val requiresUserAction: Boolean = false,
+    val updatedAtUtcMs: Long,
+    val checkpointJson: String = "",
+)
+
+@Entity(
     tableName = "process_activity_logs",
     indices = [
         Index(value = ["jobId"]),

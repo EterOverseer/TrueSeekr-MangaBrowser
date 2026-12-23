@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import java.util.Locale
+import kotlin.math.abs
 
 enum class MediaPlaybackStatus {
     IDLE,
@@ -85,16 +86,27 @@ class BrowserMediaController(
     private val audioManager = appContext?.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     private var focusRequest: AudioFocusRequest? = null
     private var webViewProvider: ((Long) -> WebView?)? = null
+    @Volatile
+    private var backgroundPlaybackRequested = false
 
     private val _state = MutableStateFlow(BrowserMediaUiState())
     val state: StateFlow<BrowserMediaUiState> = _state.asStateFlow()
 
     private val focusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
         when (focusChange) {
-            AudioManager.AUDIOFOCUS_LOSS,
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
-            -> if (_state.value.isPlaying) {
+            AudioManager.AUDIOFOCUS_LOSS -> if (_state.value.isPlaying) {
                 pause()
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                val current = _state.value
+                // Some Android builds deliver a transient focus change while the launcher is
+                // taking over. Do not translate that lifecycle transition into a WebView pause
+                // when the user explicitly enabled background playback.
+                if (current.isPlaying &&
+                    !(backgroundPlaybackRequested && current.backgroundPlaybackEnabled)
+                ) {
+                    pause()
+                }
             }
             AudioManager.AUDIOFOCUS_GAIN -> {
                 // Intentionally do not auto-resume without user action unless needed
@@ -114,6 +126,21 @@ class BrowserMediaController(
         _state.update { it.copy(isExpandedSheetOpen = false) }
     }
 
+    /** Called while the Activity is still visible, immediately before the user leaves the app. */
+    fun onHostActivityLeaving() {
+        val current = _state.value
+        if (current.isPlaying && current.backgroundPlaybackEnabled) {
+            backgroundPlaybackRequested = true
+            requestAudioFocus()
+            syncService()
+        }
+    }
+
+    /** Clears the background guard only after the browser Activity is visible again. */
+    fun onHostActivityReturned() {
+        backgroundPlaybackRequested = false
+    }
+
     fun applyPreferences(
         autoDetect: Boolean,
         backgroundPlayback: Boolean,
@@ -126,6 +153,7 @@ class BrowserMediaController(
                 showMiniControls = showMiniControls,
             )
         }
+        syncService()
     }
 
     fun onMediaDetected(
@@ -140,9 +168,25 @@ class BrowserMediaController(
         isDrmOrLimited: Boolean = false,
     ) {
         if (!_state.value.autoDetectEnabled) return
+        val previous = _state.value
+        // Preserve a playing source when another tab only exposes a paused preview.
+        if (previous.isPlaying && previous.sourceTabId != null && previous.sourceTabId != tabId && !isPlaying) return
+        if (isPlaying && previous.isPlaying && previous.sourceTabId != null && previous.sourceTabId != tabId) {
+            evalOnTab(previous.sourceTabId, mediaElementCommand("m.pause();"))
+        }
         val cleanTitle = title.trim().ifBlank { sourceHost.ifBlank { "Media" } }
-        val newStatus = if (isPlaying) MediaPlaybackStatus.PLAYING else MediaPlaybackStatus.PAUSED
-        if (isPlaying) requestAudioFocus()
+        val preserveBackgroundPlayback = backgroundPlaybackRequested &&
+            previous.backgroundPlaybackEnabled &&
+            previous.isPlaying &&
+            previous.sourceTabId == tabId &&
+            previous.sourceUrl == sourceUrl &&
+            !isPlaying
+        val newStatus = if (isPlaying || preserveBackgroundPlayback) {
+            MediaPlaybackStatus.PLAYING
+        } else {
+            MediaPlaybackStatus.PAUSED
+        }
+        if (isPlaying && (!previous.isPlaying || previous.sourceTabId != tabId)) requestAudioFocus()
 
         _state.update { cur ->
             val itemId = "$tabId|$sourceUrl"
@@ -170,19 +214,63 @@ class BrowserMediaController(
             }
             val queueIdx = updatedQueue.indexOfFirst { it.id == itemId }
             cur.copy(
-                status = newStatus,
+                status = if (
+                    preserveBackgroundPlayback &&
+                    cur.sourceTabId == tabId &&
+                    cur.sourceUrl == sourceUrl
+                ) MediaPlaybackStatus.PLAYING else newStatus,
                 title = cleanTitle,
                 sourceHost = sourceHost,
                 sourceUrl = sourceUrl,
                 sourceTabId = tabId,
                 isVideo = isVideo,
-                positionMs = positionMs.coerceAtLeast(0L),
+                // Hidden-page probes can briefly report an old/zero position as well as paused.
+                positionMs = if (preserveBackgroundPlayback) {
+                    maxOf(cur.positionMs, positionMs.coerceAtLeast(0L))
+                } else {
+                    positionMs.coerceAtLeast(0L)
+                },
                 durationMs = durationMs.coerceAtLeast(0L),
                 supportsSeek = durationMs > 0L && !isDrmOrLimited,
                 isDrmOrLimited = isDrmOrLimited,
                 errorMessage = "",
                 queue = updatedQueue,
                 currentQueueIndex = queueIdx,
+            )
+        }
+        if (previous.status != _state.value.status ||
+            previous.sourceTabId != _state.value.sourceTabId ||
+            previous.title != _state.value.title ||
+            abs(previous.positionMs - _state.value.positionMs) >= 4_000L ||
+            previous.durationMs != _state.value.durationMs
+        ) syncService()
+    }
+
+    /** Stops advertising playback only when a missing media element is confirmed in the foreground. */
+    fun onMediaUnavailable(tabId: Long) {
+        val current = _state.value
+        if (current.sourceTabId != tabId || !current.isActive) return
+
+        // WebView/YouTube can temporarily stop exposing its media element as Android backgrounds
+        // the Activity. Keep the source and MediaSession so the lock-screen Resume action remains
+        // available; a later user-initiated play can still target the retained WebView.
+        if (backgroundPlaybackRequested && current.backgroundPlaybackEnabled) {
+            // A backgrounded WebView can temporarily stop answering DOM probes while its HTML5
+            // media pipeline continues playing. Do not publish PAUSED or release audio focus here:
+            // the foreground media service must retain PLAYING state and its playback wake lock
+            // until the Activity returns and a real foreground probe can confirm playback state.
+            syncService()
+            return
+        }
+
+        abandonAudioFocus()
+        _state.update {
+            it.copy(
+                status = MediaPlaybackStatus.ENDED,
+                sourceTabId = null,
+                positionMs = 0L,
+                durationMs = 0L,
+                supportsSeek = false,
             )
         }
         syncService()
@@ -192,7 +280,7 @@ class BrowserMediaController(
         val cur = _state.value
         val tabId = cur.sourceTabId ?: return
         requestAudioFocus()
-        evalOnTab(tabId, "(function(){var m=document.querySelector('video,audio');if(m){m.play().catch(function(){});}})();")
+        evalOnTab(tabId, mediaElementCommand("m.play().catch(function(){});"))
         _state.update { it.copy(status = MediaPlaybackStatus.PLAYING, errorMessage = "") }
         syncService()
     }
@@ -201,7 +289,7 @@ class BrowserMediaController(
         val cur = _state.value
         val tabId = cur.sourceTabId
         if (tabId != null) {
-            evalOnTab(tabId, "(function(){var m=document.querySelector('video,audio');if(m){m.pause();}})();")
+            evalOnTab(tabId, mediaElementCommand("m.pause();"))
         }
         _state.update {
             if (it.status == MediaPlaybackStatus.PLAYING || it.status == MediaPlaybackStatus.LOADING) {
@@ -223,7 +311,7 @@ class BrowserMediaController(
         val tabId = cur.sourceTabId
         if (tabId != null && cur.supportsSeek) {
             val sec = clamped / 1000.0
-            evalOnTab(tabId, "(function(){var m=document.querySelector('video,audio');if(m&&isFinite(m.duration)){m.currentTime=$sec;}})();")
+            evalOnTab(tabId, mediaElementCommand("if(isFinite(m.duration)){m.currentTime=$sec;}"))
         }
         _state.update { it.copy(positionMs = clamped) }
         syncService()
@@ -233,7 +321,7 @@ class BrowserMediaController(
         val clamped = speed.coerceIn(0.5f, 2.0f)
         val tabId = _state.value.sourceTabId
         if (tabId != null) {
-            evalOnTab(tabId, "(function(){var m=document.querySelector('video,audio');if(m){m.playbackRate=$clamped;}})();")
+            evalOnTab(tabId, mediaElementCommand("m.playbackRate=$clamped;"))
         }
         _state.update { it.copy(playbackSpeed = clamped) }
     }
@@ -283,9 +371,10 @@ class BrowserMediaController(
     }
 
     fun stop() {
+        backgroundPlaybackRequested = false
         val tabId = _state.value.sourceTabId
         if (tabId != null) {
-            evalOnTab(tabId, "(function(){var m=document.querySelector('video,audio');if(m){m.pause();}})();")
+            evalOnTab(tabId, mediaElementCommand("m.pause();"))
         }
         abandonAudioFocus()
         _state.update {
@@ -303,6 +392,15 @@ class BrowserMediaController(
         }
         syncService()
     }
+
+    private fun mediaElementCommand(command: String): String = """
+        (function(){
+            var list=Array.prototype.slice.call(document.querySelectorAll('video,audio'));
+            var m=list.find(function(x){return !x.paused&&!x.ended;})||
+                  list.find(function(x){return x.readyState>0&&!!(x.currentSrc||x.src);})||list[0];
+            if(m){try{$command}catch(e){}}
+        })();
+    """.trimIndent()
 
     private fun evalOnTab(tabId: Long, script: String) {
         val view = webViewProvider?.invoke(tabId) ?: return
@@ -399,19 +497,38 @@ class BrowserMediaController(
          */
         fun buildProbeScript(): String = """
             (function(){
-                var el = document.querySelector('video, audio');
+                var list=Array.prototype.slice.call(document.querySelectorAll('video,audio'));
+                if(!list.length) return JSON.stringify({found:false});
+                var playing=list.filter(function(x){return !x.paused&&!x.ended;});
+                var ready=list.filter(function(x){return x.readyState>0||!!(x.currentSrc||x.src);});
+                // Prefer audible active video first (including MSE/blob-backed YouTube video),
+                // then other active media, then a ready video/audio element.
+                var el=playing.find(function(x){return x.tagName.toLowerCase()==='video'&&!x.muted;})||
+                       playing.find(function(x){return !x.muted;})||
+                       playing[0]||
+                       ready.find(function(x){return x.tagName.toLowerCase()==='video';})||
+                       ready[0]||list[0];
                 if(!el) return JSON.stringify({found:false});
-                var drm = !!(el.mediaKeys);
-                var dur = isFinite(el.duration) ? Math.round(el.duration * 1000) : 0;
-                var pos = isFinite(el.currentTime) ? Math.round(el.currentTime * 1000) : 0;
+                var dur=isFinite(el.duration)?Math.round(el.duration*1000):0;
+                var pos=isFinite(el.currentTime)?Math.round(el.currentTime*1000):0;
+                var sessionTitle='';
+                try {
+                    sessionTitle=navigator.mediaSession&&navigator.mediaSession.metadata
+                        ?(navigator.mediaSession.metadata.title||''):'';
+                } catch(e) {}
                 return JSON.stringify({
-                    found: true,
-                    isVideo: el.tagName.toLowerCase() === 'video',
-                    playing: !el.paused && !el.ended,
-                    title: document.title || '',
-                    posMs: pos,
-                    durMs: dur,
-                    drm: drm
+                    found:true,
+                    isVideo:el.tagName.toLowerCase()==='video',
+                    playing:!el.paused&&!el.ended,
+                    title:sessionTitle||document.title||'',
+                    posMs:pos,
+                    durMs:dur,
+                    readyState:el.readyState||0,
+                    networkState:el.networkState||0,
+                    currentSrc:el.currentSrc||el.src||'',
+                    muted:!!el.muted,
+                    drm:!!el.mediaKeys,
+                    mediaCount:list.length
                 });
             })();
         """.trimIndent()

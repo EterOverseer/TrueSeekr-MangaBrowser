@@ -347,10 +347,13 @@ fun CompareAndDeleteScreen(
             // List
             val listItems = state.filteredResults
             if (listItems.isEmpty() && !state.isScanning) {
+                val awaitingActivation = state.scanTotal == 0 && state.scanCompleted == 0 &&
+                    state.results.isEmpty() && state.scanStatusText.isBlank() && state.errorMessage == null
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .fillMaxWidth(),
+                        .fillMaxWidth()
+                        .padding(24.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Column(
@@ -364,10 +367,21 @@ fun CompareAndDeleteScreen(
                             modifier = Modifier.size(44.dp),
                         )
                         Text(
-                            text = stringResource(R.string.compare_empty_filter),
+                            text = if (awaitingActivation) {
+                                "Compare & Delete is inactive. Activate it to compare MangaFolder with CBZ Converter Path."
+                            } else {
+                                stringResource(R.string.compare_empty_filter)
+                            },
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        Button(
+                            onClick = onRescan,
+                            enabled = !state.isDeleting && !state.isScanning,
+                            modifier = Modifier.testTag("compare_activate_button"),
+                        ) {
+                            Text(if (awaitingActivation) "Activate Compare & Delete" else "Scan Again")
+                        }
                     }
                 }
             } else {

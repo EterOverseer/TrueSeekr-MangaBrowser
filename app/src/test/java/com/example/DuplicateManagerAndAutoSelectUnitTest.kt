@@ -182,6 +182,42 @@ class DuplicateManagerAndAutoSelectUnitTest {
     }
 
     @Test
+    fun `CAS pre-check does not treat a selected source file as its own destination duplicate`() {
+        val selected = entry("selected", "Chapter_001.cbz", sha = "SAME_SOURCE")
+        val hits = CbzDuplicateEngine.checkCasSelectionDuplicates(
+            selectedNames = listOf(selected.displayName),
+            existingConverterNames = listOf(selected.displayName),
+            selectedEntries = listOf(selected),
+            existingEntries = listOf(selected),
+        )
+        assertTrue(hits.isEmpty())
+    }
+
+    @Test
+    fun `CAS pre-check still detects another matching file beside the selected source`() {
+        val selected = entry("selected", "Chapter_001.cbz", sha = "SOURCE_HASH")
+        val other = entry(
+            "other",
+            "Chapter_001.cbz",
+            relPath = "OtherSeries/Chapter_001.cbz",
+            sha = "SOURCE_HASH",
+        )
+        val hits = CbzDuplicateEngine.checkCasSelectionDuplicates(
+            selectedNames = listOf(selected.displayName),
+            existingConverterNames = listOf(selected.displayName, other.displayName),
+            selectedEntries = listOf(selected),
+            existingEntries = listOf(selected, other),
+        )
+        assertTrue(
+            hits.any {
+                it.fileName == selected.displayName &&
+                    it.existingMatch == other.displayName &&
+                    it.isConfirmedContentMatch
+            },
+        )
+    }
+
+    @Test
     fun `AutoSelectConfig encode decode round trip`() {
         val cfg = AutoSelectConfig(
             preferHigherResolution = false,

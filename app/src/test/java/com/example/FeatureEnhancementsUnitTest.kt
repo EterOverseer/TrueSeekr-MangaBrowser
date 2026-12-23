@@ -43,8 +43,10 @@ class FeatureEnhancementsUnitTest {
         assertTrue(synced.entries.all { it.isSystemProtected && it.effectiveLocked })
 
         val browsable = LibraryDirectoryManager.browsableEntries(synced)
-        assertEquals(2, browsable.size)
-        assertFalse(browsable.any { it.defaultKind == DefaultDirectoryKind.EXCLUDER_MANGA })
+        assertEquals(3, browsable.size)
+        assertTrue(browsable.any { it.defaultKind == DefaultDirectoryKind.MANGA_LIBRARY })
+        assertTrue(browsable.any { it.defaultKind == DefaultDirectoryKind.DESTINATION })
+        assertTrue(browsable.any { it.defaultKind == DefaultDirectoryKind.EXCLUDER_MANGA })
 
         val defaultOpenId = LibraryDirectoryManager.defaultEntryIdOnOpen(synced)
         assertEquals(LibraryDirectoryConfig.DEFAULT_DESTINATION_ID, defaultOpenId)

@@ -23,6 +23,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -74,6 +76,9 @@ data class ReFixFolderResult(
 data class ReFixUiState(
     val isSheetOpen: Boolean = false,
     val stage: ReFixStage = ReFixStage.SCANNING,
+    val processJobId: String? = null,
+    val excluderTreeUri: String = "",
+    val outputTreeUri: String = "",
     val excluderDisplay: String = "",
     val outputDisplay: String = "",
     val isExcluderReady: Boolean = false,
@@ -101,7 +106,10 @@ data class ReFixUiState(
     val scanLimits: RecursiveScanLimits = RecursiveScanLimits(),
 ) {
     val isJobActiveInBackground: Boolean
-        get() = stage == ReFixStage.PROCESSING
+        get() = (stage == ReFixStage.SCANNING ||
+            stage == ReFixStage.READY ||
+            stage == ReFixStage.PROCESSING) &&
+            !processJobId.isNullOrBlank()
 
     val hasDeletableSucceededSources: Boolean
         get() = results.any {
@@ -132,10 +140,7 @@ class ReFixCoordinator(
             _state.update { it.copy(isSheetOpen = true) }
             return
         }
-        if (MangaBackgroundWorkCoordinator.isAnyJobRunning()) {
-            onNotify(context.getString(R.string.qc_duplicate_job_running))
-            return
-        }
+        if (restoreWaitingWorkflow(isSheetOpen = true)) return
         scanJob?.cancel()
         scope.launch {
             val settings = repository.settings.first()
@@ -151,6 +156,7 @@ class ReFixCoordinator(
             startScanningExcluder(
                 excluderUri = settings.excluderMangaUri.trim(),
                 converterUri = settings.converterOutputUri.trim(),
+                scanLimits = RecursiveScanLimits.decode(settings.refixScanLimitsEncoded),
             )
         }
     }
@@ -158,6 +164,98 @@ class ReFixCoordinator(
     fun reopenSheet() {
         _state.update { it.copy(isSheetOpen = true) }
     }
+
+    fun restoreWaitingWorkflowOnStartup() {
+        restoreWaitingWorkflow(isSheetOpen = false)
+    }
+
+    private fun restoreWaitingWorkflow(isSheetOpen: Boolean): Boolean {
+        val waitingJob = processCenter?.uiState?.value?.jobs
+            ?.firstOrNull { job ->
+                job.type == com.example.process.ProcessJobType.RE_FIX &&
+                    job.status == com.example.process.ProcessJobStatus.WAITING_FOR_USER &&
+                    runCatching { JSONObject(job.checkpointJson).optString("kind") == "refix" }.getOrDefault(false)
+            } ?: return false
+        return try {
+            val checkpoint = JSONObject(waitingJob.checkpointJson)
+            val foldersJson = checkpoint.getJSONArray("folders")
+            val folders = buildList {
+                for (index in 0 until foldersJson.length()) {
+                    val item = foldersJson.getJSONObject(index)
+                    val docUri = item.optString("documentUri")
+                    if (docUri.isBlank()) continue
+                    add(
+                        ExcluderTopFolder(
+                            id = item.optString("id"),
+                            folderDocUri = Uri.parse(docUri),
+                            folderName = item.optString("folderName"),
+                            descendantFileCount = item.optInt("descendantFileCount"),
+                            isVirtualRootFiles = item.optBoolean("isVirtualRootFiles"),
+                            seriesGroupName = item.optString("seriesGroupName"),
+                        ),
+                    )
+                }
+            }
+            if (folders.isEmpty()) return false
+            _state.value = ReFixUiState(
+                isSheetOpen = isSheetOpen,
+                stage = ReFixStage.READY,
+                processJobId = waitingJob.jobId,
+                excluderTreeUri = checkpoint.optString("excluderUri"),
+                outputTreeUri = checkpoint.optString("outputUri"),
+                excluderDisplay = checkpoint.optString("excluderDisplay"),
+                outputDisplay = checkpoint.optString("outputDisplay"),
+                isExcluderReady = true,
+                isConverterPathReady = true,
+                discoveredFolders = folders,
+                deleteSucceededSourcesChecked = checkpoint.optBoolean("deleteSucceededSourcesChecked"),
+                totalFoldersScanned = folders.size,
+                scanLimits = RecursiveScanLimits.decode(checkpoint.optString("scanLimitsEncoded")),
+            )
+            processCenter.registerWorkflowContinueHandler(waitingJob.jobId) {
+                _state.update { it.copy(isSheetOpen = true) }
+            }
+            processCenter.registerCancelCallback(waitingJob.jobId) {
+                _state.update { it.copy(processJobId = null, isSheetOpen = false) }
+            }
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun buildWorkflowCheckpoint(
+        excluderUri: String,
+        outputUri: String,
+        excluderDisplay: String,
+        outputDisplay: String,
+        folders: List<ExcluderTopFolder>,
+        deleteSucceededSourcesChecked: Boolean,
+        scanLimits: RecursiveScanLimits,
+    ): String = JSONObject().apply {
+        put("kind", "refix")
+        put("version", 1)
+        put("excluderUri", excluderUri)
+        put("outputUri", outputUri)
+        put("excluderDisplay", excluderDisplay)
+        put("outputDisplay", outputDisplay)
+        put("deleteSucceededSourcesChecked", deleteSucceededSourcesChecked)
+        put("scanLimitsEncoded", RecursiveScanLimits.encode(scanLimits))
+        put("folders", JSONArray().apply {
+            folders.forEach { folder ->
+                put(
+                    JSONObject().apply {
+                        put("id", folder.id)
+                        put("documentUri", folder.folderDocUri.toString())
+                        put("folderName", folder.folderName)
+                        put("descendantFileCount", folder.descendantFileCount)
+                        put("isVirtualRootFiles", folder.isVirtualRootFiles)
+                        put("seriesGroupName", folder.seriesGroupName)
+                    },
+                )
+            }
+        })
+    }.toString()
 
     fun closeOrMinimizeSheet() {
         val cur = _state.value
@@ -171,94 +269,262 @@ class ReFixCoordinator(
 
     fun setDeleteSucceededSourcesChecked(checked: Boolean) {
         _state.update { it.copy(deleteSucceededSourcesChecked = checked) }
+        val snapshot = _state.value
+        val jobId = snapshot.processJobId ?: return
+        scope.launch {
+            val checkpoint = buildWorkflowCheckpoint(
+                excluderUri = snapshot.excluderTreeUri,
+                outputUri = snapshot.outputTreeUri,
+                excluderDisplay = snapshot.excluderDisplay,
+                outputDisplay = snapshot.outputDisplay,
+                folders = snapshot.discoveredFolders,
+                deleteSucceededSourcesChecked = checked,
+                scanLimits = snapshot.scanLimits,
+            )
+            processCenter?.updateProgress(
+                jobId = jobId,
+                currentStage = "Review discovered folders",
+                checkpointJson = checkpoint,
+            )
+            processCenter?.updateWorkflowStep(
+                jobId = jobId,
+                stepKey = "select",
+                status = com.example.process.ProcessWorkflowStepStatus.WAITING_FOR_USER,
+                description = "Review folders and confirm source cleanup preference",
+                checkpointJson = checkpoint,
+            )
+        }
     }
 
     fun cancelProcessing() {
         cancelRequested = true
-        MangaBackgroundWorkCoordinator.requestCancel()
+        val jobId = _state.value.processJobId
+        if (jobId.isNullOrBlank()) {
+            scanJob?.cancel()
+        } else {
+            processCenter?.requestCancel(jobId)
+        }
     }
 
     fun updateScanLimits(limits: RecursiveScanLimits) {
-        _state.update { it.copy(scanLimits = limits.sanitized()) }
+        val sanitized = limits.sanitized()
+        _state.update { it.copy(scanLimits = sanitized) }
+        scope.launch {
+            repository.setRefixScanLimitsEncoded(RecursiveScanLimits.encode(sanitized))
+            val snapshot = _state.value
+            val jobId = snapshot.processJobId ?: return@launch
+            val checkpoint = buildWorkflowCheckpoint(
+                excluderUri = snapshot.excluderTreeUri,
+                outputUri = snapshot.outputTreeUri,
+                excluderDisplay = snapshot.excluderDisplay,
+                outputDisplay = snapshot.outputDisplay,
+                folders = snapshot.discoveredFolders,
+                deleteSucceededSourcesChecked = snapshot.deleteSucceededSourcesChecked,
+                scanLimits = snapshot.scanLimits,
+            )
+            processCenter?.updateProgress(
+                jobId = jobId,
+                currentStage = "Review recovered folders and archive size limit",
+                checkpointJson = checkpoint,
+            )
+            processCenter?.updateWorkflowStep(
+                jobId = jobId,
+                stepKey = "select",
+                status = com.example.process.ProcessWorkflowStepStatus.WAITING_FOR_USER,
+                description = "Review folders, archive size limit, and source cleanup preference",
+                checkpointJson = checkpoint,
+            )
+        }
     }
 
-    private fun startScanningExcluder(excluderUri: String, converterUri: String) {
+    private fun startScanningExcluder(
+        excluderUri: String,
+        converterUri: String,
+        scanLimits: RecursiveScanLimits,
+    ) {
         val excluderDisplay = SafLibrarySaver.formatTreeDisplayName(context, excluderUri)
         val outputDisplay = SafLibrarySaver.formatTreeDisplayName(context, converterUri)
         _state.value = ReFixUiState(
             isSheetOpen = true,
             stage = ReFixStage.SCANNING,
+            excluderTreeUri = excluderUri,
+            outputTreeUri = converterUri,
             excluderDisplay = excluderDisplay,
             outputDisplay = outputDisplay,
             isExcluderReady = true,
             isConverterPathReady = true,
             deleteSucceededSourcesChecked = false,
+            scanLimits = scanLimits.sanitized(),
         )
 
         scanJob = scope.launch {
             val scanPcJob = processCenter?.startJobOrNull(
                 com.example.process.JobSubmissionRequest(
                     type = com.example.process.ProcessJobType.RE_FIX,
-                    displayName = "Re-Fix Scan",
+                    displayName = "Re-Fix",
                     sourceLocation = excluderDisplay,
                     destinationLocation = outputDisplay,
                     totalItems = 0,
                     supportsPause = false,
                     isDestructive = false,
-                    dedupeKey = "refix_scan_${excluderUri.hashCode()}",
+                    dedupeKey = "refix_workflow_${excluderUri.hashCode()}",
                     resourceKeys = setOf(excluderUri),
                     lockMode = com.example.process.JobLockMode.READ,
                     priority = com.example.process.JobPriority.NORMAL,
+                    onCancelRequested = { scanJob?.cancel() },
                 ),
             )
-            try {
-                val folders = discoverTopLevelExcluderFolders(excluderUri)
-                scanPcJob?.let {
-                    processCenter?.completeJob(
-                        jobId = it.jobId,
-                        finalStatus = com.example.process.ProcessJobStatus.COMPLETED,
-                        completedItems = folders.size,
-                        totalItems = folders.size,
-                        summaryMessage = "Discovered ${folders.size} recoverable unit(s)",
-                    )
-                }
+            if (processCenter != null && scanPcJob == null) {
                 _state.update {
                     it.copy(
                         stage = ReFixStage.READY,
-                        discoveredFolders = folders,
-                        totalFoldersScanned = folders.size,
+                        processJobId = null,
+                        scanDiagnosticsSummary = "Process Center could not start the Re-Fix scan. Please retry.",
                     )
+                }
+                onNotify("Process Center could not start the Re-Fix scan. Please retry.")
+                return@launch
+            }
+            scanPcJob?.let { job ->
+                processCenter?.defineWorkflow(
+                    jobId = job.jobId,
+                    steps = listOf(
+                        com.example.process.ProcessWorkflowStepSpec("scan", "Scan Excluder"),
+                        com.example.process.ProcessWorkflowStepSpec("select", "Review recovered folders", requiresUserAction = true),
+                        com.example.process.ProcessWorkflowStepSpec("repair", "Repair and rebuild CBZ"),
+                        com.example.process.ProcessWorkflowStepSpec("verify", "Verify output CBZ"),
+                        com.example.process.ProcessWorkflowStepSpec("report", "Recovery report"),
+                    ),
+                )
+            }
+            _state.update { it.copy(processJobId = scanPcJob?.jobId) }
+            try {
+                val folders = discoverTopLevelExcluderFolders(excluderUri)
+                scanPcJob?.let {
+                    processCenter?.updateProgress(
+                        jobId = it.jobId,
+                        completedItems = folders.size,
+                        totalItems = folders.size,
+                        progressPercent = 100,
+                        currentStage = "Excluder scan complete",
+                        currentFile = "",
+                    )
+                }
+                if (folders.isEmpty()) {
+                    scanPcJob?.let {
+                        processCenter?.finishWorkflowStep(it.jobId, "scan")
+                        processCenter?.finishWorkflowStep(
+                            it.jobId,
+                            "select",
+                            com.example.process.ProcessWorkflowStepStatus.SKIPPED,
+                            "No recoverable folders found",
+                        )
+                        processCenter?.finishWorkflowStep(it.jobId, "repair", com.example.process.ProcessWorkflowStepStatus.SKIPPED)
+                        processCenter?.finishWorkflowStep(it.jobId, "verify", com.example.process.ProcessWorkflowStepStatus.SKIPPED)
+                        processCenter?.finishWorkflowStep(it.jobId, "report", com.example.process.ProcessWorkflowStepStatus.SKIPPED)
+                        processCenter?.completeJob(
+                            jobId = it.jobId,
+                            finalStatus = com.example.process.ProcessJobStatus.COMPLETED,
+                            completedItems = 0,
+                            totalItems = 0,
+                            summaryMessage = "Re-Fix scan complete: no recoverable folders found",
+                        )
+                    }
+                    _state.update {
+                        it.copy(
+                            stage = ReFixStage.READY,
+                            processJobId = null,
+                            discoveredFolders = emptyList(),
+                            totalFoldersScanned = 0,
+                        )
+                    }
+                } else {
+                    val checkpoint = buildWorkflowCheckpoint(
+                        excluderUri = excluderUri,
+                        outputUri = converterUri,
+                        excluderDisplay = excluderDisplay,
+                        outputDisplay = outputDisplay,
+                        folders = folders,
+                        deleteSucceededSourcesChecked = _state.value.deleteSucceededSourcesChecked,
+                        scanLimits = _state.value.scanLimits,
+                    )
+                    val parked = scanPcJob?.let {
+                        processCenter?.waitForUser(
+                            jobId = it.jobId,
+                            completedStepKey = "scan",
+                            waitingStepKey = "select",
+                            stageLabel = "Review discovered folders and confirm Re-Fix",
+                            checkpointJson = checkpoint,
+                        )
+                    } ?: false
+                    if (scanPcJob != null && !parked) {
+                        error("Could not persist Re-Fix review checkpoint")
+                    }
+                    scanPcJob?.let { job ->
+                        processCenter?.registerWorkflowContinueHandler(job.jobId) {
+                            _state.update { current -> current.copy(isSheetOpen = true) }
+                        }
+                        processCenter?.registerCancelCallback(job.jobId) {
+                            _state.update { current -> current.copy(processJobId = null, isSheetOpen = false) }
+                        }
+                    }
+                    _state.update {
+                        it.copy(
+                            stage = ReFixStage.READY,
+                            processJobId = scanPcJob?.jobId,
+                            discoveredFolders = folders,
+                            totalFoldersScanned = folders.size,
+                        )
+                    }
                 }
             } catch (e: CancellationException) {
                 scanPcJob?.let {
-                    processCenter?.completeJob(
+                    processCenter?.completeCancelledJobSafely(
                         jobId = it.jobId,
-                        finalStatus = com.example.process.ProcessJobStatus.CANCELLED,
+                        skippedWorkflowSteps = mapOf(
+                            "scan" to "Scan cancelled",
+                            "select" to "Cancelled before review",
+                            "repair" to "Cancelled before repair",
+                            "verify" to "No output to verify",
+                            "report" to "No report generated",
+                        ),
                         summaryMessage = "Re-Fix scan cancelled",
                     )
                 }
                 throw e
             } catch (e: Throwable) {
                 scanPcJob?.let {
+                    processCenter?.finishWorkflowStep(
+                        it.jobId,
+                        "scan",
+                        com.example.process.ProcessWorkflowStepStatus.FAILED,
+                        description = e.message ?: "Re-Fix scan failed",
+                    )
+                    processCenter?.finishWorkflowStep(it.jobId, "select", com.example.process.ProcessWorkflowStepStatus.SKIPPED)
+                    processCenter?.finishWorkflowStep(it.jobId, "repair", com.example.process.ProcessWorkflowStepStatus.SKIPPED)
+                    processCenter?.finishWorkflowStep(it.jobId, "verify", com.example.process.ProcessWorkflowStepStatus.SKIPPED)
+                    processCenter?.finishWorkflowStep(it.jobId, "report", com.example.process.ProcessWorkflowStepStatus.SKIPPED)
                     processCenter?.completeJob(
                         jobId = it.jobId,
                         finalStatus = com.example.process.ProcessJobStatus.FAILED,
                         summaryMessage = "Re-Fix scan failed: ${e.message}",
+                        errorMessage = e.message.orEmpty(),
                     )
                 }
-                _state.update { it.copy(stage = ReFixStage.READY) }
+                _state.update { it.copy(stage = ReFixStage.READY, processJobId = null) }
             }
         }
     }
 
     fun startBatchReFix() {
         val cur = _state.value
-        if (cur.isJobActiveInBackground || cur.discoveredFolders.isEmpty()) return
+        if (cur.stage == ReFixStage.PROCESSING || cur.discoveredFolders.isEmpty()) return
 
         scope.launch {
+            repository.setRefixScanLimitsEncoded(RecursiveScanLimits.encode(cur.scanLimits))
             val settings = repository.settings.first()
-            val excluderUriStr = settings.excluderMangaUri.trim()
-            val outputUriStr = settings.converterOutputUri.trim()
+            val excluderUriStr = cur.excluderTreeUri.ifBlank { settings.excluderMangaUri.trim() }
+            val outputUriStr = cur.outputTreeUri.ifBlank { settings.converterOutputUri.trim() }
             if (!SafLibrarySaver.hasValidTreePermission(context, excluderUriStr)) {
                 onNotify(context.getString(R.string.excluder_manga_required_notice))
                 return@launch
@@ -270,19 +536,22 @@ class ReFixCoordinator(
 
             val folders = cur.discoveredFolders
             val deleteAfterVerified = cur.deleteSucceededSourcesChecked
-            val jobId = MangaBackgroundWorkCoordinator.tryAcquireJob(
-                context = context,
-                kind = BackgroundJobKind.RE_FIX,
-                title = context.getString(R.string.refix_title),
-                total = folders.size,
-                currentLabel = folders.firstOrNull()?.folderName.orEmpty(),
-                onCancelRequested = { cancelRequested = true },
+            val checkpoint = buildWorkflowCheckpoint(
+                excluderUri = excluderUriStr,
+                outputUri = outputUriStr,
+                excluderDisplay = cur.excluderDisplay,
+                outputDisplay = cur.outputDisplay,
+                folders = folders,
+                deleteSucceededSourcesChecked = deleteAfterVerified,
+                scanLimits = cur.scanLimits,
             )
-            if (jobId == null) {
-                onNotify(context.getString(R.string.qc_duplicate_job_running))
-                return@launch
+            cur.processJobId?.let { waitingJobId ->
+                processCenter?.updateProgress(
+                    jobId = waitingJobId,
+                    currentStage = "Review confirmed; preparing repair",
+                    checkpointJson = checkpoint,
+                )
             }
-
             cancelRequested = false
             _state.update {
                 it.copy(
@@ -319,27 +588,91 @@ class ReFixCoordinator(
                 var totalPdfPagesConverted = 0
                 var totalDeletedFolders = 0
 
-                val pcJob = processCenter?.startJobOrNull(
-                    com.example.process.JobSubmissionRequest(
-                        type = com.example.process.ProcessJobType.RE_FIX,
-                        displayName = "Re-Fix (${folders.size} folders)",
-                        sourceLocation = cur.excluderDisplay,
-                        destinationLocation = cur.outputDisplay,
-                        totalItems = folders.size,
-                        supportsPause = true,
-                        isDestructive = deleteAfterVerified,
-                        dedupeKey = "refix_batch_${excluderUriStr.hashCode()}",
-                        resourceKeys = folders.map { it.id }.toSet() + setOf(excluderUriStr, outputUriStr),
-                        lockMode = com.example.process.JobLockMode.WRITE,
-                        priority = com.example.process.JobPriority.HIGH,
-                        onCancelRequested = { cancelRequested = true },
-                    ),
-                )
+                val existingPcJob = cur.processJobId?.let { waitingId ->
+                    processCenter?.uiState?.value?.jobs?.firstOrNull { it.jobId == waitingId }
+                }
+                val pcJob: com.example.process.ProcessJobRecord? = when {
+                    existingPcJob?.status == com.example.process.ProcessJobStatus.WAITING_FOR_USER -> {
+                        val lockKeys = folders.map { it.folderDocUri.toString() }.toSet() +
+                            setOf(excluderUriStr, outputUriStr)
+                        val resumed = processCenter?.resumeWorkflowStep(
+                            jobId = existingPcJob.jobId,
+                            stepKey = "repair",
+                            stageLabel = "Repairing and rebuilding CBZ",
+                            resourceKeys = lockKeys,
+                            lockMode = com.example.process.JobLockMode.WRITE,
+                            supportsPause = true,
+                            isDestructive = deleteAfterVerified,
+                        ) == true
+                        if (!resumed) {
+                            _state.update {
+                                it.copy(
+                                    stage = ReFixStage.READY,
+                                    processJobId = existingPcJob.jobId,
+                                    isSheetOpen = true,
+                                )
+                            }
+                            onNotify("ไม่สามารถดำเนินการต่อได้ เนื่องจากมีงานอื่นล็อกไฟล์หรือโฟลเดอร์อยู่")
+                            return@launch
+                        }
+                        processCenter?.registerCancelCallback(existingPcJob.jobId) {
+                            cancelRequested = true
+                        }
+                        existingPcJob
+                    }
+                    processCenter != null -> {
+                        val created = processCenter.startJobOrNull(
+                            com.example.process.JobSubmissionRequest(
+                                type = com.example.process.ProcessJobType.RE_FIX,
+                                displayName = "Re-Fix (${folders.size} folders)",
+                                sourceLocation = cur.excluderDisplay,
+                                destinationLocation = cur.outputDisplay,
+                                totalItems = folders.size,
+                                supportsPause = true,
+                                isDestructive = deleteAfterVerified,
+                                dedupeKey = "refix_workflow_${excluderUriStr.hashCode()}",
+                                resourceKeys = folders.map { it.folderDocUri.toString() }.toSet() +
+                                    setOf(excluderUriStr, outputUriStr),
+                                lockMode = com.example.process.JobLockMode.WRITE,
+                                priority = com.example.process.JobPriority.HIGH,
+                                onCancelRequested = { cancelRequested = true },
+                            ),
+                        )
+                        created?.let {
+                            processCenter.defineWorkflow(
+                                jobId = it.jobId,
+                                currentStepKey = "repair",
+                                steps = listOf(
+                                    com.example.process.ProcessWorkflowStepSpec("scan", "Scan Excluder"),
+                                    com.example.process.ProcessWorkflowStepSpec("select", "Review recovered folders", requiresUserAction = true),
+                                    com.example.process.ProcessWorkflowStepSpec("repair", "Repair and rebuild CBZ"),
+                                    com.example.process.ProcessWorkflowStepSpec("verify", "Verify output CBZ"),
+                                    com.example.process.ProcessWorkflowStepSpec("report", "Recovery report"),
+                                ),
+                            )
+                        }
+                        created
+                    }
+                    else -> null
+                }
+                _state.update { it.copy(processJobId = pcJob?.jobId) }
+                if (processCenter != null && pcJob == null) {
+                    workRoot.deleteRecursively()
+                    _state.update {
+                        it.copy(
+                            stage = ReFixStage.READY,
+                            processJobId = cur.processJobId,
+                            isSheetOpen = true,
+                        )
+                    }
+                    onNotify("Process Center ไม่สามารถเริ่มงานซ่อมได้ กรุณาลองใหม่")
+                    return@launch
+                }
 
                 try {
                     for ((idx, topFolder) in folders.withIndex()) {
                         pcJob?.let { processCenter?.awaitIfPaused(it.jobId) }
-                        if (cancelRequested || MangaBackgroundWorkCoordinator.isCancelRequested(jobId) ||
+                        if (cancelRequested ||
                             (pcJob != null && processCenter?.isCancelRequested(pcJob.jobId) == true)
                         ) {
                             cancelRequested = true
@@ -353,13 +686,6 @@ class ReFixCoordinator(
                                 currentFolderName = topFolder.folderName,
                             )
                         }
-                        MangaBackgroundWorkCoordinator.updateProgress(
-                            context = context,
-                            jobId = jobId,
-                            processed = idx,
-                            total = folders.size,
-                            currentLabel = topFolder.folderName,
-                        )
                         pcJob?.let {
                             processCenter?.updateProgress(
                                 jobId = it.jobId,
@@ -445,14 +771,42 @@ class ReFixCoordinator(
                         }
                     }
                     pcJob?.let {
+                        val finalStatus = when {
+                            cancelRequested -> com.example.process.ProcessJobStatus.CANCELLED
+                            totalFailed > 0 && totalSucceeded == 0 -> com.example.process.ProcessJobStatus.FAILED
+                            totalFailed > 0 -> com.example.process.ProcessJobStatus.COMPLETED_WITH_WARNINGS
+                            else -> com.example.process.ProcessJobStatus.COMPLETED
+                        }
+                        processCenter?.finishWorkflowStep(
+                            it.jobId,
+                            "repair",
+                            if (cancelRequested) com.example.process.ProcessWorkflowStepStatus.SKIPPED
+                            else if (totalFailed > 0 && totalSucceeded == 0) com.example.process.ProcessWorkflowStepStatus.FAILED
+                            else com.example.process.ProcessWorkflowStepStatus.COMPLETED,
+                        )
+                        processCenter?.finishWorkflowStep(
+                            it.jobId,
+                            "verify",
+                            when {
+                                cancelRequested -> com.example.process.ProcessWorkflowStepStatus.SKIPPED
+                                totalFailed > 0 && totalSucceeded == 0 -> com.example.process.ProcessWorkflowStepStatus.FAILED
+                                else -> com.example.process.ProcessWorkflowStepStatus.COMPLETED
+                            },
+                            description = "Verified $totalSucceeded output CBZ file(s); $totalFailed failed",
+                        )
+                        processCenter?.updateWorkflowStep(
+                            it.jobId,
+                            "report",
+                            com.example.process.ProcessWorkflowStepStatus.CURRENT,
+                        )
+                        processCenter?.finishWorkflowStep(
+                            it.jobId,
+                            "report",
+                            com.example.process.ProcessWorkflowStepStatus.COMPLETED,
+                        )
                         processCenter?.completeJob(
                             jobId = it.jobId,
-                            finalStatus = when {
-                                cancelRequested -> com.example.process.ProcessJobStatus.CANCELLED
-                                totalFailed > 0 && totalSucceeded == 0 -> com.example.process.ProcessJobStatus.FAILED
-                                totalFailed > 0 -> com.example.process.ProcessJobStatus.COMPLETED_WITH_WARNINGS
-                                else -> com.example.process.ProcessJobStatus.COMPLETED
-                            },
+                            finalStatus = finalStatus,
                             completedItems = totalSucceeded,
                             totalItems = folders.size,
                             failedItems = totalFailed,
@@ -461,9 +815,13 @@ class ReFixCoordinator(
                     }
                 } catch (e: CancellationException) {
                     pcJob?.let {
-                        processCenter?.completeJob(
+                        processCenter?.completeCancelledJobSafely(
                             jobId = it.jobId,
-                            finalStatus = com.example.process.ProcessJobStatus.CANCELLED,
+                            skippedWorkflowSteps = mapOf(
+                                "repair" to "Cancelled by user",
+                                "verify" to "Cancelled before output verification",
+                                "report" to "No final report generated",
+                            ),
                             completedItems = totalSucceeded,
                             totalItems = folders.size,
                             failedItems = totalFailed,
@@ -471,8 +829,50 @@ class ReFixCoordinator(
                         )
                     }
                     throw e
+                } catch (e: Throwable) {
+                    pcJob?.let {
+                        processCenter?.finishWorkflowStep(
+                            it.jobId,
+                            "repair",
+                            com.example.process.ProcessWorkflowStepStatus.FAILED,
+                            description = e.message ?: "Unexpected Re-Fix error",
+                        )
+                        processCenter?.finishWorkflowStep(
+                            it.jobId,
+                            "verify",
+                            com.example.process.ProcessWorkflowStepStatus.SKIPPED,
+                            description = "Skipped because repair failed unexpectedly",
+                        )
+                        processCenter?.updateWorkflowStep(
+                            it.jobId,
+                            "report",
+                            com.example.process.ProcessWorkflowStepStatus.CURRENT,
+                        )
+                        processCenter?.finishWorkflowStep(
+                            it.jobId,
+                            "report",
+                            com.example.process.ProcessWorkflowStepStatus.COMPLETED,
+                            description = "Report created with an unexpected repair error",
+                        )
+                        processCenter?.completeJob(
+                            jobId = it.jobId,
+                            finalStatus = com.example.process.ProcessJobStatus.FAILED,
+                            completedItems = totalSucceeded,
+                            totalItems = folders.size,
+                            failedItems = totalFailed + 1,
+                            summaryMessage = "Re-Fix failed unexpectedly",
+                            errorMessage = e.message.orEmpty(),
+                        )
+                    }
+                    _state.update {
+                        it.copy(
+                            stage = ReFixStage.REPORT,
+                            currentFolderName = "",
+                            wasCancelled = false,
+                            failedCount = totalFailed + 1,
+                        )
+                    }
                 } finally {
-                    MangaBackgroundWorkCoordinator.releaseJob(context, jobId)
                     workRoot.deleteRecursively()
                 }
 
@@ -585,7 +985,7 @@ class ReFixCoordinator(
             return@withContext emptyList()
         }
         val rootTreeUri = Uri.parse(excluderUriStr)
-        val rootDocId = DocumentsContract.getTreeDocumentId(rootTreeUri)
+        val rootDocId = SafLibrarySaver.directoryDocumentId(rootTreeUri)
         val rootDocUri = DocumentsContract.buildDocumentUriUsingTree(rootTreeUri, rootDocId)
         val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(rootTreeUri, rootDocId)
         val projection = arrayOf(
@@ -1196,13 +1596,15 @@ class ReFixCoordinator(
         val seriesTitle = topFolder.seriesGroupName.takeIf { it.isNotBlank() }
             ?: existingComicInfo?.series?.takeIf { it.isNotBlank() }
             ?: parsed.seriesName.ifBlank { folderStem }
-        val meta = (existingComicInfo ?: ComicInfoMetadata(
+        val baseMeta = existingComicInfo ?: ComicInfoMetadata(
             series = seriesTitle,
             number = parsed.paddedNumber.orEmpty(),
             title = parsed.titleFromTrailingText.orEmpty(),
-        )).copy(
+        )
+        val meta = baseMeta.copy(
             series = seriesTitle,
             pageCount = orderedPages.size,
+            tags = MangaRepairTagger.addTag(baseMeta.tags),
         )
 
         val tempCbz = File(workDir, "recovered.cbz")
@@ -1239,6 +1641,8 @@ class ReFixCoordinator(
         when (saveResult) {
             is SafSaveResult.Success -> {
                 CbzLibraryScanner.invalidateChapterCache(context, saveResult.documentUri)
+                // Persist tag suggestion after the CBZ with its ComicInfo tag has been saved and verified.
+                runCatching { repository.recordMangaTags(listOf(MangaRepairTagger.RE_FIX_TAG)) }
                 val deleted = if (deleteSourceIfVerified && !topFolder.isVirtualRootFiles) {
                     SafLibrarySaver.deleteSafFolderRecursively(
                         context = context,
@@ -1514,11 +1918,15 @@ class ReFixCoordinator(
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(file.absolutePath, bounds)
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return false
-            val sample = (maxOf(bounds.outWidth, bounds.outHeight) / 256).coerceAtLeast(1)
-            val opts = BitmapFactory.Options().apply {
-                inSampleSize = sample
-                inPreferredConfig = Bitmap.Config.RGB_565
+
+            // Match Manga Reader's decoder: power-of-two sampling and the platform's
+            // default bitmap config. Forcing RGB_565 can reject otherwise readable
+            // high-bit-depth, alpha, or wide-gamut image formats.
+            var sample = 1
+            while (bounds.outWidth / sample > 256 || bounds.outHeight / sample > 256) {
+                sample *= 2
             }
+            val opts = BitmapFactory.Options().apply { inSampleSize = sample }
             val bmp = BitmapFactory.decodeFile(file.absolutePath, opts) ?: return false
             bmp.recycle()
             true

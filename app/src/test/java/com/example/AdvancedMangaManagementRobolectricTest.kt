@@ -4,11 +4,22 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import com.example.manga.CbzChapterItem
 import com.example.manga.CompareMatchItem
 import com.example.manga.ContentFingerprintEngine
 import com.example.manga.LibraryFileType
+import com.example.manga.MangaLibraryUiState
+import com.example.manga.QuickConverterUiState
+import com.example.manga.SeriesEditUiState
+import com.example.manga.CbzReformatUiState
+import com.example.manga.LibrarySeriesGroup
+import com.example.ui.components.MangaLibraryScreen
 import com.example.manga.MatchClassification
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -16,6 +27,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.Rule
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -28,6 +40,9 @@ import java.util.zip.ZipOutputStream
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class AdvancedMangaManagementRobolectricTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
 
     @Test
     fun contentFingerprint_ignoresFilenameAndComicInfoXml() = runBlocking {
@@ -126,6 +141,46 @@ class AdvancedMangaManagementRobolectricTest {
 
         val eligible = listOf(cbz, zip, pdf).filter { it.isCbz }
         assertEquals(listOf("ch1.cbz"), eligible.map { it.fileName })
+    }
+
+    @Test
+    fun casSelectionAction_remainsClickableAndDispatchesWithEmptySelection() {
+        var casClickCount = 0
+        composeRule.setContent {
+            MaterialTheme {
+                MangaLibraryScreen(
+                    state = MangaLibraryUiState(
+                        isLibraryOpen = true,
+                        isSelectionMode = true,
+                    ),
+                    isGridView = false,
+                    onToggleViewMode = {},
+                    quickConverterState = QuickConverterUiState(),
+                    seriesEditState = SeriesEditUiState(),
+                    cbzReformatState = CbzReformatUiState(),
+                    isBackEnabled = false,
+                    onClose = {},
+                    onSearchQueryChange = {},
+                    onChooseFolder = {},
+                    onRefresh = {},
+                    onImportZipClick = {},
+                    onQuickConverterClick = {},
+                    onCbzReformatClick = {},
+                    onReopenSeriesEdit = {},
+                    onEditSeries = { _: LibrarySeriesGroup -> },
+                    onOpenChapter = { _, _ -> },
+                    onEditChapterInfo = {},
+                    onCasSelectedClick = { casClickCount += 1 },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("library_selection_cas_button")
+            .assertIsEnabled()
+            .performClick()
+        composeRule.runOnIdle {
+            assertEquals(1, casClickCount)
+        }
     }
 
     @Test

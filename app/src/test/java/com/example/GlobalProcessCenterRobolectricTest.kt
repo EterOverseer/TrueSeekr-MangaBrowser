@@ -189,8 +189,6 @@ class GlobalProcessCenterRobolectricTest {
                     state = uiState,
                     settings = BrowserSettingsState(),
                     onClose = { closed = true },
-                    onRequestExportLogs = {},
-                    onClearFinishedLogs = {},
                     onClearFinishedHistory = {},
                 )
             }
@@ -202,9 +200,7 @@ class GlobalProcessCenterRobolectricTest {
         composeRule.onNodeWithTag("pc_tab_queue").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         assertEquals(ProcessPanelTab.QUEUE, center.uiState.value.selectedTab)
-        composeRule.onNodeWithTag("pc_tab_logs").assertIsDisplayed().performClick()
-        composeRule.waitForIdle()
-        assertEquals(ProcessPanelTab.LOGS, center.uiState.value.selectedTab)
+        composeRule.onNodeWithTag("pc_tab_logs").assertDoesNotExist()
         composeRule.onNodeWithTag("pc_tab_history").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         assertEquals(ProcessPanelTab.HISTORY, center.uiState.value.selectedTab)

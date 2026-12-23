@@ -594,7 +594,7 @@ object SmartPathRestoreManager {
             )
         }
 
-        val treeDocId = runCatching { DocumentsContract.getTreeDocumentId(parsed) }.getOrNull()
+        val treeDocId = runCatching { SafLibrarySaver.directoryDocumentId(parsed) }.getOrNull()
             ?: return SmartPathProbeResult(
                 status = PathValidationStatus.REQUIRES_REMAPPING,
                 hasReadPermission = false,

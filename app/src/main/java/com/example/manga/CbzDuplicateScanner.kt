@@ -24,6 +24,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -235,7 +237,7 @@ data class DuplicateScannerUiState(
     val autoSelectConfig: AutoSelectConfig = AutoSelectConfig(),
 ) {
     val isJobActiveInBackground: Boolean
-        get() = (isScanning || isDeleting) && !isOpen
+        get() = (isScanning || isDeleting || !activeProcessJobId.isNullOrBlank()) && !isOpen
 
     val filteredGroups: List<DuplicateGroup>
         get() = groups.filter { g ->
@@ -763,11 +765,18 @@ object CbzDuplicateEngine {
     ): List<CasDuplicateHit> {
         val hits = mutableListOf<CasDuplicateHit>()
         val seenKeys = HashSet<String>()
+        val selectedSourceUris = selectedEntries
+            .map { it.docUriString }
+            .filter { it.isNotBlank() }
+            .toSet()
 
-        // Confirmed content matches via SHA-256 if entry fingerprints are provided
+        // Confirmed content matches via SHA-256 if entry fingerprints are provided.
+        // Exclude selected source documents so they cannot mask a real external match.
         if (selectedEntries.isNotEmpty()) {
             val seenSelectionHash = mutableMapOf<String, ScannedCbzEntry>()
-            val existingByHash = existingEntries.filter { it.sha256.isNotBlank() }.associateBy { it.sha256 }
+            val existingByHash = existingEntries
+                .filter { it.sha256.isNotBlank() && it.docUriString !in selectedSourceUris }
+                .associateBy { it.sha256 }
             selectedEntries.forEach { sel ->
                 if (sel.sha256.isNotBlank()) {
                     val dupSel = seenSelectionHash[sel.sha256]
@@ -804,9 +813,20 @@ object CbzDuplicateEngine {
             }
         }
 
+        // The destination root may also be the source root. Exclude the exact selected
+        // documents from the destination candidates so a file is never reported as a
+        // duplicate of itself when creating a series in-place.
+        val destinationNamesForComparison = if (selectedSourceUris.isNotEmpty() && existingEntries.isNotEmpty()) {
+            existingEntries
+                .filterNot { it.docUriString in selectedSourceUris }
+                .map { it.displayName }
+        } else {
+            existingConverterNames
+        }
+
         // Potential filename-pattern matches (existing behavior preserved)
         val seenInSelection = mutableMapOf<String, String>()
-        val existingNormalized = existingConverterNames.associateBy { normalizeFileNameBase(it) }
+        val existingNormalized = destinationNamesForComparison.associateBy { normalizeFileNameBase(it) }
         selectedNames.forEach { rawName ->
             val norm = normalizeFileNameBase(rawName)
             if (norm.isEmpty()) return@forEach
@@ -877,6 +897,7 @@ class CbzDuplicateScannerCoordinator(
     val state: StateFlow<DuplicateScannerUiState> = _state.asStateFlow()
 
     private var scanJob: Job? = null
+    private var deleteJob: Job? = null
     private var lastScannedEntries: Map<String, ScannedCbzEntry> = emptyMap()
     private val fingerprintCache = ConcurrentHashMap<String, ScannedCbzEntry>()
     private var lastRootUri: String = ""
@@ -888,8 +909,187 @@ class CbzDuplicateScannerCoordinator(
         _state.update { it.copy(isOpen = true) }
     }
 
+    /** Opens Duplicate Manager without starting a scan; each mode is activated explicitly by the user. */
+    fun open(initialTab: DuplicateManagerTab = DuplicateManagerTab.DUPLICATES_IN_PATH) {
+        val current = _state.value
+        if (current.isScanning || current.isDeleting || !current.activeProcessJobId.isNullOrBlank()) {
+            _state.update { it.copy(isOpen = true, activeTab = initialTab) }
+            return
+        }
+        if (current.groups.isEmpty() && restoreWaitingWorkflow(isOpen = true)) {
+            selectTab(initialTab)
+            return
+        }
+        _state.update {
+            it.copy(
+                isOpen = true,
+                activeTab = initialTab,
+                currentStage = it.currentStage.takeIf { stage -> stage == "Completed" }.orEmpty(),
+                errorMessage = null,
+            )
+        }
+    }
+
+    fun restoreWaitingWorkflowOnStartup() {
+        restoreWaitingWorkflow(isOpen = false)
+    }
+
+    private fun restoreWaitingWorkflow(isOpen: Boolean): Boolean {
+        val waitingJob = processCenter?.uiState?.value?.jobs?.firstOrNull { job ->
+            job.type == ProcessJobType.DUPLICATE_MANAGER_SCAN &&
+                job.status == ProcessJobStatus.WAITING_FOR_USER &&
+                runCatching { JSONObject(job.checkpointJson).optString("kind") == "duplicate_manager" }.getOrDefault(false)
+        } ?: return false
+        return try {
+            val json = JSONObject(waitingJob.checkpointJson)
+            val config = AutoSelectConfig.decode(json.optString("autoSelectConfig"))
+            val entriesJson = json.getJSONArray("entries")
+            val entries = buildList {
+                for (index in 0 until entriesJson.length()) {
+                    val item = entriesJson.getJSONObject(index)
+                    val pageHashesJson = item.optJSONArray("pageHashes") ?: JSONArray()
+                    val pageHashes = buildList {
+                        for (hashIndex in 0 until pageHashesJson.length()) {
+                            add(pageHashesJson.optString(hashIndex))
+                        }
+                    }
+                    val uri = item.optString("docUriString")
+                    if (uri.isBlank()) continue
+                    add(
+                        ScannedCbzEntry(
+                            id = item.optString("id"),
+                            docUriString = uri,
+                            displayName = item.optString("displayName"),
+                            relativePath = item.optString("relativePath"),
+                            sizeBytes = item.optLong("sizeBytes"),
+                            sha256 = item.optString("sha256"),
+                            pageCount = item.optInt("pageCount"),
+                            pageSequenceDigest = item.optString("pageSequenceDigest"),
+                            coverDHash = if (item.isNull("coverDHash")) null else item.optLong("coverDHash"),
+                            fileFormat = item.optString("fileFormat"),
+                            parentFolderName = item.optString("parentFolderName"),
+                            archiveNestingPath = item.optString("archiveNestingPath"),
+                            avgWidthPx = item.optInt("avgWidthPx"),
+                            avgHeightPx = item.optInt("avgHeightPx"),
+                            hasComicInfo = item.optBoolean("hasComicInfo"),
+                            isReadable = item.optBoolean("isReadable"),
+                            corruptPageCount = item.optInt("corruptPageCount"),
+                            seriesName = item.optString("seriesName"),
+                            chapterNumber = item.optString("chapterNumber"),
+                            languageIso = item.optString("languageIso"),
+                            lastModifiedMs = item.optLong("lastModifiedMs"),
+                            pageHashes = pageHashes,
+                        ),
+                    )
+                }
+            }
+            if (entries.isEmpty()) return false
+            lastRootUri = json.optString("rootTreeUri")
+            lastScannedEntries = entries.associateBy { it.id }
+            val groups = CbzDuplicateEngine.detectGroups(entries, config)
+            val recommendations = AutoSelectScorer.evaluateAll(groups, config)
+            val selected = buildSet {
+                val ids = json.optJSONArray("selectedForDeletionIds") ?: JSONArray()
+                for (index in 0 until ids.length()) add(ids.optString(index))
+            }.filter { id -> entries.any { it.id == id } }.toSet()
+            val kept = buildSet {
+                val ids = json.optJSONArray("manualKeepIds") ?: JSONArray()
+                for (index in 0 until ids.length()) add(ids.optString(index))
+            }.filter { id -> entries.any { it.id == id } }.toSet()
+            _state.value = DuplicateScannerUiState(
+                isOpen = isOpen,
+                activeTab = DuplicateManagerTab.entries.firstOrNull { it.name == json.optString("activeTab") }
+                    ?: DuplicateManagerTab.DUPLICATES_IN_PATH,
+                rootDisplayName = json.optString("rootDisplayName"),
+                activeProcessJobId = waitingJob.jobId,
+                scannedCount = entries.size,
+                totalToScan = entries.size,
+                groups = groups,
+                selectedForDeletionIds = selected,
+                manualKeepIds = kept,
+                recommendations = recommendations,
+                activeFilter = DuplicateMatchMethod.entries.firstOrNull { it.name == json.optString("activeFilter") },
+                activeCategoryFilter = DuplicateCategory.entries.firstOrNull { it.name == json.optString("activeCategoryFilter") },
+                autoSelectStatusText = json.optString("autoSelectStatusText"),
+                autoSelectConfig = config,
+                currentStage = "Review duplicate groups",
+            )
+            activeProcessJobId = waitingJob.jobId
+            processCenter.registerWorkflowContinueHandler(waitingJob.jobId) {
+                _state.update { it.copy(isOpen = true) }
+            }
+            processCenter.registerCancelCallback(waitingJob.jobId) {
+                _state.update { it.copy(activeProcessJobId = null, isOpen = false) }
+            }
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun buildWorkflowCheckpoint(state: DuplicateScannerUiState): String =
+        JSONObject().apply {
+            put("kind", "duplicate_manager")
+            put("version", 1)
+            put("rootTreeUri", lastRootUri)
+            put("rootDisplayName", state.rootDisplayName)
+            put("autoSelectConfig", state.autoSelectConfig.encode())
+            put("activeTab", state.activeTab.name)
+            put("activeFilter", state.activeFilter?.name.orEmpty())
+            put("activeCategoryFilter", state.activeCategoryFilter?.name.orEmpty())
+            put("autoSelectStatusText", state.autoSelectStatusText)
+            put("selectedForDeletionIds", JSONArray().apply { state.selectedForDeletionIds.forEach(::put) })
+            put("manualKeepIds", JSONArray().apply { state.manualKeepIds.forEach(::put) })
+            put("entries", JSONArray().apply {
+                lastScannedEntries.values.forEach { entry ->
+                    put(
+                        JSONObject().apply {
+                            put("id", entry.id)
+                            put("docUriString", entry.docUriString)
+                            put("displayName", entry.displayName)
+                            put("relativePath", entry.relativePath)
+                            put("sizeBytes", entry.sizeBytes)
+                            put("sha256", entry.sha256)
+                            put("pageCount", entry.pageCount)
+                            put("pageSequenceDigest", entry.pageSequenceDigest)
+                            if (entry.coverDHash == null) put("coverDHash", JSONObject.NULL) else put("coverDHash", entry.coverDHash)
+                            put("fileFormat", entry.fileFormat)
+                            put("parentFolderName", entry.parentFolderName)
+                            put("archiveNestingPath", entry.archiveNestingPath)
+                            put("avgWidthPx", entry.avgWidthPx)
+                            put("avgHeightPx", entry.avgHeightPx)
+                            put("hasComicInfo", entry.hasComicInfo)
+                            put("isReadable", entry.isReadable)
+                            put("corruptPageCount", entry.corruptPageCount)
+                            put("seriesName", entry.seriesName)
+                            put("chapterNumber", entry.chapterNumber)
+                            put("languageIso", entry.languageIso)
+                            put("lastModifiedMs", entry.lastModifiedMs)
+                            put("pageHashes", JSONArray().apply { entry.pageHashes.forEach(::put) })
+                        },
+                    )
+                }
+            })
+        }.toString()
+
+    private fun persistReviewCheckpoint() {
+        val snapshot = _state.value
+        val jobId = snapshot.activeProcessJobId ?: return
+        val checkpoint = runCatching { buildWorkflowCheckpoint(snapshot) }.getOrNull() ?: return
+        scope.launch(Dispatchers.IO) {
+            val status = processCenter?.uiState?.value?.jobs?.firstOrNull { it.jobId == jobId }?.status
+            if (status == ProcessJobStatus.WAITING_FOR_USER) {
+                processCenter?.updateProgress(
+                    jobId = jobId,
+                    checkpointJson = checkpoint,
+                )
+            }
+        }
+    }
+
     fun selectTab(tab: DuplicateManagerTab) {
         _state.update { it.copy(activeTab = tab) }
+        persistReviewCheckpoint()
     }
 
     fun openAndScan(
@@ -897,6 +1097,18 @@ class CbzDuplicateScannerCoordinator(
         forceRescan: Boolean = false,
     ) {
         val cur = _state.value
+        val activeWorkflowJob = cur.activeProcessJobId?.let { id ->
+            processCenter?.uiState?.value?.jobs?.firstOrNull { it.jobId == id && it.status.isActive }
+        }
+        if (cur.isScanning || cur.isDeleting || activeWorkflowJob != null) {
+            _state.update { it.copy(isOpen = true, activeTab = initialTab) }
+            return
+        }
+        if (!forceRescan && cur.activeProcessJobId != null && cur.groups.isNotEmpty()) {
+            _state.update { it.copy(isOpen = true, activeTab = initialTab) }
+            return
+        }
+        if (!forceRescan && cur.groups.isEmpty() && restoreWaitingWorkflow(isOpen = true)) return
         if (!forceRescan && (cur.isScanning || cur.isDeleting)) {
             _state.update { it.copy(isOpen = true, activeTab = initialTab) }
             return
@@ -953,6 +1165,21 @@ class CbzDuplicateScannerCoordinator(
                     onCancelRequested = { scanJob?.cancel() },
                 ),
             )
+            if (processCenter != null && pcJob == null) {
+                _state.update { it.copy(isScanning = false, errorMessage = "Process Center could not start Duplicate Manager scan.") }
+                return@launch
+            }
+            pcJob?.let { job ->
+                processCenter?.defineWorkflow(
+                    jobId = job.jobId,
+                    steps = listOf(
+                        com.example.process.ProcessWorkflowStepSpec("scan", "Scan and fingerprint CBZ files"),
+                        com.example.process.ProcessWorkflowStepSpec("select", "Review duplicate groups and KEEP/DELETE selection", requiresUserAction = true),
+                        com.example.process.ProcessWorkflowStepSpec("delete", "Revalidate and delete selected duplicates"),
+                        com.example.process.ProcessWorkflowStepSpec("report", "Deletion report"),
+                    ),
+                )
+            }
             activeProcessJobId = pcJob?.jobId
             _state.update { it.copy(activeProcessJobId = pcJob?.jobId) }
 
@@ -995,15 +1222,6 @@ class CbzDuplicateScannerCoordinator(
                 val recs = withContext(Dispatchers.Default) {
                     AutoSelectScorer.evaluateAll(groups, autoConfig)
                 }
-                pcJob?.let {
-                    processCenter?.completeJob(
-                        jobId = it.jobId,
-                        finalStatus = ProcessJobStatus.COMPLETED,
-                        completedItems = scanned.size,
-                        totalItems = scanned.size,
-                        summaryMessage = "Duplicate Manager: scanned ${scanned.size} files ($reusedCount cached), found ${groups.size} groups",
-                    )
-                }
                 _state.update {
                     it.copy(
                         isScanning = false,
@@ -1016,8 +1234,46 @@ class CbzDuplicateScannerCoordinator(
                         reusedFromCacheCount = reusedCount,
                     )
                 }
+                pcJob?.let { job ->
+                    if (groups.isNotEmpty()) {
+                        val checkpoint = buildWorkflowCheckpoint(_state.value.copy(activeProcessJobId = job.jobId))
+                        val parked = processCenter?.waitForUser(
+                            jobId = job.jobId,
+                            completedStepKey = "scan",
+                            waitingStepKey = "select",
+                            stageLabel = "Review ${groups.size} duplicate group(s); choose KEEP/DELETE before executing",
+                            checkpointJson = checkpoint,
+                        ) == true
+                        if (!parked) error("Could not persist Duplicate Manager review checkpoint")
+                        processCenter?.registerWorkflowContinueHandler(job.jobId) {
+                            _state.update { state -> state.copy(isOpen = true) }
+                        }
+                        processCenter?.registerCancelCallback(job.jobId) {
+                            _state.update { state -> state.copy(activeProcessJobId = null, isOpen = false) }
+                        }
+                        _state.update { it.copy(activeProcessJobId = job.jobId) }
+                    } else {
+                        processCenter?.finishWorkflowStep(job.jobId, "scan")
+                        processCenter?.finishWorkflowStep(job.jobId, "select", com.example.process.ProcessWorkflowStepStatus.SKIPPED, "No duplicate groups found")
+                        processCenter?.finishWorkflowStep(job.jobId, "delete", com.example.process.ProcessWorkflowStepStatus.SKIPPED)
+                        processCenter?.finishWorkflowStep(job.jobId, "report", com.example.process.ProcessWorkflowStepStatus.SKIPPED)
+                        processCenter?.completeJob(
+                            jobId = job.jobId,
+                            finalStatus = ProcessJobStatus.COMPLETED,
+                            completedItems = scanned.size,
+                            totalItems = scanned.size,
+                            summaryMessage = "Duplicate Manager: scanned ${scanned.size} files ($reusedCount cached), no duplicate groups found",
+                        )
+                        _state.update { it.copy(activeProcessJobId = null) }
+                        _state.update { it.copy(activeProcessJobId = null) }
+                    }
+                }
             } catch (e: CancellationException) {
                 pcJob?.let {
+                    processCenter?.finishWorkflowStep(it.jobId, "scan", com.example.process.ProcessWorkflowStepStatus.SKIPPED)
+                    processCenter?.finishWorkflowStep(it.jobId, "select", com.example.process.ProcessWorkflowStepStatus.SKIPPED)
+                    processCenter?.finishWorkflowStep(it.jobId, "delete", com.example.process.ProcessWorkflowStepStatus.SKIPPED)
+                    processCenter?.finishWorkflowStep(it.jobId, "report", com.example.process.ProcessWorkflowStepStatus.SKIPPED)
                     processCenter?.completeJob(
                         jobId = it.jobId,
                         finalStatus = ProcessJobStatus.CANCELLED,
@@ -1077,10 +1333,12 @@ class CbzDuplicateScannerCoordinator(
 
     fun setFilter(method: DuplicateMatchMethod?) {
         _state.update { it.copy(activeFilter = method) }
+        persistReviewCheckpoint()
     }
 
     fun setCategoryFilter(category: DuplicateCategory?) {
         _state.update { it.copy(activeCategoryFilter = category) }
+        persistReviewCheckpoint()
     }
 
     fun openPreview(group: DuplicateGroup) {
@@ -1119,6 +1377,7 @@ class CbzDuplicateScannerCoordinator(
                 autoSelectStatusText = "Auto-selected $autoSelectedGroups confirmed group(s); $manualReviewGroups left for manual review. Nothing was deleted.",
             )
         }
+        persistReviewCheckpoint()
     }
 
     fun clearSelection() {
@@ -1129,6 +1388,7 @@ class CbzDuplicateScannerCoordinator(
                 autoSelectStatusText = "",
             )
         }
+        persistReviewCheckpoint()
     }
 
     /**
@@ -1149,6 +1409,7 @@ class CbzDuplicateScannerCoordinator(
                 selectedForDeletionIds = updatedDelete,
             )
         }
+        persistReviewCheckpoint()
     }
 
     fun toggleDeleteSelection(entryId: String, group: DuplicateGroup) {
@@ -1172,6 +1433,7 @@ class CbzDuplicateScannerCoordinator(
                 }
             }
         }
+        persistReviewCheckpoint()
     }
 
     fun clearDeleteSummary() {
@@ -1182,92 +1444,222 @@ class CbzDuplicateScannerCoordinator(
         val cur = _state.value
         val toDeleteIds = cur.selectedForDeletionIds
         if (toDeleteIds.isEmpty() || lastRootUri.isBlank()) return
+        val entriesToDelete = toDeleteIds.mapNotNull { lastScannedEntries[it] }
+        if (entriesToDelete.isEmpty()) {
+            _state.update { it.copy(errorMessage = "ไม่พบข้อมูลไฟล์ที่เลือก กรุณาสแกนใหม่") }
+            return
+        }
 
         _state.update { it.copy(isDeleting = true, currentStage = "Revalidating selected files…") }
-        scope.launch {
+        deleteJob = scope.launch(Dispatchers.IO) {
             var deleted = 0
             var reclaimed = 0L
             var failed = 0
+            var cancelled = false
             val deletedIds = HashSet<String>()
-
-            val pcJob = processCenter?.startJobOrNull(
-                JobSubmissionRequest(
-                    type = ProcessJobType.DELETE,
-                    displayName = "Duplicate Manager Delete (${toDeleteIds.size})",
-                    sourceLocation = cur.rootDisplayName,
-                    destinationLocation = cur.rootDisplayName,
-                    totalItems = toDeleteIds.size,
-                    supportsPause = false,
-                    isDestructive = true,
-                    dedupeKey = "dup_manager_delete_${lastRootUri.hashCode()}",
-                    resourceKeys = toDeleteIds,
+            val existingJob = cur.activeProcessJobId?.let { id ->
+                processCenter?.uiState?.value?.jobs?.firstOrNull { it.jobId == id }
+            }
+            val resumed = existingJob?.status == ProcessJobStatus.WAITING_FOR_USER &&
+                processCenter?.resumeWorkflowStep(
+                    jobId = existingJob.jobId,
+                    stepKey = "delete",
+                    stageLabel = "Revalidating and deleting selected duplicates",
+                    resourceKeys = entriesToDelete.map { it.docUriString }.toSet() + lastRootUri,
                     lockMode = JobLockMode.WRITE,
-                    priority = JobPriority.HIGH,
-                ),
-            )
-
-            withContext(Dispatchers.IO) {
-                for (id in toDeleteIds) {
-                    val entry = lastScannedEntries[id]
-                    if (entry == null) {
-                        failed++
-                        continue
-                    }
-                    if (!CbzDuplicateEngine.isSafUriWithinTree(lastRootUri, entry.docUriString)) {
-                        failed++
-                        continue
-                    }
-                    val docUri = Uri.parse(entry.docUriString)
-                    val stillValid = try {
-                        val tmp = File.createTempFile("dup_reval_", ".cbz", context.cacheDir)
-                        try {
-                            val copied = context.contentResolver.openInputStream(docUri)?.use { input ->
-                                FileOutputStream(tmp).use { out -> input.copyTo(out) }
-                                true
-                            } ?: false
-                            copied && tmp.length() == entry.sizeBytes &&
-                                ImageInspector.sha256Hex(tmp) == entry.sha256
-                        } finally {
-                            tmp.delete()
-                        }
-                    } catch (_: Throwable) {
-                        false
-                    }
-                    if (!stillValid) {
-                        failed++
-                        continue
-                    }
-                    val removed = try {
-                        DocumentsContract.deleteDocument(context.contentResolver, docUri)
-                    } catch (_: Throwable) {
-                        false
-                    }
-                    if (removed) {
-                        deleted++
-                        reclaimed += entry.sizeBytes
-                        deletedIds.add(id)
-                        fingerprintCache.entries.removeIf { it.value.id == id }
-                    } else {
-                        failed++
-                    }
+                    supportsPause = true,
+                    isDestructive = true,
+                ) == true
+            if (processCenter != null && !resumed) {
+                _state.update {
+                    it.copy(
+                        isDeleting = false,
+                        currentStage = "Review",
+                        errorMessage = "Process Center ไม่สามารถเริ่มขั้น Delete ได้ กรุณาลองใหม่",
+                    )
                 }
+                return@launch
+            }
+            val pcJob = existingJob?.takeIf { resumed }
+            if (pcJob != null) {
+                processCenter?.registerCancelCallback(pcJob.jobId) { deleteJob?.cancel() }
+                processCenter?.updateProgress(
+                    jobId = pcJob.jobId,
+                    completedItems = 0,
+                    failedItems = 0,
+                    totalItems = entriesToDelete.size,
+                    currentStage = "Revalidating selected duplicates",
+                )
             }
 
-            pcJob?.let {
-                processCenter?.completeJob(
-                    jobId = it.jobId,
-                    finalStatus = if (failed > 0 && deleted == 0) ProcessJobStatus.FAILED else if (failed > 0) ProcessJobStatus.COMPLETED_WITH_WARNINGS else ProcessJobStatus.COMPLETED,
-                    completedItems = deleted,
-                    totalItems = toDeleteIds.size,
-                    failedItems = failed,
-                    summaryMessage = "Deleted $deleted duplicate(s), reclaimed ${CbzDuplicateEngine.formatBytes(reclaimed)}, failed $failed",
-                )
+            try {
+                withContext(Dispatchers.IO) {
+                    for (id in toDeleteIds) {
+                        if (pcJob != null) {
+                            processCenter?.awaitIfPaused(pcJob.jobId)
+                            if (processCenter?.isCancelRequested(pcJob.jobId) == true) {
+                                cancelled = true
+                                break
+                            }
+                        }
+                        val entry = lastScannedEntries[id]
+                        if (entry == null) {
+                            failed++
+                            continue
+                        }
+                        if (!CbzDuplicateEngine.isSafUriWithinTree(lastRootUri, entry.docUriString)) {
+                            failed++
+                            continue
+                        }
+                        val docUri = Uri.parse(entry.docUriString)
+                        pcJob?.let {
+                            processCenter?.updateProgress(
+                                jobId = it.jobId,
+                                completedItems = deleted,
+                                failedItems = failed,
+                                totalItems = entriesToDelete.size,
+                                currentStage = "Revalidating duplicate content",
+                                currentFile = entry.displayName,
+                            )
+                        }
+                        val stillValid = try {
+                            val tmp = File.createTempFile("dup_reval_", ".cbz", context.cacheDir)
+                            try {
+                                val copied = context.contentResolver.openInputStream(docUri)?.use { input ->
+                                    FileOutputStream(tmp).use { out -> input.copyTo(out) }
+                                    true
+                                } ?: false
+                                copied && tmp.length() == entry.sizeBytes &&
+                                    ImageInspector.sha256Hex(tmp) == entry.sha256
+                            } finally {
+                                tmp.delete()
+                            }
+                        } catch (_: Throwable) {
+                            false
+                        }
+                        if (!stillValid) {
+                            failed++
+                            pcJob?.let {
+                                processCenter?.logEvent(
+                                    jobId = it.jobId,
+                                    severity = com.example.process.ProcessLogSeverity.WARNING,
+                                    sourceRef = entry.relativePath,
+                                    fileName = entry.displayName,
+                                    description = "Skipped changed or unreadable duplicate: ${entry.displayName}",
+                                    result = "Source no longer matches the scan fingerprint",
+                                )
+                            }
+                            continue
+                        }
+                        val removed = try {
+                            DocumentsContract.deleteDocument(context.contentResolver, docUri)
+                        } catch (_: Throwable) {
+                            false
+                        }
+                        if (removed) {
+                            deleted++
+                            reclaimed += entry.sizeBytes
+                            deletedIds.add(id)
+                            fingerprintCache.entries.removeIf { it.value.id == id }
+                            pcJob?.let {
+                                processCenter?.logEvent(
+                                    jobId = it.jobId,
+                                    severity = com.example.process.ProcessLogSeverity.SUCCESS,
+                                    sourceRef = entry.relativePath,
+                                    fileName = entry.displayName,
+                                    description = "Deleted verified duplicate: ${entry.displayName}",
+                                    result = "SHA-256 fingerprint matched the scanned file",
+                                )
+                            }
+                        } else {
+                            failed++
+                        }
+                    }
+                }
+
+                pcJob?.let { job ->
+                    processCenter?.finishWorkflowStep(
+                        job.jobId,
+                        "delete",
+                        when {
+                            cancelled -> com.example.process.ProcessWorkflowStepStatus.SKIPPED
+                            failed > 0 && deleted == 0 -> com.example.process.ProcessWorkflowStepStatus.FAILED
+                            else -> com.example.process.ProcessWorkflowStepStatus.COMPLETED
+                        },
+                        description = "$deleted deleted, $failed failed",
+                    )
+                    if (cancelled) {
+                        processCenter?.finishWorkflowStep(job.jobId, "report", com.example.process.ProcessWorkflowStepStatus.SKIPPED)
+                    } else {
+                        processCenter?.updateWorkflowStep(job.jobId, "report", com.example.process.ProcessWorkflowStepStatus.CURRENT)
+                        processCenter?.finishWorkflowStep(job.jobId, "report", com.example.process.ProcessWorkflowStepStatus.COMPLETED)
+                    }
+                    processCenter?.completeJob(
+                        jobId = job.jobId,
+                        finalStatus = when {
+                            cancelled -> ProcessJobStatus.CANCELLED
+                            failed > 0 && deleted == 0 -> ProcessJobStatus.FAILED
+                            failed > 0 -> ProcessJobStatus.COMPLETED_WITH_WARNINGS
+                            else -> ProcessJobStatus.COMPLETED
+                        },
+                        completedItems = deleted,
+                        totalItems = entriesToDelete.size,
+                        failedItems = failed,
+                        summaryMessage = if (cancelled) {
+                            "Duplicate Manager deletion cancelled after $deleted file(s)"
+                        } else {
+                            "Deleted $deleted duplicate(s), reclaimed ${CbzDuplicateEngine.formatBytes(reclaimed)}, failed $failed"
+                        },
+                    )
+                }
+            } catch (e: CancellationException) {
+                pcJob?.let { job ->
+                    processCenter?.finishWorkflowStep(job.jobId, "delete", com.example.process.ProcessWorkflowStepStatus.SKIPPED, "Cancelled by user")
+                    processCenter?.finishWorkflowStep(job.jobId, "report", com.example.process.ProcessWorkflowStepStatus.SKIPPED)
+                    processCenter?.completeJob(
+                        jobId = job.jobId,
+                        finalStatus = ProcessJobStatus.CANCELLED,
+                        completedItems = deleted,
+                        totalItems = entriesToDelete.size,
+                        failedItems = failed,
+                        summaryMessage = "Duplicate Manager deletion cancelled",
+                    )
+                }
+                _state.update { it.copy(isDeleting = false, activeProcessJobId = null, currentStage = "Cancelled") }
+                return@launch
+            } catch (e: Throwable) {
+                pcJob?.let { job ->
+                    processCenter?.finishWorkflowStep(
+                        job.jobId,
+                        "delete",
+                        com.example.process.ProcessWorkflowStepStatus.FAILED,
+                        e.message ?: "Unexpected duplicate deletion error",
+                    )
+                    processCenter?.finishWorkflowStep(
+                        job.jobId,
+                        "report",
+                        com.example.process.ProcessWorkflowStepStatus.COMPLETED,
+                        description = "Report created with an unexpected deletion error",
+                    )
+                    processCenter?.completeJob(
+                        jobId = job.jobId,
+                        finalStatus = ProcessJobStatus.FAILED,
+                        completedItems = deleted,
+                        totalItems = entriesToDelete.size,
+                        failedItems = failed + 1,
+                        summaryMessage = "Duplicate Manager deletion failed unexpectedly",
+                        errorMessage = e.message.orEmpty(),
+                    )
+                }
+                _state.update { it.copy(isDeleting = false, activeProcessJobId = null, errorMessage = e.message ?: "Deletion failed") }
+                return@launch
             }
 
             _state.update {
                 it.copy(
                     isDeleting = false,
-                    currentStage = "Completed",
+                    activeProcessJobId = null,
+                    currentStage = if (cancelled) "Cancelled" else "Completed",
                     selectedForDeletionIds = emptySet(),
                     manualKeepIds = it.manualKeepIds - deletedIds,
                     deleteSummary = DuplicateDeleteSummary(deleted, reclaimed, failed),
@@ -1286,7 +1678,7 @@ class CbzDuplicateScannerCoordinator(
         onCacheReused: () -> Unit,
     ): List<ScannedCbzEntry> = withContext(Dispatchers.IO) {
         val rootTreeUri = Uri.parse(rootTreeUriStr)
-        val rootDocId = DocumentsContract.getTreeDocumentId(rootTreeUri)
+        val rootDocId = SafLibrarySaver.directoryDocumentId(rootTreeUri)
         val visited = HashSet<String>()
         data class Target(val uri: Uri, val name: String, val relPath: String, val size: Long, val lastMod: Long)
         val targets = mutableListOf<Target>()

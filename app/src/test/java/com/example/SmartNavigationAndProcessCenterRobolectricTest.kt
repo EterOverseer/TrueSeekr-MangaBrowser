@@ -502,8 +502,6 @@ class SmartNavigationAndProcessCenterRobolectricTest {
                     state = uiState,
                     settings = BrowserSettingsState(),
                     onClose = { closed = true },
-                    onRequestExportLogs = {},
-                    onClearFinishedLogs = {},
                     onClearFinishedHistory = {},
                 )
             }

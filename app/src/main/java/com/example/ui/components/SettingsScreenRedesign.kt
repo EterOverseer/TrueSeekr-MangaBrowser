@@ -220,8 +220,7 @@ internal fun RedesignedSettingsScreen(
     onChooseConverterOutputFolder: () -> Unit,
     onChooseExcluderMangaFolder: () -> Unit,
     onOpenInitialSetup: () -> Unit,
-    onExportBackup: () -> Unit,
-    onImportBackup: () -> Unit,
+    onChooseWorkspaceFolder: () -> Unit,
     onClearHistory: () -> Unit,
     onClearCache: () -> Unit,
     onClearCookies: () -> Unit,
@@ -591,8 +590,7 @@ internal fun RedesignedSettingsScreen(
                                 onChooseConverterOutputFolder = onChooseConverterOutputFolder,
                                 onChooseExcluderMangaFolder = onChooseExcluderMangaFolder,
                                 onOpenInitialSetup = onOpenInitialSetup,
-                                onExportBackup = onExportBackup,
-                                onImportBackup = onImportBackup,
+                                onChooseWorkspaceFolder = onChooseWorkspaceFolder,
                                 onClearHistory = onClearHistory,
                                 onClearCache = {
                                     onClearCache()
@@ -695,8 +693,8 @@ internal fun RedesignedSettingsScreen(
                             SettingsDataSection(
                                 palette = palette,
                                 cacheSizeBytes = cacheSizeBytes,
-                                onExportBackup = onExportBackup,
-                                onImportBackup = onImportBackup,
+                                workspaceFolderUri = settings.workspaceFolderUri,
+                                onChooseWorkspaceFolder = onChooseWorkspaceFolder,
                                 onClearHistory = onClearHistory,
                                 onClearCache = {
                                     onClearCache()
@@ -2092,92 +2090,61 @@ private fun RedesignedSystemDirCard(
 private fun SettingsDataSection(
     palette: SettingsPalette,
     cacheSizeBytes: Long?,
-    onExportBackup: () -> Unit,
-    onImportBackup: () -> Unit,
+    workspaceFolderUri: String,
+    onChooseWorkspaceFolder: () -> Unit,
     onClearHistory: () -> Unit,
     onClearCache: () -> Unit,
     onClearCookies: () -> Unit,
     onClearAllDataConfirmed: () -> Unit,
     onOpenClearAllDialogFallback: () -> Unit,
 ) {
-    // Backup & Restore Card
+    val context = LocalContext.current
+    val workspaceName = remember(workspaceFolderUri) {
+        workspaceFolderUri.takeIf { it.isNotBlank() }?.let {
+            SafLibrarySaver.formatTreeDisplayName(context, it)
+        }.orEmpty()
+    }
+
     SettingsCardContainer(palette) {
         Text(
-            text = stringResource(R.string.settings_backup_section),
+            text = stringResource(R.string.workspace_settings_title),
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
             color = palette.textPrimary,
         )
         Text(
-            text = stringResource(R.string.settings_backup_included_title),
-            style = MaterialTheme.typography.labelMedium,
-            color = palette.accent,
-        )
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            val included = listOf(
-                R.string.settings_backup_chip_history,
-                R.string.settings_backup_chip_bookmarks,
-                R.string.settings_backup_chip_tabs,
-                R.string.settings_backup_chip_settings,
-                R.string.settings_backup_chip_dirs,
-                R.string.settings_backup_chip_filters,
-            )
-            included.forEach { resId ->
-                Surface(
-                    shape = CircleShape,
-                    color = palette.cardElevated,
-                    border = BorderStroke(1.dp, palette.border),
-                ) {
-                    Text(
-                        text = stringResource(resId),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = palette.green,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                    )
-                }
-            }
-        }
-        Text(
-            text = stringResource(R.string.settings_backup_included_note),
+            text = stringResource(R.string.workspace_desc),
             style = MaterialTheme.typography.bodySmall,
             color = palette.textSecondary,
         )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        Text(
+            text = if (workspaceFolderUri.isBlank()) {
+                stringResource(R.string.workspace_not_configured)
+            } else {
+                stringResource(R.string.workspace_location, workspaceName.ifBlank { "2seekr" })
+            },
+            style = MaterialTheme.typography.labelMedium,
+            color = if (workspaceFolderUri.isBlank()) palette.textSecondary else palette.green,
+        )
+        Button(
+            onClick = onChooseWorkspaceFolder,
+            colors = ButtonDefaults.buttonColors(
+                containerColor = palette.accent,
+                contentColor = palette.onAccent,
+            ),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .testTag("settings_choose_workspace_button"),
         ) {
-            Button(
-                onClick = onExportBackup,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = palette.accent,
-                    contentColor = palette.onAccent,
+            Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                stringResource(
+                    if (workspaceFolderUri.isBlank()) R.string.workspace_choose else R.string.workspace_change,
                 ),
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 48.dp)
-                    .testTag("settings_export_data_button"),
-            ) {
-                Icon(Icons.Rounded.FileUpload, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(stringResource(R.string.settings_export_data), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            OutlinedButton(
-                onClick = onImportBackup,
-                border = BorderStroke(1.dp, palette.accent),
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 48.dp)
-                    .testTag("settings_import_data_button"),
-            ) {
-                Icon(Icons.Rounded.FileDownload, contentDescription = null, tint = palette.accent, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(stringResource(R.string.settings_import_data), color = palette.accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
+            )
         }
     }
 
@@ -2390,8 +2357,7 @@ private fun SettingsSearchResultsContent(
     onChooseConverterOutputFolder: () -> Unit,
     onChooseExcluderMangaFolder: () -> Unit,
     onOpenInitialSetup: () -> Unit,
-    onExportBackup: () -> Unit,
-    onImportBackup: () -> Unit,
+    onChooseWorkspaceFolder: () -> Unit,
     onClearHistory: () -> Unit,
     onClearCache: () -> Unit,
     onClearCookies: () -> Unit,
@@ -2465,13 +2431,13 @@ private fun SettingsSearchResultsContent(
         )
     }
 
-    if (matches("ข้อมูล", "สำรอง", "backup", "restore", "export", "import", "zip", "แคช", "cache", "คุกกี้", "cookie", "ประวัติ", "history", "ล้าง", "clear", "ลบ")) {
+    if (matches("ข้อมูล", "workspace", "พื้นที่จัดเก็บ", "สำรองอัตโนมัติ", "แคช", "cache", "คุกกี้", "cookie", "ประวัติ", "history", "ล้าง", "clear", "ลบ")) {
         hitCount++
         SettingsDataSection(
             palette = palette,
             cacheSizeBytes = cacheSizeBytes,
-            onExportBackup = onExportBackup,
-            onImportBackup = onImportBackup,
+            workspaceFolderUri = settings.workspaceFolderUri,
+            onChooseWorkspaceFolder = onChooseWorkspaceFolder,
             onClearHistory = onClearHistory,
             onClearCache = onClearCache,
             onClearCookies = onClearCookies,

@@ -64,6 +64,7 @@ import com.example.data.db.TabGroupEntity
 import com.example.data.prefs.BrowserPreferences
 import com.example.data.prefs.BrowserSettingsState
 import com.example.data.repository.BrowserRepository
+import com.example.data.workspace.WorkspaceDataManager
 import com.example.manga.CbzChapterItem
 import com.example.manga.CbzReformatCoordinator
 import com.example.manga.CbzReformatUiState
@@ -82,6 +83,7 @@ import com.example.manga.QuickMoveFailedUiState
 import com.example.manga.SeriesMoveCasCoordinator
 import com.example.manga.SeriesMoveCasUiState
 import com.example.manga.LibraryDirectoryEntry
+import com.example.manga.LibraryDirectoryConfig
 import com.example.manga.LibraryDirectoryManager
 import com.example.manga.LibrarySeriesGroup
 import com.example.manga.MangaCaptureCoordinator
@@ -106,14 +108,20 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -214,6 +222,8 @@ sealed interface LibraryDirectoryDialogState {
 
 private sealed interface PendingSafRequest {
     data object MangaLibrary : PendingSafRequest
+    data object InitialRootFolder : PendingSafRequest
+    data object WorkspaceRootFolder : PendingSafRequest
     data object ConverterOutput : PendingSafRequest
     data object ExcluderManga : PendingSafRequest
     data object CbzReformatOutput : PendingSafRequest
@@ -287,6 +297,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             ctrl.attachWebViewProvider { tabId -> webViews[tabId] }
         }
     val mediaState: StateFlow<com.example.media.BrowserMediaUiState> = mediaController.state
+    private val mediaProbeMisses = ConcurrentHashMap<Long, Int>()
+    private val workspaceSnapshotMutex = Mutex()
+    @Volatile
+    private var workspaceSyncReady = false
 
     val blockingLogEntries: StateFlow<List<com.example.browser.SanitizedBlockLogEntry>> =
         adFilterController.blockingLog.entries
@@ -467,11 +481,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val current = libraryState.value
         val selectedEntry = current.directories.firstOrNull { it.id == current.selectedDirectoryId }
         if (selectedEntry?.defaultKind != DefaultDirectoryKind.DESTINATION) return
-        duplicateScannerCoordinator.openAndScan(
+        duplicateScannerCoordinator.open(
             initialTab = com.example.manga.DuplicateManagerTab.COMPARE_WITH_LIBRARY,
-            forceRescan = false,
         )
-        compareAndDeleteCoordinator.openAndStartScan()
+        compareAndDeleteCoordinator.openWithoutScanning()
     }
 
     fun openQuickMoveFailed() {
@@ -618,6 +631,74 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     init {
         viewModelScope.launch {
+            initializedFlow.first { it }
+            workspaceSyncReady = false
+            var settings = repository.settings.first()
+            if (settings.workspaceFolderUri.isBlank() && settings.mangaLibraryUri.isNotBlank()) {
+                val legacyParent = WorkspaceDataManager.legacyRootTreeUriFromMangaFolder(
+                    appContext,
+                    settings.mangaLibraryUri,
+                )
+                if (legacyParent != null) {
+                    val migrationResult = withContext(Dispatchers.IO) {
+                        WorkspaceDataManager.ensureWorkspaceTreeUriWithStatus(appContext, legacyParent)
+                    }
+                    val migratedWorkspace = migrationResult?.treeUri?.toString().orEmpty()
+                    if (migratedWorkspace.isNotBlank()) {
+                        repository.setWorkspaceFolderUri(migratedWorkspace)
+                        settings = repository.settings.first()
+                        if (migrationResult?.created == true) {
+                            _events.tryEmit(
+                                BrowserUiEvent.ShowMessage(appContext.getString(R.string.workspace_created_notice)),
+                            )
+                        }
+                    }
+                }
+            }
+            try {
+                if (settings.workspaceFolderUri.isNotBlank()) {
+                    restoreWorkspaceIfFreshInstall(settings.workspaceFolderUri)
+                }
+            } catch (error: Exception) {
+                _events.tryEmit(
+                    BrowserUiEvent.ShowMessage(
+                        "ไม่สามารถกู้คืน Workspace 2seekr ได้: ${error.message.orEmpty().take(120)}",
+                    ),
+                )
+            } finally {
+                workspaceSyncReady = true
+            }
+            persistWorkspaceSnapshot()
+        }
+
+        viewModelScope.launch {
+            val saveTriggers = merge(
+                repository.settings.drop(1).map { Unit },
+                repository.tabs.drop(1).map { Unit },
+                repository.bookmarks.drop(1).map { Unit },
+                repository.history.drop(1).map { Unit },
+                repository.seriesPresets.drop(1).map { Unit },
+                repository.mangaTags.drop(1).map { Unit },
+                repository.customBlockRules.drop(1).map { Unit },
+                repository.readingProgressMap.drop(1).map { Unit },
+                repository.siteAdBlockOverrides.drop(1).map { Unit },
+            )
+            saveTriggers.collectLatest {
+                delay(1_500L)
+                if (workspaceSyncReady) persistWorkspaceSnapshot()
+            }
+        }
+
+        viewModelScope.launch {
+            while (isActive) {
+                delay(30_000L)
+                if (workspaceSyncReady) persistWorkspaceSnapshot()
+            }
+        }
+    }
+
+    init {
+        viewModelScope.launch {
             // Sync initial settings & per-site overrides into engines
             val initialSettings = repository.settings.first()
             val initialSchedulerPolicy = com.example.process.JobConcurrencyPolicy.fromJson(initialSettings.schedulerPolicyJson)
@@ -633,6 +714,12 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 mangaEnhancementManager.restoreMetadataFromBackup(initialSettings.enhancerModelsMetadataJson)
             }
             processCenter.initializeAndRecoverOnStartup()
+            // Re-register durable user-checkpoint actions after Process Center has restored Room jobs.
+            reFixCoordinator.restoreWaitingWorkflowOnStartup()
+            quickMoveFailedCoordinator.restoreWaitingWorkflowOnStartup()
+            compareAndDeleteCoordinator.restoreWaitingWorkflowOnStartup()
+            duplicateScannerCoordinator.restoreWaitingWorkflowOnStartup()
+            cbzReformatCoordinator.restoreWaitingWorkflowOnStartup()
             viewModelScope.launch {
                 repository.settings.collect { latest ->
                     val latestPolicy = com.example.process.JobConcurrencyPolicy.fromJson(latest.schedulerPolicyJson)
@@ -715,6 +802,11 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     backgroundPlayback = settings.mediaBackgroundPlaybackEnabled,
                     showMiniControls = settings.mediaMiniControlsEnabled,
                 )
+                webViews.values.forEach { webView ->
+                    runCatching {
+                        webView.settings.mediaPlaybackRequiresUserGesture = !settings.mediaBackgroundPlaybackEnabled
+                    }
+                }
                 _directoryHealth.value = DirectoryHealthChecker.evaluate(appContext, settings)
             }
         }
@@ -734,6 +826,17 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             repository.customBlockRules.collect { rules ->
                 adBlockEngine.updateCustomBlockRules(rules)
+            }
+        }
+
+        viewModelScope.launch {
+            while (isActive) {
+                if (mediaController.state.value.autoDetectEnabled) {
+                    probeActiveTabMedia()
+                }
+                // Keep the foreground source responsive when Android backgrounds the Activity.
+                // A shorter cadence reduces the chance that the MediaSession starts after Home is pressed.
+                delay(if (mediaController.state.value.isActive) 500L else 650L)
             }
         }
 
@@ -777,6 +880,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             context = appContext,
             runtime = runtime,
             isDesktopMode = tab.isDesktopMode,
+            allowBackgroundMediaPlayback = mediaController.state.value.backgroundPlaybackEnabled,
             adBlockEngine = adBlockEngine,
             adFilterController = adFilterController,
             popupRedirectGuard = popupRedirectGuard,
@@ -1373,6 +1477,14 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun setMediaBackgroundPlaybackEnabled(enabled: Boolean) {
+        webViews.values.forEach { webView ->
+            runCatching { webView.settings.mediaPlaybackRequiresUserGesture = !enabled }
+        }
+        mediaController.applyPreferences(
+            autoDetect = mediaController.state.value.autoDetectEnabled,
+            backgroundPlayback = enabled,
+            showMiniControls = mediaController.state.value.showMiniControls,
+        )
         viewModelScope.launch { repository.setMediaBackgroundPlaybackEnabled(enabled) }
     }
 
@@ -1380,13 +1492,41 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { repository.setMediaMiniControlsEnabled(enabled) }
     }
 
+    /** Starts/refreshes the media foreground service before Android backgrounds the Activity. */
+    fun prepareForBackgroundPlayback() {
+        mediaController.onHostActivityLeaving()
+        persistWorkspaceNow()
+    }
+
+    /** Lets the media controller resume normal DOM-miss handling after the Activity returns. */
+    fun onHostActivityReturned() {
+        mediaController.onHostActivityReturned()
+    }
+
     fun probeActiveTabMedia() {
-        val active = uiState.value.activeTab ?: return
-        val wv = webViews[active.id] ?: return
-        val pageUrl = active.url
-        val host = UrlUtils.displayHostOrUrl(pageUrl)
+        if (!mediaController.state.value.autoDetectEnabled) return
+        val current = mediaController.state.value
+        val activeId = uiState.value.activeTabId.takeIf { it > 0L }
+        val sourceId = current.sourceTabId
+        val orderedTabIds = buildList {
+            sourceId?.let { add(it) }
+            activeId?.takeIf { it != sourceId }?.let { add(it) }
+        }
+        orderedTabIds.forEach(::probeMediaInTab)
+    }
+
+    private fun probeMediaInTab(tabId: Long) {
+        val tab = uiState.value.tabs.firstOrNull { it.id == tabId }
+        val wv = webViews[tabId]
+        if (tab == null || wv == null) {
+            mediaProbeMisses.remove(tabId)
+            mediaController.onMediaUnavailable(tabId)
+            return
+        }
         wv.post {
             try {
+                val pageUrl = wv.url?.takeIf { it.isNotBlank() && it != "about:blank" } ?: tab.url
+                val host = UrlUtils.displayHostOrUrl(pageUrl)
                 wv.evaluateJavascript(com.example.media.BrowserMediaController.buildProbeScript()) { raw ->
                     if (raw.isNullOrBlank() || raw == "null") return@evaluateJavascript
                     try {
@@ -1397,17 +1537,29 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                         }
                         val obj = org.json.JSONObject(unwrapped)
                         if (obj.optBoolean("found", false)) {
-                            mediaController.onMediaDetected(
-                                tabId = active.id,
-                                title = obj.optString("title", active.title),
+                            mediaProbeMisses.remove(tabId)
+                            val isPlaying = obj.optBoolean("playing", false)
+                            if (isPlaying || mediaController.state.value.sourceTabId == tabId) {
+                                mediaController.onMediaDetected(
+                                tabId = tabId,
+                                title = obj.optString("title", wv.title ?: tab.title),
                                 sourceUrl = pageUrl,
                                 sourceHost = host,
                                 isVideo = obj.optBoolean("isVideo", false),
-                                isPlaying = obj.optBoolean("playing", false),
+                                isPlaying = isPlaying,
                                 positionMs = obj.optLong("posMs", 0L),
                                 durationMs = obj.optLong("durMs", 0L),
                                 isDrmOrLimited = obj.optBoolean("drm", false),
-                            )
+                                )
+                            }
+                        } else {
+                            val misses = (mediaProbeMisses[tabId] ?: 0) + 1
+                            mediaProbeMisses[tabId] = misses
+                            // Avoid dropping the MediaSession during short DOM re-renders or source swaps.
+                            if (misses >= 5) {
+                                mediaProbeMisses.remove(tabId)
+                                mediaController.onMediaUnavailable(tabId)
+                            }
                         }
                     } catch (_: Throwable) {
                     }
@@ -2070,8 +2222,15 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     fun persistAllWebViewStates() {
         val tabs = uiState.value.tabs
+        val media = mediaController.state.value
+        val keepPlayingMediaTabId = media.sourceTabId.takeIf {
+            media.isPlaying && media.backgroundPlaybackEnabled
+        }
         viewModelScope.launch {
             tabs.forEach { tab ->
+                // Saving the active WebView's navigation bundle while it is playing can disturb
+                // Chromium's background media pipeline. Leave this source live while audio is active.
+                if (tab.id == keepPlayingMediaTabId) return@forEach
                 val webView = webViews[tab.id] ?: return@forEach
                 if (!UrlUtils.isHomeUrl(tab.url)) {
                     val blob = WebViewStateCodec.saveToBytes(webView)
@@ -2141,6 +2300,12 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             )
         }
         if (url == "about:blank" || UrlUtils.isHomeUrl(url)) return
+
+        // Probe as soon as navigation finishes instead of waiting for the next periodic tick.
+        viewModelScope.launch {
+            delay(250L)
+            probeMediaInTab(tabId)
+        }
 
         val resolvedTitle = title.ifBlank { UrlUtils.displayHostOrUrl(url) }
         viewModelScope.launch {
@@ -2577,6 +2742,147 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         _events.tryEmit(BrowserUiEvent.LaunchSafFolderPicker)
     }
 
+    fun requestInitialRootFolderPicker() {
+        pendingSafRequest = PendingSafRequest.InitialRootFolder
+        _events.tryEmit(BrowserUiEvent.LaunchSafFolderPicker)
+    }
+
+    fun requestWorkspaceFolderPicker() {
+        pendingSafRequest = PendingSafRequest.WorkspaceRootFolder
+        _events.tryEmit(BrowserUiEvent.LaunchSafFolderPicker)
+    }
+
+    fun persistWorkspaceNow() {
+        viewModelScope.launch { persistWorkspaceSnapshot() }
+    }
+
+    private suspend fun persistWorkspaceSnapshot() = workspaceSnapshotMutex.withLock {
+        val settings = repository.settings.first()
+        val workspaceUri = settings.workspaceFolderUri
+        val hasPermission = withContext(Dispatchers.IO) {
+            workspaceUri.isNotBlank() && SafLibrarySaver.hasValidTreePermission(appContext, workspaceUri)
+        }
+        if (!hasPermission) return@withLock
+        runCatching {
+            val filterPreferences = adFilterController.exportFilterPreferences().map { spec ->
+                BackupAdFilterRecord(
+                    name = spec.name,
+                    url = spec.url,
+                    isEnabled = spec.isEnabled,
+                )
+            }
+            val snapshot = withContext(Dispatchers.IO) {
+                repository.exportBackupSnapshot(
+                    appVersionName = BuildConfig.VERSION_NAME,
+                    appVersionCode = BuildConfig.VERSION_CODE,
+                    adFilterLists = filterPreferences,
+                )
+            }
+            WorkspaceDataManager.writeSnapshot(appContext, workspaceUri, snapshot).getOrThrow()
+        }
+    }
+
+    private suspend fun restoreWorkspaceIfFreshInstall(workspaceUri: String): Boolean {
+        val currentSettings = repository.settings.first()
+        if (currentSettings.initialSetupCompleted) return false
+
+        val tabs = repository.getTabsOnce()
+        val hasLocalData = repository.bookmarks.first().isNotEmpty() ||
+            repository.history.first().isNotEmpty() ||
+            repository.seriesPresets.first().isNotEmpty() ||
+            repository.mangaTags.first().isNotEmpty() ||
+            repository.readingProgressMap.first().isNotEmpty() ||
+            repository.customBlockRules.first().isNotEmpty() ||
+            repository.siteAdBlockOverrides.first().isNotEmpty() ||
+            tabs.any { !UrlUtils.isHomeUrl(it.url) }
+        if (hasLocalData) return false
+
+        val parsed = WorkspaceDataManager.readSnapshot(appContext, workspaceUri)
+        val snapshot = (parsed as? BackupParseResult.Success)?.snapshot ?: return false
+        if (snapshot.countsSummary().totalRecords == 0) return false
+
+        val pathPlan = withContext(Dispatchers.IO) {
+            com.example.data.backup.SmartPathRestoreManager.buildPlan(
+                snapshot = snapshot,
+                currentSettings = currentSettings,
+                currentDirectories = currentSettings.libraryDirectoriesConfig,
+                probe = { uriString, pathHint ->
+                    com.example.data.backup.SmartPathRestoreManager.probeWithAndroidSaf(
+                        appContext,
+                        uriString,
+                        pathHint,
+                    )
+                },
+            )
+        }
+        val report = withContext(Dispatchers.IO) {
+            repository.applyBackupSnapshot(
+                snapshot = snapshot,
+                mode = ImportMode.REPLACE,
+                fallbackHomeTitle = appContext.getString(R.string.tabs_home_title),
+                permissionChecker = { uri -> SafLibrarySaver.hasReadTreePermission(appContext, uri) },
+            )
+        }
+        val afterImportSettings = repository.settings.first()
+        val pathResult = withContext(Dispatchers.IO) {
+            com.example.data.backup.SmartPathRestoreManager.applyPlanAtomically(
+                plan = pathPlan,
+                currentSettings = currentSettings,
+                currentDirectories = afterImportSettings.libraryDirectoriesConfig,
+                persistPaths = { manga, converter, excluder, directories ->
+                    repository.setMangaLibraryUri(manga)
+                    repository.setConverterOutputUri(converter)
+                    repository.setExcluderMangaUri(excluder)
+                    repository.setLibraryDirectoriesConfig(directories)
+                },
+            )
+        }
+        if (pathResult.rolledBack) {
+            _events.tryEmit(
+                BrowserUiEvent.ShowMessage(
+                    pathResult.errorMessage ?: "กู้คืน Path จาก Workspace ไม่สำเร็จ — เก็บค่าเดิมไว้",
+                ),
+            )
+        }
+
+        val restoredSettings = repository.settings.first()
+        adBlockEngine.globalEnabled = restoredSettings.globalAdBlockEnabled
+        adFilterController.setGlobalEnabled(restoredSettings.globalAdBlockEnabled)
+        popupRedirectGuard.enabled = restoredSettings.popupBlockerEnabled
+        if (snapshot.adFilterLists.isNotEmpty()) {
+            adFilterController.applyFilterPreferences(
+                items = snapshot.adFilterLists.map {
+                    AdFilterController.FilterListPreferenceSpec(
+                        name = it.name,
+                        url = it.url,
+                        isEnabled = it.isEnabled,
+                    )
+                },
+                replaceExisting = true,
+            )
+        }
+        adBlockEngine.updateSiteOverrides(repository.getSiteOverridesOnce())
+        adBlockEngine.updateCustomBlockRules(repository.getCustomBlockRulesOnce())
+        mangaEnhancementManager.applyConfigFromPreferences(restoredSettings.enhancerConfigJson)
+        if (restoredSettings.enhancerModelsMetadataJson.isNotBlank()) {
+            mangaEnhancementManager.restoreMetadataFromBackup(restoredSettings.enhancerModelsMetadataJson)
+        }
+        quickConverterCoordinator.refreshOutputFolderDisplay()
+        _directoryHealth.value = DirectoryHealthChecker.evaluate(appContext, restoredSettings)
+        if (restoredSettings.initialSetupCompleted && _directoryHealth.value.coreLibraryReady) {
+            _showInitialSetup.value = false
+        }
+        if (libraryState.value.isLibraryOpen) {
+            libraryCoordinator.refreshLibrary(selectDefaultOnOpen = true)
+        }
+        _events.tryEmit(
+            BrowserUiEvent.ShowMessage(
+                "กู้คืนข้อมูลจาก Workspace 2seekr แล้ว (${report.importedHistory} history, ${report.importedBookmarks} bookmarks)",
+            ),
+        )
+        return true
+    }
+
     fun requestExcluderMangaFolderPicker() {
         pendingSafRequest = PendingSafRequest.ExcluderManga
         _events.tryEmit(BrowserUiEvent.LaunchSafFolderPicker)
@@ -2945,22 +3251,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun openReFix() {
-        if (!_directoryHealth.value.isExcluderReady) {
-            _events.tryEmit(
-                BrowserUiEvent.ShowMessage(
-                    appContext.getString(R.string.excluder_manga_required_notice),
-                ),
-            )
-            return
-        }
-        if (!_directoryHealth.value.isConverterPathReady) {
-            _events.tryEmit(
-                BrowserUiEvent.ShowMessage(
-                    appContext.getString(R.string.cbz_reformat_pick_folder_prompt),
-                ),
-            )
-            return
-        }
+        // ReFixCoordinator re-reads settings and validates current SAF grants on every open.
+        // Do not gate this action using the asynchronously refreshed directoryHealth cache.
         reFixCoordinator.openOrReopen()
     }
 
@@ -3207,6 +3499,50 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 }
             }
 
+            PendingSafRequest.WorkspaceRootFolder -> {
+                if (!SafLibrarySaver.persistTreePermission(appContext, treeUri)) {
+                    _events.tryEmit(
+                        BrowserUiEvent.ShowMessage(
+                            appContext.getString(R.string.library_directory_inaccessible),
+                        ),
+                    )
+                    return
+                }
+                viewModelScope.launch {
+                    workspaceSyncReady = false
+                    val workspaceResult = withContext(Dispatchers.IO) {
+                        WorkspaceDataManager.ensureWorkspaceTreeUriWithStatus(appContext, treeUri)
+                    }
+                    val workspaceUri = workspaceResult?.treeUri?.toString().orEmpty()
+                    if (workspaceUri.isBlank()) {
+                        workspaceSyncReady = true
+                        _events.tryEmit(
+                            BrowserUiEvent.ShowMessage("ไม่สามารถสร้างโฟลเดอร์ 2seekr ในตำแหน่งที่เลือกได้"),
+                        )
+                        return@launch
+                    }
+                    repository.setWorkspaceFolderUri(workspaceUri)
+                    try {
+                        restoreWorkspaceIfFreshInstall(workspaceUri)
+                    } catch (error: Exception) {
+                        _events.tryEmit(
+                            BrowserUiEvent.ShowMessage(
+                                "ไม่สามารถกู้คืน Workspace 2seekr ได้: ${error.message.orEmpty().take(120)}",
+                            ),
+                        )
+                    } finally {
+                        workspaceSyncReady = true
+                    }
+                    persistWorkspaceSnapshot()
+                    val messageRes = if (workspaceResult?.created == true) {
+                        R.string.workspace_created_notice
+                    } else {
+                        R.string.workspace_connected_notice
+                    }
+                    _events.tryEmit(BrowserUiEvent.ShowMessage(appContext.getString(messageRes)))
+                }
+            }
+
             PendingSafRequest.ConverterOutput -> {
                 if (!SafLibrarySaver.persistTreePermission(appContext, treeUri)) {
                     _events.tryEmit(
@@ -3280,6 +3616,157 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 }
             }
 
+            PendingSafRequest.WorkspaceRootFolder -> {
+                if (!SafLibrarySaver.persistTreePermission(appContext, treeUri)) {
+                    _events.tryEmit(
+                        BrowserUiEvent.ShowMessage(
+                            appContext.getString(R.string.library_directory_inaccessible),
+                        ),
+                    )
+                    return
+                }
+                viewModelScope.launch {
+                    workspaceSyncReady = false
+                    val workspaceUri = withContext(Dispatchers.IO) {
+                        WorkspaceDataManager.ensureWorkspaceTreeUri(appContext, treeUri)
+                    }?.toString().orEmpty()
+                    if (workspaceUri.isBlank()) {
+                        workspaceSyncReady = true
+                        _events.tryEmit(
+                            BrowserUiEvent.ShowMessage("ไม่สามารถสร้างโฟลเดอร์ 2seekr ในตำแหน่งที่เลือกได้"),
+                        )
+                        return@launch
+                    }
+                    repository.setWorkspaceFolderUri(workspaceUri)
+                    try {
+                        restoreWorkspaceIfFreshInstall(workspaceUri)
+                    } catch (error: Exception) {
+                        _events.tryEmit(
+                            BrowserUiEvent.ShowMessage(
+                                "ไม่สามารถกู้คืน Workspace 2seekr ได้: ${error.message.orEmpty().take(120)}",
+                            ),
+                        )
+                    } finally {
+                        workspaceSyncReady = true
+                    }
+                    persistWorkspaceSnapshot()
+                    _events.tryEmit(
+                        BrowserUiEvent.ShowMessage("เชื่อมต่อ Workspace 2seekr แล้ว — บันทึกข้อมูลอัตโนมัติ"),
+                    )
+                }
+            }
+
+            PendingSafRequest.InitialRootFolder -> {
+                if (!SafLibrarySaver.persistTreePermission(appContext, treeUri)) {
+                    _events.tryEmit(
+                        BrowserUiEvent.ShowMessage(
+                            appContext.getString(R.string.library_directory_inaccessible),
+                        ),
+                    )
+                    return
+                }
+                viewModelScope.launch {
+                    val created = withContext(Dispatchers.IO) {
+                        Triple(
+                            SafLibrarySaver.ensureSubdirectoryTreeUri(
+                                context = appContext,
+                                parentTreeUri = treeUri,
+                                preferredName = LibraryDirectoryConfig.DEFAULT_MANGA_LIBRARY_NAME,
+                                aliases = setOf("Manga"),
+                            ),
+                            SafLibrarySaver.ensureSubdirectoryTreeUri(
+                                context = appContext,
+                                parentTreeUri = treeUri,
+                                preferredName = LibraryDirectoryConfig.DEFAULT_DESTINATION_NAME,
+                                aliases = setOf("CBZ"),
+                            ),
+                            SafLibrarySaver.ensureSubdirectoryTreeUri(
+                                context = appContext,
+                                parentTreeUri = treeUri,
+                                preferredName = LibraryDirectoryConfig.DEFAULT_EXCLUDER_MANGA_NAME,
+                                aliases = setOf("Excluder"),
+                            ),
+                        )
+                    }
+                    val mangaFolderUri = created.first?.toString().orEmpty()
+                    val converterFolderUri = created.second?.toString().orEmpty()
+                    val excluderFolderUri = created.third?.toString().orEmpty()
+                    val workspaceResult = withContext(Dispatchers.IO) {
+                        WorkspaceDataManager.ensureWorkspaceTreeUriWithStatus(appContext, treeUri)
+                    }
+                    val workspaceFolderUri = workspaceResult?.treeUri?.toString().orEmpty()
+                    if (mangaFolderUri.isBlank() || converterFolderUri.isBlank() ||
+                        excluderFolderUri.isBlank() || workspaceFolderUri.isBlank()
+                    ) {
+                        _events.tryEmit(
+                            BrowserUiEvent.ShowMessage(
+                                appContext.getString(R.string.setup_root_folder_creation_failed),
+                            ),
+                        )
+                        return@launch
+                    }
+
+                    workspaceSyncReady = false
+                    repository.setMangaLibraryUri(mangaFolderUri)
+                    repository.setConverterOutputUri(converterFolderUri)
+                    repository.setExcluderMangaUri(excluderFolderUri)
+                    repository.setWorkspaceFolderUri(workspaceFolderUri)
+                    val settings = repository.settings.first()
+                    var config = LibraryDirectoryManager.initializeOrSync(
+                        config = settings.libraryDirectoriesConfig,
+                        legacyMangaLibraryUri = mangaFolderUri,
+                        legacyConverterOutputUri = converterFolderUri,
+                        legacyExcluderMangaUri = excluderFolderUri,
+                    )
+                    config = LibraryDirectoryManager.syncDefaultUriFromSettings(
+                        config = config,
+                        kind = DefaultDirectoryKind.MANGA_LIBRARY,
+                        newUri = mangaFolderUri,
+                    )
+                    config = LibraryDirectoryManager.syncDefaultUriFromSettings(
+                        config = config,
+                        kind = DefaultDirectoryKind.DESTINATION,
+                        newUri = converterFolderUri,
+                    )
+                    config = LibraryDirectoryManager.syncDefaultUriFromSettings(
+                        config = config,
+                        kind = DefaultDirectoryKind.EXCLUDER_MANGA,
+                        newUri = excluderFolderUri,
+                    )
+                    repository.setLibraryDirectoriesConfig(config)
+                    try {
+                        restoreWorkspaceIfFreshInstall(workspaceFolderUri)
+                    } catch (error: Exception) {
+                        _events.tryEmit(
+                            BrowserUiEvent.ShowMessage(
+                                "ไม่สามารถกู้คืน Workspace 2seekr ได้: ${error.message.orEmpty().take(120)}",
+                            ),
+                        )
+                    } finally {
+                        workspaceSyncReady = true
+                    }
+                    mangaCoordinator.onSafFolderPicked(mangaFolderUri)
+                    quickConverterCoordinator.refreshOutputFolderDisplay()
+                    _directoryHealth.value = DirectoryHealthChecker.evaluate(
+                        appContext,
+                        repository.settings.first(),
+                    )
+                    if (libraryState.value.isLibraryOpen) {
+                        libraryCoordinator.refreshLibrary(
+                            preferredSelectionId = LibraryDirectoryConfig.DEFAULT_MANGA_LIBRARY_ID,
+                        )
+                    }
+                    val readyMessageRes = if (workspaceResult?.created == true) {
+                        R.string.setup_root_folder_ready_workspace_created
+                    } else {
+                        R.string.setup_root_folder_ready
+                    }
+                    _events.tryEmit(
+                        BrowserUiEvent.ShowMessage(appContext.getString(readyMessageRes)),
+                    )
+                }
+            }
+
             PendingSafRequest.MangaLibrary -> {
                 if (!SafLibrarySaver.persistTreePermission(appContext, treeUri)) {
                     _events.tryEmit(
@@ -3319,6 +3806,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         pendingSafRequest = PendingSafRequest.MangaLibrary
         when (request) {
             PendingSafRequest.MangaLibrary -> mangaCoordinator.onSafPickerCancelled()
+            PendingSafRequest.InitialRootFolder,
+            PendingSafRequest.WorkspaceRootFolder,
             PendingSafRequest.ConverterOutput,
             PendingSafRequest.ExcluderManga,
             PendingSafRequest.CbzReformatOutput,

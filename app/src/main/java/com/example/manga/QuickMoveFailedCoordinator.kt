@@ -18,6 +18,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
@@ -61,6 +63,7 @@ data class QuickMoveFailedUiState(
     val isOpen: Boolean = false,
     val isScanning: Boolean = false,
     val isMoving: Boolean = false,
+    val processJobId: String? = null,
     val scannedDirectoryName: String = "",
     val scannedTreeUri: String = "",
     val excluderTreeUri: String = "",
@@ -73,7 +76,7 @@ data class QuickMoveFailedUiState(
     val resultSummary: QuickMoveResultSummary? = null,
 ) {
     val isJobActiveInBackground: Boolean
-        get() = (isScanning || isMoving) && !isOpen
+        get() = (isScanning || isMoving || !processJobId.isNullOrBlank()) && !isOpen
 }
 
 class QuickMoveFailedCoordinator(
@@ -99,8 +102,95 @@ class QuickMoveFailedCoordinator(
         _state.update { it.copy(isOpen = true) }
     }
 
+    fun restoreWaitingWorkflowOnStartup() {
+        restoreWaitingWorkflow(isOpen = false)
+    }
+
+    private fun restoreWaitingWorkflow(isOpen: Boolean): Boolean {
+        val waitingJob = processCenter?.uiState?.value?.jobs?.firstOrNull { job ->
+            job.type == com.example.process.ProcessJobType.VALIDATION &&
+                job.status == com.example.process.ProcessJobStatus.WAITING_FOR_USER &&
+                runCatching { JSONObject(job.checkpointJson).optString("kind") == "quick_move_failed" }.getOrDefault(false)
+        } ?: return false
+        return try {
+            val json = JSONObject(waitingJob.checkpointJson)
+            val itemsJson = json.getJSONArray("failedItems")
+            val failedItems = buildList {
+                for (index in 0 until itemsJson.length()) {
+                    val item = itemsJson.getJSONObject(index)
+                    val type = LibraryFileType.entries.firstOrNull {
+                        it.name == item.optString("fileType")
+                    } ?: continue
+                    val uri = item.optString("documentUri")
+                    if (uri.isBlank()) continue
+                    add(
+                        QuickMoveFailedItem(
+                            documentUri = Uri.parse(uri),
+                            fileName = item.optString("fileName"),
+                            relativePath = item.optString("relativePath"),
+                            fileType = type,
+                            sizeBytes = item.optLong("sizeBytes"),
+                            failureReason = item.optString("failureReason"),
+                        ),
+                    )
+                }
+            }
+            if (failedItems.isEmpty()) return false
+            _state.value = QuickMoveFailedUiState(
+                isOpen = isOpen,
+                processJobId = waitingJob.jobId,
+                scannedDirectoryName = json.optString("scannedDirectoryName"),
+                scannedTreeUri = json.optString("scannedTreeUri"),
+                excluderTreeUri = json.optString("excluderTreeUri"),
+                excluderFolderName = json.optString("excluderFolderName"),
+                totalFilesScanned = json.optInt("totalFilesScanned"),
+                skippedIoErrorCount = json.optInt("skippedIoErrorCount"),
+                failedItems = failedItems,
+            )
+            processCenter.registerWorkflowContinueHandler(waitingJob.jobId) {
+                _state.update { it.copy(isOpen = true) }
+            }
+            processCenter.registerCancelCallback(waitingJob.jobId) {
+                _state.update { QuickMoveFailedUiState() }
+            }
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun buildWorkflowCheckpoint(state: QuickMoveFailedUiState): String =
+        JSONObject().apply {
+            put("kind", "quick_move_failed")
+            put("version", 1)
+            put("scannedDirectoryName", state.scannedDirectoryName)
+            put("scannedTreeUri", state.scannedTreeUri)
+            put("excluderTreeUri", state.excluderTreeUri)
+            put("excluderFolderName", state.excluderFolderName)
+            put("totalFilesScanned", state.totalFilesScanned)
+            put("skippedIoErrorCount", state.skippedIoErrorCount)
+            put("failedItems", JSONArray().apply {
+                state.failedItems.forEach { item ->
+                    put(
+                        JSONObject().apply {
+                            put("documentUri", item.documentUri.toString())
+                            put("fileName", item.fileName)
+                            put("relativePath", item.relativePath)
+                            put("fileType", item.fileType.name)
+                            put("sizeBytes", item.sizeBytes)
+                            put("failureReason", item.failureReason)
+                        },
+                    )
+                }
+            })
+        }.toString()
+
     fun openAndScan(currentDirectory: LibraryDirectoryEntry?, currentTreeUri: String) {
         val current = _state.value
+        if (current.processJobId != null && current.failedItems.isNotEmpty()) {
+            _state.update { it.copy(isOpen = true) }
+            return
+        }
         if (current.isScanning || current.isMoving) {
             _state.update { it.copy(isOpen = true) }
             return
@@ -176,13 +266,36 @@ class QuickMoveFailedCoordinator(
                         supportsPause = true,
                         isDestructive = false,
                         dedupeKey = "quick_move_scan_${currentTreeUri.hashCode()}",
+                        resourceKeys = setOf(currentTreeUri, excluderUri),
+                        lockMode = com.example.process.JobLockMode.READ,
                         onCancelRequested = { scanJob?.cancel() },
                     ),
                 )
             } else {
                 null
             }
+            if (processCenter != null && docs.isNotEmpty() && pcJob == null) {
+                _state.update {
+                    it.copy(
+                        isScanning = false,
+                        errorMessage = "Process Center ไม่สามารถเริ่ม Scan ได้ กรุณาลองใหม่",
+                    )
+                }
+                return@launch
+            }
+            pcJob?.let { job ->
+                processCenter?.defineWorkflow(
+                    jobId = job.jobId,
+                    steps = listOf(
+                        com.example.process.ProcessWorkflowStepSpec("scan", "Validate archives"),
+                        com.example.process.ProcessWorkflowStepSpec("select", "Review corrupted files", requiresUserAction = true),
+                        com.example.process.ProcessWorkflowStepSpec("move", "Move files to Excluder Manga"),
+                        com.example.process.ProcessWorkflowStepSpec("report", "Move report"),
+                    ),
+                )
+            }
             activeScanProcessJobId = pcJob?.jobId
+            _state.update { it.copy(processJobId = pcJob?.jobId) }
 
             try {
                 for (doc in docs) {
@@ -239,25 +352,53 @@ class QuickMoveFailedCoordinator(
                         progressText = "",
                     )
                 }
-                pcJob?.let {
-                    processCenter?.completeJob(
-                        jobId = it.jobId,
-                        finalStatus = if (skippedIo > 0) {
-                            com.example.process.ProcessJobStatus.COMPLETED_WITH_WARNINGS
-                        } else {
-                            com.example.process.ProcessJobStatus.COMPLETED
-                        },
-                        completedItems = scannedCount,
-                        totalItems = docs.size,
-                        warningItems = skippedIo,
-                        summaryMessage = "Validation complete: ${failedList.size} corrupted found out of $scannedCount",
-                    )
+                pcJob?.let { job ->
+                    if (failedList.isNotEmpty()) {
+                        val checkpoint = buildWorkflowCheckpoint(_state.value.copy(processJobId = job.jobId))
+                        val parked = processCenter?.waitForUser(
+                            jobId = job.jobId,
+                            completedStepKey = "scan",
+                            waitingStepKey = "select",
+                            stageLabel = "Review ${failedList.size} corrupted file(s) before moving",
+                            checkpointJson = checkpoint,
+                        ) == true
+                        if (!parked) error("Could not persist Quick Move Failed review checkpoint")
+                        processCenter?.registerWorkflowContinueHandler(job.jobId) {
+                            _state.update { currentState -> currentState.copy(isOpen = true) }
+                        }
+                        processCenter?.registerCancelCallback(job.jobId) {
+                            _state.update { currentState -> QuickMoveFailedUiState() }
+                        }
+                        _state.update { it.copy(processJobId = job.jobId) }
+                    } else {
+                        processCenter?.finishWorkflowStep(job.jobId, "scan")
+                        processCenter?.finishWorkflowStep(job.jobId, "select", com.example.process.ProcessWorkflowStepStatus.SKIPPED, "No corrupted files found")
+                        processCenter?.finishWorkflowStep(job.jobId, "move", com.example.process.ProcessWorkflowStepStatus.SKIPPED)
+                        processCenter?.finishWorkflowStep(job.jobId, "report", com.example.process.ProcessWorkflowStepStatus.SKIPPED)
+                        processCenter?.completeJob(
+                            jobId = job.jobId,
+                            finalStatus = if (skippedIo > 0) {
+                                com.example.process.ProcessJobStatus.COMPLETED_WITH_WARNINGS
+                            } else {
+                                com.example.process.ProcessJobStatus.COMPLETED
+                            },
+                            completedItems = scannedCount,
+                            totalItems = docs.size,
+                            warningItems = skippedIo,
+                            summaryMessage = "Validation complete: no corrupted files found",
+                        )
+                        _state.update { it.copy(processJobId = null) }
+                    }
                 }
                 if (!_state.value.isOpen && docs.isNotEmpty()) {
                     onNotify("Quick Move Failed สแกนเสร็จสิ้น: พบไฟล์เสีย ${failedList.size} ไฟล์")
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 pcJob?.let {
+                    processCenter?.finishWorkflowStep(it.jobId, "scan", com.example.process.ProcessWorkflowStepStatus.SKIPPED)
+                    processCenter?.finishWorkflowStep(it.jobId, "select", com.example.process.ProcessWorkflowStepStatus.SKIPPED)
+                    processCenter?.finishWorkflowStep(it.jobId, "move", com.example.process.ProcessWorkflowStepStatus.SKIPPED)
+                    processCenter?.finishWorkflowStep(it.jobId, "report", com.example.process.ProcessWorkflowStepStatus.SKIPPED)
                     processCenter?.completeJob(
                         jobId = it.jobId,
                         finalStatus = com.example.process.ProcessJobStatus.CANCELLED,
@@ -269,10 +410,25 @@ class QuickMoveFailedCoordinator(
                 _state.update {
                     it.copy(
                         isScanning = false,
+                        processJobId = null,
                         progressText = "ยกเลิกการสแกนแล้ว",
                     )
                 }
                 throw e
+            } catch (e: Throwable) {
+                pcJob?.let {
+                    processCenter?.finishWorkflowStep(it.jobId, "scan", com.example.process.ProcessWorkflowStepStatus.FAILED, e.message ?: "Validation failed")
+                    processCenter?.finishWorkflowStep(it.jobId, "select", com.example.process.ProcessWorkflowStepStatus.SKIPPED)
+                    processCenter?.finishWorkflowStep(it.jobId, "move", com.example.process.ProcessWorkflowStepStatus.SKIPPED)
+                    processCenter?.finishWorkflowStep(it.jobId, "report", com.example.process.ProcessWorkflowStepStatus.SKIPPED)
+                    processCenter?.completeJob(
+                        jobId = it.jobId,
+                        finalStatus = com.example.process.ProcessJobStatus.FAILED,
+                        summaryMessage = "Quick Move Failed scan failed",
+                        errorMessage = e.message.orEmpty(),
+                    )
+                }
+                _state.update { it.copy(isScanning = false, processJobId = null, errorMessage = e.message ?: "Scan failed") }
             } finally {
                 activeScanProcessJobId = null
             }
@@ -284,7 +440,7 @@ class QuickMoveFailedCoordinator(
      * scanning or moving jobs.
      */
     fun close() {
-        val running = _state.value.isScanning || _state.value.isMoving
+        val running = _state.value.isScanning || _state.value.isMoving || _state.value.processJobId != null
         if (running) {
             _state.update { it.copy(isOpen = false) }
             onNotify("Quick Move Failed กำลังทำงานในเบื้องหลัง (ดูความคืบหน้าได้ใน Process Center)")
@@ -330,28 +486,46 @@ class QuickMoveFailedCoordinator(
         moveJob = scope.launch(Dispatchers.IO) {
             var movedCount = 0
             var failedCount = 0
+            var cancelled = false
             val failureDetails = mutableListOf<String>()
-            val pcJob = processCenter?.startJobOrNull(
-                com.example.process.JobSubmissionRequest(
-                    type = com.example.process.ProcessJobType.MOVE_FAILED_FILES,
-                    displayName = "Quick Move Failed (${current.failedItems.size})",
-                    sourceLocation = current.scannedDirectoryName,
-                    destinationLocation = current.excluderFolderName,
-                    totalItems = current.failedItems.size,
+            val existingJob = current.processJobId?.let { id ->
+                processCenter?.uiState?.value?.jobs?.firstOrNull { it.jobId == id }
+            }
+            val resumed = existingJob?.status == com.example.process.ProcessJobStatus.WAITING_FOR_USER &&
+                processCenter?.resumeWorkflowStep(
+                    jobId = existingJob.jobId,
+                    stepKey = "move",
+                    stageLabel = "Moving corrupted files to Excluder Manga",
+                    resourceKeys = current.failedItems.map { it.documentUri.toString() }.toSet() + current.excluderTreeUri,
+                    lockMode = com.example.process.JobLockMode.WRITE,
                     supportsPause = true,
                     isDestructive = true,
-                    dedupeKey = "quick_move_failed_${current.scannedTreeUri.hashCode()}",
-                    resourceKeys = current.failedItems.map { it.documentUri.toString() }.toSet(),
-                    onCancelRequested = { moveJob?.cancel() },
-                ),
-            )
+                ) == true
+            if (processCenter != null && !resumed) {
+                _state.update { it.copy(isMoving = false, errorMessage = "ไม่สามารถดำเนินการต่อใน Process Center ได้ กรุณาลองใหม่") }
+                onNotify("ไม่สามารถดำเนินการต่อได้ เนื่องจากมีงานอื่นล็อกไฟล์หรือโฟลเดอร์อยู่")
+                return@launch
+            }
+            val pcJob = existingJob?.takeIf { resumed }
+            if (pcJob != null) {
+                processCenter?.registerCancelCallback(pcJob.jobId) { moveJob?.cancel() }
+                processCenter?.updateProgress(
+                    jobId = pcJob.jobId,
+                    completedItems = 0,
+                    totalItems = current.failedItems.size,
+                    currentStage = "Moving failed files",
+                )
+            }
             activeMoveProcessJobId = pcJob?.jobId
 
             try {
                 for ((idx, item) in current.failedItems.withIndex()) {
                     if (pcJob != null) {
                         processCenter?.awaitIfPaused(pcJob.jobId)
-                        if (processCenter?.isCancelRequested(pcJob.jobId) == true) break
+                        if (processCenter?.isCancelRequested(pcJob.jobId) == true) {
+                            cancelled = true
+                            break
+                        }
                     }
                     _state.update {
                         it.copy(
@@ -403,9 +577,26 @@ class QuickMoveFailedCoordinator(
                     }
                 }
                 pcJob?.let {
+                    processCenter?.finishWorkflowStep(
+                        it.jobId,
+                        "move",
+                        when {
+                            cancelled -> com.example.process.ProcessWorkflowStepStatus.SKIPPED
+                            failedCount > 0 && movedCount == 0 -> com.example.process.ProcessWorkflowStepStatus.FAILED
+                            else -> com.example.process.ProcessWorkflowStepStatus.COMPLETED
+                        },
+                        description = "$movedCount moved, $failedCount failed",
+                    )
+                    if (cancelled) {
+                        processCenter?.finishWorkflowStep(it.jobId, "report", com.example.process.ProcessWorkflowStepStatus.SKIPPED)
+                    } else {
+                        processCenter?.updateWorkflowStep(it.jobId, "report", com.example.process.ProcessWorkflowStepStatus.CURRENT)
+                        processCenter?.finishWorkflowStep(it.jobId, "report", com.example.process.ProcessWorkflowStepStatus.COMPLETED)
+                    }
                     processCenter?.completeJob(
                         jobId = it.jobId,
                         finalStatus = when {
+                            cancelled -> com.example.process.ProcessJobStatus.CANCELLED
                             failedCount > 0 && movedCount == 0 -> com.example.process.ProcessJobStatus.FAILED
                             failedCount > 0 -> com.example.process.ProcessJobStatus.COMPLETED_WITH_WARNINGS
                             else -> com.example.process.ProcessJobStatus.COMPLETED
@@ -413,11 +604,17 @@ class QuickMoveFailedCoordinator(
                         completedItems = movedCount,
                         totalItems = current.failedItems.size,
                         failedItems = failedCount,
-                        summaryMessage = "Quick Move Failed: $movedCount moved, $failedCount failed",
+                        summaryMessage = if (cancelled) {
+                            "Quick Move Failed cancelled after $movedCount file(s)"
+                        } else {
+                            "Quick Move Failed: $movedCount moved, $failedCount failed"
+                        },
                     )
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 pcJob?.let {
+                    processCenter?.finishWorkflowStep(it.jobId, "move", com.example.process.ProcessWorkflowStepStatus.SKIPPED, "Cancelled by user")
+                    processCenter?.finishWorkflowStep(it.jobId, "report", com.example.process.ProcessWorkflowStepStatus.SKIPPED)
                     processCenter?.completeJob(
                         jobId = it.jobId,
                         finalStatus = com.example.process.ProcessJobStatus.CANCELLED,
@@ -427,7 +624,48 @@ class QuickMoveFailedCoordinator(
                         summaryMessage = "Quick Move Failed cancelled",
                     )
                 }
+                _state.update {
+                    it.copy(
+                        isMoving = false,
+                        processJobId = null,
+                        progressText = "ยกเลิกการย้ายแล้ว",
+                    )
+                }
                 throw e
+            } catch (e: Throwable) {
+                failedCount++
+                failureDetails.add(e.message ?: "Unexpected move error")
+                pcJob?.let {
+                    processCenter?.finishWorkflowStep(
+                        it.jobId,
+                        "move",
+                        com.example.process.ProcessWorkflowStepStatus.FAILED,
+                        e.message ?: "Move failed unexpectedly",
+                    )
+                    processCenter?.finishWorkflowStep(
+                        it.jobId,
+                        "report",
+                        com.example.process.ProcessWorkflowStepStatus.COMPLETED,
+                        description = "Report created with an unexpected move error",
+                    )
+                    processCenter?.completeJob(
+                        jobId = it.jobId,
+                        finalStatus = com.example.process.ProcessJobStatus.FAILED,
+                        completedItems = movedCount,
+                        totalItems = current.failedItems.size,
+                        failedItems = failedCount,
+                        summaryMessage = "Quick Move Failed encountered an unexpected error",
+                        errorMessage = e.message.orEmpty(),
+                    )
+                }
+                _state.update {
+                    it.copy(
+                        isMoving = false,
+                        processJobId = null,
+                        progressText = "",
+                        errorMessage = e.message ?: "Move failed",
+                    )
+                }
             } finally {
                 activeMoveProcessJobId = null
             }
@@ -437,6 +675,7 @@ class QuickMoveFailedCoordinator(
                     isMoving = false,
                     progressText = "",
                     failedItems = emptyList(),
+                    processJobId = null,
                     resultSummary = QuickMoveResultSummary(
                         movedCount = movedCount,
                         failedCount = failedCount,
@@ -468,7 +707,7 @@ class QuickMoveFailedCoordinator(
     ): String? = withContext(Dispatchers.IO) {
         try {
             val rootTreeUri = Uri.parse(excluderTreeUri)
-            val rootDocId = DocumentsContract.getTreeDocumentId(rootTreeUri)
+            val rootDocId = SafLibrarySaver.directoryDocumentId(rootTreeUri)
             val rootDocUri = DocumentsContract.buildDocumentUriUsingTree(rootTreeUri, rootDocId)
 
             val baseStem = MangaMetadataUtils.stripArchiveExtension(item.fileName)
@@ -821,7 +1060,7 @@ class QuickMoveFailedCoordinator(
         excluderTreeUri: String,
     ): List<CompareSourceDoc> = withContext(Dispatchers.IO) {
         val rootTreeUri = Uri.parse(treeUriString)
-        val rootDocId = DocumentsContract.getTreeDocumentId(rootTreeUri)
+        val rootDocId = SafLibrarySaver.directoryDocumentId(rootTreeUri)
         val visited = HashSet<String>()
         val results = mutableListOf<CompareSourceDoc>()
 
