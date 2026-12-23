@@ -6,12 +6,17 @@ import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
 import android.webkit.WebView
+import com.example.browser.BackgroundCapableWebView
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 
 enum class MediaPlaybackStatus {
@@ -86,16 +91,28 @@ class BrowserMediaController(
     private val audioManager = appContext?.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     private var focusRequest: AudioFocusRequest? = null
     private var webViewProvider: ((Long) -> WebView?)? = null
+    private var keepAliveListener: ((Long, Boolean) -> Unit)? = null
+    private val mainHandler by lazy(LazyThreadSafetyMode.NONE) {
+        runCatching { Handler(Looper.getMainLooper()) }.getOrNull()
+    }
+    private val playRequestSeq = AtomicLong(0L)
     @Volatile
     private var backgroundPlaybackRequested = false
+    @Volatile
+    private var resumeOnAudioFocusGain = false
+    @Volatile
+    private var lastKeepAliveTabId: Long? = null
 
     private val _state = MutableStateFlow(BrowserMediaUiState())
     val state: StateFlow<BrowserMediaUiState> = _state.asStateFlow()
 
-    private val focusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
+    internal val focusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
         when (focusChange) {
-            AudioManager.AUDIOFOCUS_LOSS -> if (_state.value.isPlaying) {
-                pause()
+            AudioManager.AUDIOFOCUS_LOSS -> {
+                resumeOnAudioFocusGain = false
+                if (_state.value.isPlaying) {
+                    pauseInternal(fromTransientFocusLoss = false)
+                }
             }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
                 val current = _state.value
@@ -105,17 +122,31 @@ class BrowserMediaController(
                 if (current.isPlaying &&
                     !(backgroundPlaybackRequested && current.backgroundPlaybackEnabled)
                 ) {
-                    pause()
+                    resumeOnAudioFocusGain = true
+                    pauseInternal(fromTransientFocusLoss = true)
                 }
             }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                // Keep playing silently ducked by system audio policies rather than stopping playback.
+            }
             AudioManager.AUDIOFOCUS_GAIN -> {
-                // Intentionally do not auto-resume without user action unless needed
+                if (resumeOnAudioFocusGain) {
+                    resumeOnAudioFocusGain = false
+                    if (!_state.value.isPlaying && _state.value.sourceTabId != null) {
+                        play()
+                    }
+                }
             }
         }
     }
 
     fun attachWebViewProvider(provider: (Long) -> WebView?) {
         webViewProvider = provider
+    }
+
+    fun attachKeepAliveListener(listener: (Long, Boolean) -> Unit) {
+        keepAliveListener = listener
+        syncKeepAlive()
     }
 
     fun openExpandedSheet() {
@@ -131,6 +162,7 @@ class BrowserMediaController(
         val current = _state.value
         if (current.isPlaying && current.backgroundPlaybackEnabled) {
             backgroundPlaybackRequested = true
+            syncKeepAlive()
             requestAudioFocus()
             syncService()
         }
@@ -139,6 +171,7 @@ class BrowserMediaController(
     /** Clears the background guard only after the browser Activity is visible again. */
     fun onHostActivityReturned() {
         backgroundPlaybackRequested = false
+        syncKeepAlive()
     }
 
     fun applyPreferences(
@@ -153,6 +186,7 @@ class BrowserMediaController(
                 showMiniControls = showMiniControls,
             )
         }
+        syncKeepAlive()
         syncService()
     }
 
@@ -166,6 +200,7 @@ class BrowserMediaController(
         positionMs: Long,
         durationMs: Long,
         isDrmOrLimited: Boolean = false,
+        isEnded: Boolean = false,
     ) {
         if (!_state.value.autoDetectEnabled) return
         val previous = _state.value
@@ -175,18 +210,20 @@ class BrowserMediaController(
             evalOnTab(previous.sourceTabId, mediaElementCommand("m.pause();"))
         }
         val cleanTitle = title.trim().ifBlank { sourceHost.ifBlank { "Media" } }
-        val preserveBackgroundPlayback = backgroundPlaybackRequested &&
+        val preserveBackgroundPlayback = !isEnded &&
+            backgroundPlaybackRequested &&
             previous.backgroundPlaybackEnabled &&
             previous.isPlaying &&
             previous.sourceTabId == tabId &&
             previous.sourceUrl == sourceUrl &&
             !isPlaying
-        val newStatus = if (isPlaying || preserveBackgroundPlayback) {
-            MediaPlaybackStatus.PLAYING
-        } else {
-            MediaPlaybackStatus.PAUSED
+        val newStatus = when {
+            isPlaying || preserveBackgroundPlayback -> MediaPlaybackStatus.PLAYING
+            isEnded && previous.sourceTabId == tabId -> MediaPlaybackStatus.ENDED
+            else -> MediaPlaybackStatus.PAUSED
         }
         if (isPlaying && (!previous.isPlaying || previous.sourceTabId != tabId)) requestAudioFocus()
+        if (newStatus == MediaPlaybackStatus.ENDED) abandonAudioFocus()
 
         _state.update { cur ->
             val itemId = "$tabId|$sourceUrl"
@@ -238,6 +275,7 @@ class BrowserMediaController(
                 currentQueueIndex = queueIdx,
             )
         }
+        syncKeepAlive()
         if (previous.status != _state.value.status ||
             previous.sourceTabId != _state.value.sourceTabId ||
             previous.title != _state.value.title ||
@@ -273,19 +311,116 @@ class BrowserMediaController(
                 supportsSeek = false,
             )
         }
+        syncKeepAlive()
         syncService()
     }
 
     fun play() {
         val cur = _state.value
         val tabId = cur.sourceTabId ?: return
+        val targetWebView = webViewProvider?.invoke(tabId)
+        if (targetWebView == null) {
+            playRequestSeq.incrementAndGet()
+            setError("Media tab is unavailable")
+            return
+        }
+        val token = playRequestSeq.incrementAndGet()
+        resumeOnAudioFocusGain = false
         requestAudioFocus()
-        evalOnTab(tabId, mediaElementCommand("m.play().catch(function(){});"))
         _state.update { it.copy(status = MediaPlaybackStatus.PLAYING, errorMessage = "") }
+        syncKeepAlive()
         syncService()
+
+        runOnMain {
+            try {
+                if (cur.backgroundPlaybackEnabled) {
+                    if (targetWebView is BackgroundCapableWebView) {
+                        targetWebView.ensureActiveForBackgroundPlay()
+                    } else {
+                        runCatching { targetWebView.onResume() }
+                        runCatching { targetWebView.resumeTimers() }
+                    }
+                }
+                targetWebView.evaluateJavascript(buildPlayCommandScript()) { raw ->
+                    val shouldPollPromise = handlePlayScriptResult(token, raw)
+                    if (shouldPollPromise) {
+                        val checkRunnable = Runnable {
+                            if (playRequestSeq.get() != token || !_state.value.isPlaying) return@Runnable
+                            runCatching {
+                                targetWebView.evaluateJavascript(buildReadPlayResultScript()) { pollRaw ->
+                                    handlePlayScriptResult(token, pollRaw)
+                                }
+                            }.onFailure { err ->
+                                logWarning("Failed to verify play() result", err)
+                            }
+                        }
+                        val handler = mainHandler
+                        if (handler != null) {
+                            handler.postDelayed(checkRunnable, PLAY_RESULT_POLL_DELAY_MS)
+                        } else {
+                            targetWebView.postDelayed(checkRunnable, PLAY_RESULT_POLL_DELAY_MS)
+                        }
+                    }
+                }
+            } catch (err: Throwable) {
+                logWarning("Failed to invoke media play() on WebView", err)
+                if (playRequestSeq.get() == token) {
+                    setError(err.message?.takeIf { it.isNotBlank() } ?: "Unable to resume playback")
+                }
+            }
+        }
+    }
+
+    /**
+     * Parses the JSON payload from [buildPlayCommandScript] or [buildReadPlayResultScript].
+     * Returns true when a JS Promise is still pending and should be polled shortly afterwards.
+     */
+    internal fun handlePlayScriptResult(token: Long, rawJson: String?): Boolean {
+        if (playRequestSeq.get() != token || rawJson.isNullOrBlank() || rawJson == "null") {
+            return false
+        }
+        val unwrapped = unwrapJsString(rawJson)
+        if (extractJsonBoolean(unwrapped, "found") == false) {
+            setError("No playable media found in this tab")
+            return false
+        }
+        if (extractJsonBoolean(unwrapped, "ended") == true) {
+            abandonAudioFocus()
+            _state.update { it.copy(status = MediaPlaybackStatus.ENDED, errorMessage = "") }
+            syncKeepAlive()
+            syncService()
+            return false
+        }
+        if (extractJsonBoolean(unwrapped, "ok") == false) {
+            val errName = extractJsonString(unwrapped, "errorName")
+            val errMsg = extractJsonString(unwrapped, "errorMessage")
+            val detail = listOfNotNull(
+                errName.takeIf { it.isNotBlank() },
+                errMsg.takeIf { it.isNotBlank() && it != errName },
+            ).joinToString(": ").ifBlank { "Playback blocked by browser" }
+            setError(detail)
+            return false
+        }
+        if (extractJsonBoolean(unwrapped, "pending") == true) {
+            return true
+        }
+        if (extractJsonBoolean(unwrapped, "hasPromise") == true &&
+            extractJsonBoolean(unwrapped, "ok") == null
+        ) {
+            return true
+        }
+        return false
     }
 
     fun pause() {
+        pauseInternal(fromTransientFocusLoss = false)
+    }
+
+    private fun pauseInternal(fromTransientFocusLoss: Boolean) {
+        playRequestSeq.incrementAndGet()
+        if (!fromTransientFocusLoss) {
+            resumeOnAudioFocusGain = false
+        }
         val cur = _state.value
         val tabId = cur.sourceTabId
         if (tabId != null) {
@@ -298,6 +433,7 @@ class BrowserMediaController(
                 it
             }
         }
+        syncKeepAlive()
         syncService()
     }
 
@@ -367,10 +503,13 @@ class BrowserMediaController(
                 errorMessage = message.take(200),
             )
         }
+        syncKeepAlive()
         syncService()
     }
 
     fun stop() {
+        playRequestSeq.incrementAndGet()
+        resumeOnAudioFocusGain = false
         backgroundPlaybackRequested = false
         val tabId = _state.value.sourceTabId
         if (tabId != null) {
@@ -390,26 +529,57 @@ class BrowserMediaController(
                 isExpandedSheetOpen = false,
             )
         }
+        syncKeepAlive()
         syncService()
     }
 
     private fun mediaElementCommand(command: String): String = """
         (function(){
+            var yt=document.querySelector('.html5-main-video');
             var list=Array.prototype.slice.call(document.querySelectorAll('video,audio'));
             var m=list.find(function(x){return !x.paused&&!x.ended;})||
-                  list.find(function(x){return x.readyState>0&&!!(x.currentSrc||x.src);})||list[0];
+                  (yt&&yt.readyState>0?yt:null)||
+                  list.find(function(x){return x.readyState>0&&!!(x.currentSrc||x.src);})||
+                  yt||list[0];
             if(m){try{$command}catch(e){}}
         })();
     """.trimIndent()
 
     private fun evalOnTab(tabId: Long, script: String) {
         val view = webViewProvider?.invoke(tabId) ?: return
-        view.post {
+        runOnMain {
             try {
                 view.evaluateJavascript(script, null)
-            } catch (_: Throwable) {
+            } catch (err: Throwable) {
+                logWarning("Failed to evaluate media JS command", err)
             }
         }
+    }
+
+    private fun runOnMain(block: () -> Unit) {
+        val handler = mainHandler
+        if (handler == null) {
+            block()
+        } else if (Looper.myLooper() == Looper.getMainLooper()) {
+            block()
+        } else {
+            handler.post(block)
+        }
+    }
+
+    private fun syncKeepAlive() {
+        val cur = _state.value
+        val targetTabId = cur.sourceTabId.takeIf {
+            cur.backgroundPlaybackEnabled && (cur.isPlaying || (backgroundPlaybackRequested && cur.isActive))
+        }
+        val prevTabId = lastKeepAliveTabId
+        if (prevTabId != null && prevTabId != targetTabId) {
+            keepAliveListener?.invoke(prevTabId, false)
+        }
+        if (targetTabId != null) {
+            keepAliveListener?.invoke(targetTabId, true)
+        }
+        lastKeepAliveTabId = targetTabId
     }
 
     private fun requestAudioFocus() {
@@ -463,11 +633,18 @@ class BrowserMediaController(
             } else {
                 ctx.stopService(intent)
             }
-        } catch (_: Throwable) {
+        } catch (err: Throwable) {
+            logWarning("Failed to sync BrowserMediaService", err)
         }
     }
 
+    private fun logWarning(message: String, err: Throwable) {
+        runCatching { Log.w(TAG, message, err) }
+    }
+
     companion object {
+        private const val TAG = "BrowserMediaController"
+        private const val PLAY_RESULT_POLL_DELAY_MS = 450L
         val SPEED_OPTIONS = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
 
         @Volatile
@@ -520,6 +697,7 @@ class BrowserMediaController(
                     found:true,
                     isVideo:el.tagName.toLowerCase()==='video',
                     playing:!el.paused&&!el.ended,
+                    ended:!!el.ended,
                     title:sessionTitle||document.title||'',
                     posMs:pos,
                     durMs:dur,
@@ -532,5 +710,67 @@ class BrowserMediaController(
                 });
             })();
         """.trimIndent()
+
+        fun buildPlayCommandScript(): String = """
+            (function(){
+                var yt=document.querySelector('.html5-main-video');
+                var list=Array.prototype.slice.call(document.querySelectorAll('video,audio'));
+                var m=list.find(function(x){return !x.paused&&!x.ended;})||
+                      (yt&&yt.readyState>0?yt:null)||
+                      list.find(function(x){return x.readyState>0&&!!(x.currentSrc||x.src);})||
+                      yt||list[0];
+                if(!m){
+                    window.__tsLastPlayResult={found:false};
+                    return JSON.stringify(window.__tsLastPlayResult);
+                }
+                if(m.ended){
+                    window.__tsLastPlayResult={found:true,ended:true,ok:false};
+                    return JSON.stringify(window.__tsLastPlayResult);
+                }
+                window.__tsLastPlayResult={found:true,pending:true,muted:!!m.muted};
+                try{
+                    var p=m.play();
+                    if(p&&typeof p.then==='function'){
+                        p.then(function(){
+                            window.__tsLastPlayResult={found:true,ok:!m.paused,paused:!!m.paused,ended:!!m.ended,muted:!!m.muted,errorName:m.paused?'Paused':'',errorMessage:m.paused?'Player paused immediately':''};
+                        },function(e){
+                            window.__tsLastPlayResult={found:true,ok:false,paused:true,ended:!!m.ended,muted:!!m.muted,errorName:(e&&e.name)||'PlayRejected',errorMessage:(e&&e.message)||'Playback rejected'};
+                        });
+                        return JSON.stringify({found:true,hasPromise:true,pending:true,muted:!!m.muted});
+                    }
+                    window.__tsLastPlayResult={found:true,ok:!m.paused,paused:!!m.paused,ended:!!m.ended,muted:!!m.muted};
+                    return JSON.stringify(window.__tsLastPlayResult);
+                }catch(e){
+                    window.__tsLastPlayResult={found:true,ok:false,errorName:(e&&e.name)||'Error',errorMessage:(e&&e.message)||'Playback failed'};
+                    return JSON.stringify(window.__tsLastPlayResult);
+                }
+            })();
+        """.trimIndent()
+
+        fun buildReadPlayResultScript(): String =
+            "JSON.stringify(window.__tsLastPlayResult || null);"
+
+        private fun unwrapJsString(raw: String): String {
+            val trimmed = raw.trim()
+            if (trimmed.length >= 2 && trimmed.startsWith("\"") && trimmed.endsWith("\"")) {
+                return trimmed.substring(1, trimmed.length - 1)
+                    .replace("\\\"", "\"")
+                    .replace("\\\\", "\\")
+                    .replace("\\n", "\n")
+            }
+            return trimmed
+        }
+
+        private fun extractJsonBoolean(json: String, key: String): Boolean? {
+            val match = Regex("\"$key\"\\s*:\\s*(true|false)").find(json) ?: return null
+            return match.groupValues[1] == "true"
+        }
+
+        private fun extractJsonString(json: String, key: String): String {
+            val match = Regex("\"$key\"\\s*:\\s*\"((?:\\\\.|[^\"])*)\"").find(json) ?: return ""
+            return match.groupValues[1]
+                .replace("\\\"", "\"")
+                .replace("\\\\", "\\")
+        }
     }
 }

@@ -295,6 +295,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     val mediaController: com.example.media.BrowserMediaController =
         com.example.media.BrowserMediaController.getInstance(appContext).also { ctrl ->
             ctrl.attachWebViewProvider { tabId -> webViews[tabId] }
+            ctrl.attachKeepAliveListener { tabId, keepAlive ->
+                (webViews[tabId] as? com.example.browser.BackgroundCapableWebView)
+                    ?.setKeepAliveInBackground(keepAlive)
+            }
         }
     val mediaState: StateFlow<com.example.media.BrowserMediaUiState> = mediaController.state
     private val mediaProbeMisses = ConcurrentHashMap<Long, Int>()
@@ -805,6 +809,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 webViews.values.forEach { webView ->
                     runCatching {
                         webView.settings.mediaPlaybackRequiresUserGesture = !settings.mediaBackgroundPlaybackEnabled
+                        if (!settings.mediaBackgroundPlaybackEnabled) {
+                            (webView as? com.example.browser.BackgroundCapableWebView)
+                                ?.setKeepAliveInBackground(false)
+                        }
                     }
                 }
                 _directoryHealth.value = DirectoryHealthChecker.evaluate(appContext, settings)
@@ -1478,7 +1486,13 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     fun setMediaBackgroundPlaybackEnabled(enabled: Boolean) {
         webViews.values.forEach { webView ->
-            runCatching { webView.settings.mediaPlaybackRequiresUserGesture = !enabled }
+            runCatching {
+                webView.settings.mediaPlaybackRequiresUserGesture = !enabled
+                if (!enabled) {
+                    (webView as? com.example.browser.BackgroundCapableWebView)
+                        ?.setKeepAliveInBackground(false)
+                }
+            }
         }
         mediaController.applyPreferences(
             autoDetect = mediaController.state.value.autoDetectEnabled,
@@ -1541,15 +1555,16 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                             val isPlaying = obj.optBoolean("playing", false)
                             if (isPlaying || mediaController.state.value.sourceTabId == tabId) {
                                 mediaController.onMediaDetected(
-                                tabId = tabId,
-                                title = obj.optString("title", wv.title ?: tab.title),
-                                sourceUrl = pageUrl,
-                                sourceHost = host,
-                                isVideo = obj.optBoolean("isVideo", false),
-                                isPlaying = isPlaying,
-                                positionMs = obj.optLong("posMs", 0L),
-                                durationMs = obj.optLong("durMs", 0L),
-                                isDrmOrLimited = obj.optBoolean("drm", false),
+                                    tabId = tabId,
+                                    title = obj.optString("title", wv.title ?: tab.title),
+                                    sourceUrl = pageUrl,
+                                    sourceHost = host,
+                                    isVideo = obj.optBoolean("isVideo", false),
+                                    isPlaying = isPlaying,
+                                    positionMs = obj.optLong("posMs", 0L),
+                                    durationMs = obj.optLong("durMs", 0L),
+                                    isDrmOrLimited = obj.optBoolean("drm", false),
+                                    isEnded = obj.optBoolean("ended", false),
                                 )
                             }
                         } else {

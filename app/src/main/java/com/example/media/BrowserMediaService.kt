@@ -8,12 +8,15 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.drawable.Icon
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.util.Log
 import com.example.MainActivity
 import com.example.R
 
@@ -25,16 +28,19 @@ class BrowserMediaService : Service() {
 
     private var mediaSession: MediaSession? = null
     private var playbackWakeLock: PowerManager.WakeLock? = null
+    private var playbackWifiLock: WifiManager.WifiLock? = null
 
     override fun onCreate() {
         super.onCreate()
         ensureChannel()
         mediaSession = MediaSession(this, "TrueSeekrMediaSession").apply {
-            // Publish transport controls to Android System UI, lock screen, and Bluetooth devices.
-            setFlags(
-                MediaSession.FLAG_HANDLES_MEDIA_BUTTONS or
-                    MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS,
-            )
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                @Suppress("DEPRECATION")
+                setFlags(
+                    MediaSession.FLAG_HANDLES_MEDIA_BUTTONS or
+                        MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS,
+                )
+            }
             setCallback(object : MediaSession.Callback() {
                 override fun onPlay() {
                     BrowserMediaController.getInstance(this@BrowserMediaService).play()
@@ -72,6 +78,8 @@ class BrowserMediaService : Service() {
             ACTION_NEXT -> controller.skipNext()
             ACTION_STOP -> {
                 controller.stop()
+                releasePlaybackLocks()
+                stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 return START_NOT_STICKY
             }
@@ -79,56 +87,97 @@ class BrowserMediaService : Service() {
 
         val state = controller.state.value
         if (!state.isActive) {
-            releasePlaybackWakeLock()
+            releasePlaybackLocks()
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
         }
 
-        syncPlaybackWakeLock(keepAwake = state.isPlaying)
+        syncPlaybackLocks(keepAwake = state.isPlaying)
         updateSession(state)
         val notification = buildNotification(state)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
-            )
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+            START_STICKY
+        } catch (err: Throwable) {
+            Log.w(TAG, "Unable to start media foreground service", err)
+            releasePlaybackLocks()
+            stopSelf()
+            START_NOT_STICKY
         }
-        return START_STICKY
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
-        releasePlaybackWakeLock()
+        releasePlaybackLocks()
         mediaSession?.isActive = false
         mediaSession?.release()
         mediaSession = null
         super.onDestroy()
     }
 
-    /** WebView HTML5 playback is not backed by Media3, so hold CPU awake only while audio is playing. */
-    private fun syncPlaybackWakeLock(keepAwake: Boolean) {
+    /** WebView HTML5 playback is not backed by Media3, so hold CPU & Wi-Fi locks only while playing. */
+    private fun syncPlaybackLocks(keepAwake: Boolean) {
         if (keepAwake) {
-            val manager = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
-            val lock = playbackWakeLock ?: manager.newWakeLock(
-                PowerManager.PARTIAL_WAKE_LOCK,
-                "$packageName:BrowserMediaPlayback",
-            ).apply {
-                setReferenceCounted(false)
-            }.also { playbackWakeLock = it }
-            if (!lock.isHeld) runCatching { lock.acquire() }
+            val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
+            if (powerManager != null) {
+                val wakeLock = playbackWakeLock ?: powerManager.newWakeLock(
+                    PowerManager.PARTIAL_WAKE_LOCK,
+                    "$packageName:BrowserMediaPlayback",
+                ).apply {
+                    setReferenceCounted(false)
+                }.also { playbackWakeLock = it }
+                if (!wakeLock.isHeld) {
+                    runCatching { wakeLock.acquire(WAKE_LOCK_TIMEOUT_MS) }
+                        .onFailure { err -> Log.w(TAG, "Failed to acquire playback WakeLock", err) }
+                }
+            }
+            val wifiManager = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+            if (wifiManager != null) {
+                val wifiMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                } else {
+                    @Suppress("DEPRECATION")
+                    WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                }
+                val wifiLock = playbackWifiLock ?: wifiManager.createWifiLock(
+                    wifiMode,
+                    "$packageName:BrowserMediaWifi",
+                ).apply {
+                    setReferenceCounted(false)
+                }.also { playbackWifiLock = it }
+                if (!wifiLock.isHeld) {
+                    runCatching { wifiLock.acquire() }
+                        .onFailure { err -> Log.w(TAG, "Failed to acquire playback WifiLock", err) }
+                }
+            }
         } else {
-            releasePlaybackWakeLock()
+            releasePlaybackLocks()
         }
     }
 
-    private fun releasePlaybackWakeLock() {
-        val lock = playbackWakeLock ?: return
-        if (lock.isHeld) runCatching { lock.release() }
+    private fun releasePlaybackLocks() {
+        playbackWakeLock?.let { lock ->
+            if (lock.isHeld) {
+                runCatching { lock.release() }
+                    .onFailure { err -> Log.w(TAG, "Failed to release playback WakeLock", err) }
+            }
+        }
+        playbackWifiLock?.let { lock ->
+            if (lock.isHeld) {
+                runCatching { lock.release() }
+                    .onFailure { err -> Log.w(TAG, "Failed to release playback WifiLock", err) }
+            }
+        }
     }
 
     private fun updateSession(state: BrowserMediaUiState) {
@@ -144,8 +193,8 @@ class BrowserMediaService : Service() {
             PlaybackState.ACTION_PAUSE or
             PlaybackState.ACTION_PLAY_PAUSE or
             PlaybackState.ACTION_STOP or
-            PlaybackState.ACTION_SKIP_TO_PREVIOUS or
-            PlaybackState.ACTION_SKIP_TO_NEXT or
+            (if (state.canSkipPrevious) PlaybackState.ACTION_SKIP_TO_PREVIOUS else 0L) or
+            (if (state.canSkipNext) PlaybackState.ACTION_SKIP_TO_NEXT else 0L) or
             (if (state.supportsSeek) PlaybackState.ACTION_SEEK_TO else 0L)
 
         val pbState = when (state.status) {
@@ -193,25 +242,29 @@ class BrowserMediaService : Service() {
             .setContentTitle(state.title.ifBlank { getString(R.string.media_player_title) })
             .setContentText(state.sourceHost.ifBlank { getString(R.string.app_name) })
             .setContentIntent(contentPending)
+            .setDeleteIntent(servicePendingIntent(ACTION_STOP, 4))
             .setOngoing(state.isPlaying)
             .setOnlyAlertOnce(true)
             .addAction(
                 Notification.Action.Builder(
-                    android.R.drawable.ic_media_previous,
+                    Icon.createWithResource(this, android.R.drawable.ic_media_previous),
                     getString(R.string.media_player_prev),
                     previousPending,
                 ).build(),
             )
             .addAction(
                 Notification.Action.Builder(
-                    if (state.isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
+                    Icon.createWithResource(
+                        this,
+                        if (state.isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
+                    ),
                     getString(if (state.isPlaying) R.string.media_player_pause else R.string.media_player_play),
                     togglePending,
                 ).build(),
             )
             .addAction(
                 Notification.Action.Builder(
-                    android.R.drawable.ic_media_next,
+                    Icon.createWithResource(this, android.R.drawable.ic_media_next),
                     getString(R.string.media_player_next),
                     nextPending,
                 ).build(),
@@ -251,6 +304,8 @@ class BrowserMediaService : Service() {
     }
 
     companion object {
+        private const val TAG = "BrowserMediaService"
+        private const val WAKE_LOCK_TIMEOUT_MS = 4L * 60L * 60L * 1000L
         const val CHANNEL_ID = "trueseekr_media_playback"
         const val NOTIFICATION_ID = 4107
         const val ACTION_SYNC = "com.example.media.ACTION_SYNC"

@@ -176,6 +176,144 @@ class AdMediaWidgetDuplicateUnitTest {
     }
 
     @Test
+    fun playWithoutAvailableWebViewReportsErrorInsteadOfFakePlaying() {
+        val ctrl = BrowserMediaController(context = null)
+        val keepAliveEvents = mutableListOf<Pair<Long, Boolean>>()
+        ctrl.attachKeepAliveListener { tabId, active -> keepAliveEvents.add(tabId to active) }
+        ctrl.attachWebViewProvider { null }
+
+        ctrl.onMediaDetected(
+            tabId = 99L,
+            title = "Track",
+            sourceUrl = "https://music.example/t",
+            sourceHost = "music.example",
+            isVideo = true,
+            isPlaying = false,
+            positionMs = 1_000L,
+            durationMs = 60_000L,
+        )
+        ctrl.play()
+
+        assertEquals(com.example.media.MediaPlaybackStatus.ERROR, ctrl.state.value.status)
+        assertTrue(ctrl.state.value.errorMessage.isNotBlank())
+        assertFalse(ctrl.state.value.isPlaying)
+        assertTrue(keepAliveEvents.isEmpty())
+    }
+
+    @Test
+    fun endedMediaInBackgroundReleasesKeepAliveAndDoesNotStayPlaying() {
+        val ctrl = BrowserMediaController(context = null)
+        val keepAliveState = mutableMapOf<Long, Boolean>()
+        ctrl.attachKeepAliveListener { tabId, active -> keepAliveState[tabId] = active }
+
+        ctrl.onMediaDetected(
+            tabId = 55L,
+            title = "Ending Song",
+            sourceUrl = "https://music.example/end",
+            sourceHost = "music.example",
+            isVideo = false,
+            isPlaying = true,
+            positionMs = 179_000L,
+            durationMs = 180_000L,
+        )
+        assertEquals(true, keepAliveState[55L])
+
+        ctrl.onHostActivityLeaving()
+        ctrl.onMediaDetected(
+            tabId = 55L,
+            title = "Ending Song",
+            sourceUrl = "https://music.example/end",
+            sourceHost = "music.example",
+            isVideo = false,
+            isPlaying = false,
+            positionMs = 180_000L,
+            durationMs = 180_000L,
+            isEnded = true,
+        )
+
+        assertEquals(com.example.media.MediaPlaybackStatus.ENDED, ctrl.state.value.status)
+        assertEquals(false, keepAliveState[55L])
+    }
+
+    @Test
+    fun handlePlayScriptResultReportsErrorsPendingPromisesAndEnded() {
+        val ctrl = BrowserMediaController(context = null)
+        ctrl.onMediaDetected(
+            tabId = 12L,
+            title = "Clip",
+            sourceUrl = "https://video.example/12",
+            sourceHost = "video.example",
+            isVideo = true,
+            isPlaying = true,
+            positionMs = 0L,
+            durationMs = 30_000L,
+        )
+
+        // Pending promise triggers delayed verification poll
+        assertTrue(
+            ctrl.handlePlayScriptResult(
+                token = 0L,
+                rawJson = "\"{\\\"found\\\":true,\\\"hasPromise\\\":true,\\\"pending\\\":true}\"",
+            ),
+        )
+        assertEquals(com.example.media.MediaPlaybackStatus.PLAYING, ctrl.state.value.status)
+
+        // Rejection updates status to ERROR with readable detail
+        assertFalse(
+            ctrl.handlePlayScriptResult(
+                token = 0L,
+                rawJson = "\"{\\\"found\\\":true,\\\"ok\\\":false,\\\"errorName\\\":\\\"NotAllowedError\\\",\\\"errorMessage\\\":\\\"Blocked\\\"}\"",
+            ),
+        )
+        assertEquals(com.example.media.MediaPlaybackStatus.ERROR, ctrl.state.value.status)
+        assertTrue(ctrl.state.value.errorMessage.contains("NotAllowedError"))
+
+        // Missing element reports ERROR instead of silent silence
+        assertFalse(
+            ctrl.handlePlayScriptResult(
+                token = 0L,
+                rawJson = "\"{\\\"found\\\":false}\"",
+            ),
+        )
+        assertEquals(com.example.media.MediaPlaybackStatus.ERROR, ctrl.state.value.status)
+        assertTrue(ctrl.state.value.errorMessage.contains("No playable media"))
+
+        // Ended media transitions to ENDED
+        assertFalse(
+            ctrl.handlePlayScriptResult(
+                token = 0L,
+                rawJson = "\"{\\\"found\\\":true,\\\"ended\\\":true,\\\"ok\\\":false}\"",
+            ),
+        )
+        assertEquals(com.example.media.MediaPlaybackStatus.ENDED, ctrl.state.value.status)
+    }
+
+    @Test
+    fun transientDuckKeepsPlayingAndVisibilityScriptRespectsFlag() {
+        val ctrl = BrowserMediaController(context = null)
+        ctrl.onMediaDetected(
+            tabId = 15L,
+            title = "Podcast",
+            sourceUrl = "https://audio.example/ep1",
+            sourceHost = "audio.example",
+            isVideo = false,
+            isPlaying = true,
+            positionMs = 5_000L,
+            durationMs = 600_000L,
+        )
+
+        ctrl.focusChangeListener.onAudioFocusChange(android.media.AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK)
+        assertEquals(com.example.media.MediaPlaybackStatus.PLAYING, ctrl.state.value.status)
+
+        val enabledScript = com.example.browser.BackgroundPlaybackScripts.buildVisibilityKeepAliveScript(true)
+        val disabledScript = com.example.browser.BackgroundPlaybackScripts.buildVisibilityKeepAliveScript(false)
+        assertTrue(enabledScript.contains("window.__tsBgPlaybackKeepAlive = true;"))
+        assertTrue(disabledScript.contains("window.__tsBgPlaybackKeepAlive = false;"))
+        assertTrue(enabledScript.contains("visibilitychange"))
+        assertTrue(enabledScript.contains("webkitVisibilityState"))
+    }
+
+    @Test
     fun customLayoutKeepsMediaPlayerDisabledByDefaultAndDecouplesDisplayMode() {
         val defaultConfig = BrowserCustomLayoutConfig.decode(null)
         assertFalse(defaultConfig.bottomBarIds.contains(BrowserActionId.MEDIA_PLAYER.id))

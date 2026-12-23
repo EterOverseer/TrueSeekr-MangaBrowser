@@ -11,7 +11,9 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Message
 import android.os.SystemClock
+import android.util.Log
 import android.view.MotionEvent
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.SslErrorHandler
@@ -105,6 +107,171 @@ interface WebViewCallbacks {
     fun onApplyPageCustomHideRules(tabId: Long, webView: WebView, pageUrl: String)
 }
 
+object BackgroundPlaybackScripts {
+    const val FLAG_NAME = "__tsBgPlaybackKeepAlive"
+    private const val PATCH_GUARD = "__tsBgVisibilityPatched"
+
+    /**
+     * Keeps Page Visibility API reporting "visible" and suppresses visibilitychange/pagehide/freeze
+     * events ONLY while [FLAG_NAME] is true on the active background-playback WebView tab.
+     * When [enabled] is false, native browser visibility behavior is preserved unchanged.
+     */
+    fun buildVisibilityKeepAliveScript(enabled: Boolean): String = """
+        (function(){
+            try {
+                window.$FLAG_NAME = $enabled;
+                if (window.$PATCH_GUARD) return;
+                window.$PATCH_GUARD = true;
+                var hiddenDesc = Object.getOwnPropertyDescriptor(Document.prototype, 'hidden');
+                var visDesc = Object.getOwnPropertyDescriptor(Document.prototype, 'visibilityState');
+                var wkHiddenDesc = Object.getOwnPropertyDescriptor(Document.prototype, 'webkitHidden');
+                var wkVisDesc = Object.getOwnPropertyDescriptor(Document.prototype, 'webkitVisibilityState');
+                try {
+                    Object.defineProperty(document, 'hidden', {
+                        configurable: true,
+                        get: function(){
+                            if (window.$FLAG_NAME) return false;
+                            return hiddenDesc && hiddenDesc.get ? hiddenDesc.get.call(this) : false;
+                        }
+                    });
+                } catch(e) {}
+                try {
+                    Object.defineProperty(document, 'visibilityState', {
+                        configurable: true,
+                        get: function(){
+                            if (window.$FLAG_NAME) return 'visible';
+                            return visDesc && visDesc.get ? visDesc.get.call(this) : 'visible';
+                        }
+                    });
+                } catch(e) {}
+                try {
+                    Object.defineProperty(document, 'webkitHidden', {
+                        configurable: true,
+                        get: function(){
+                            if (window.$FLAG_NAME) return false;
+                            return wkHiddenDesc && wkHiddenDesc.get ? wkHiddenDesc.get.call(this) : false;
+                        }
+                    });
+                } catch(e) {}
+                try {
+                    Object.defineProperty(document, 'webkitVisibilityState', {
+                        configurable: true,
+                        get: function(){
+                            if (window.$FLAG_NAME) return 'visible';
+                            return wkVisDesc && wkVisDesc.get ? wkVisDesc.get.call(this) : 'visible';
+                        }
+                    });
+                } catch(e) {}
+                var blockEvent = function(ev){
+                    if (window.$FLAG_NAME) {
+                        try { ev.stopImmediatePropagation(); } catch(e) {}
+                        try { ev.stopPropagation(); } catch(e) {}
+                    }
+                };
+                var events = ['visibilitychange', 'webkitvisibilitychange', 'mozvisibilitychange', 'pagehide', 'freeze'];
+                for (var i = 0; i < events.length; i++) {
+                    document.addEventListener(events[i], blockEvent, true);
+                    window.addEventListener(events[i], blockEvent, true);
+                }
+            } catch(e) {}
+        })();
+    """.trimIndent()
+}
+
+/**
+ * WebView subclass that keeps Chromium's media pipeline running when the Activity window is hidden
+ * (Home button or screen off) ONLY while [keepAliveInBackground] is active for this tab.
+ */
+class BackgroundCapableWebView(context: Context) : WebView(context) {
+    @Volatile
+    private var keepAliveInBackground: Boolean = false
+
+    @Volatile
+    private var lastActualWindowVisibility: Int = View.VISIBLE
+
+    @Volatile
+    private var isDestroyedFlag: Boolean = false
+
+    fun isKeepAliveInBackground(): Boolean = keepAliveInBackground
+
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        lastActualWindowVisibility = visibility
+        if (keepAliveInBackground && visibility != View.VISIBLE) {
+            super.onWindowVisibilityChanged(View.VISIBLE)
+        } else {
+            super.onWindowVisibilityChanged(visibility)
+        }
+    }
+
+    fun setKeepAliveInBackground(enabled: Boolean) {
+        if (isDestroyedFlag) return
+        val apply = {
+            if (!isDestroyedFlag) {
+                val changed = keepAliveInBackground != enabled
+                keepAliveInBackground = enabled
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    runCatching {
+                        if (enabled) {
+                            setRendererPriorityPolicy(RENDERER_PRIORITY_IMPORTANT, false)
+                        } else {
+                            setRendererPriorityPolicy(RENDERER_PRIORITY_BOUND, true)
+                        }
+                    }.onFailure { err ->
+                        Log.w(TAG, "Failed to update renderer priority policy", err)
+                    }
+                }
+                if (enabled) {
+                    if (lastActualWindowVisibility != View.VISIBLE) {
+                        runCatching { super.onWindowVisibilityChanged(View.VISIBLE) }
+                    }
+                    runCatching { resumeTimers() }
+                } else if (changed && lastActualWindowVisibility != View.VISIBLE) {
+                    runCatching { super.onWindowVisibilityChanged(lastActualWindowVisibility) }
+                }
+                injectVisibilityKeepAliveScript(enabled)
+            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            apply()
+        } else {
+            post { apply() }
+        }
+    }
+
+    fun ensureActiveForBackgroundPlay() {
+        if (isDestroyedFlag) return
+        keepAliveInBackground = true
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching { setRendererPriorityPolicy(RENDERER_PRIORITY_IMPORTANT, false) }
+        }
+        if (lastActualWindowVisibility != View.VISIBLE) {
+            runCatching { super.onWindowVisibilityChanged(View.VISIBLE) }
+        }
+        runCatching { onResume() }
+        runCatching { resumeTimers() }
+        injectVisibilityKeepAliveScript(true)
+    }
+
+    fun injectVisibilityKeepAliveScript(enabled: Boolean = keepAliveInBackground) {
+        if (isDestroyedFlag) return
+        runCatching {
+            evaluateJavascript(BackgroundPlaybackScripts.buildVisibilityKeepAliveScript(enabled), null)
+        }.onFailure { err ->
+            Log.w(TAG, "Failed to inject visibility keep-alive script", err)
+        }
+    }
+
+    override fun destroy() {
+        isDestroyedFlag = true
+        keepAliveInBackground = false
+        super.destroy()
+    }
+
+    companion object {
+        private const val TAG = "BackgroundWebView"
+    }
+}
+
 object BrowserWebViewFactory {
     private const val DESKTOP_USER_AGENT =
         "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
@@ -122,7 +289,7 @@ object BrowserWebViewFactory {
     ): WebView {
         val mainHandler = Handler(Looper.getMainLooper())
 
-        val webView = WebView(context).apply {
+        val webView = BackgroundCapableWebView(context).apply {
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -321,6 +488,11 @@ object BrowserWebViewFactory {
                 }
                 runtime.currentPageUrl = resolvedUrl
                 adFilterController.performScript(view, resolvedUrl, adBlockEngine)
+                (view as? BackgroundCapableWebView)?.let { bgView ->
+                    if (allowBackgroundMediaPlayback || bgView.isKeepAliveInBackground()) {
+                        bgView.injectVisibilityKeepAliveScript(bgView.isKeepAliveInBackground())
+                    }
+                }
                 callbacks.onNavigationStarted(
                     tabId = runtime.tabId,
                     url = resolvedUrl,
@@ -349,6 +521,11 @@ object BrowserWebViewFactory {
                 val title = view?.title?.trim().orEmpty()
                 val stateBlob = view?.let { WebViewStateCodec.saveToBytes(it) }
                 if (view != null && resolvedUrl.isNotBlank() && resolvedUrl != "about:blank") {
+                    (view as? BackgroundCapableWebView)?.let { bgView ->
+                        if (allowBackgroundMediaPlayback || bgView.isKeepAliveInBackground()) {
+                            bgView.injectVisibilityKeepAliveScript(bgView.isKeepAliveInBackground())
+                        }
+                    }
                     callbacks.onApplyPageCustomHideRules(runtime.tabId, view, resolvedUrl)
                 }
                 callbacks.onNavigationFinished(
