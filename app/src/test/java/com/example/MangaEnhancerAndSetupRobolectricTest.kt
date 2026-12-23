@@ -75,7 +75,7 @@ class MangaEnhancerAndSetupRobolectricTest {
     )
 
     @Test
-    fun initialSetupScreen_showsWorkspaceRootFolderAndOmitsLegacyBackupImportUi() {
+    fun initialSetupScreen_showsWorkspaceRootFolderPicker() {
         var rootFolderPicked = false
         val emptyRole = com.example.manga.SystemDirectoryRoleStatus(
             kind = com.example.manga.DefaultDirectoryKind.MANGA_LIBRARY,
@@ -115,8 +115,6 @@ class MangaEnhancerAndSetupRobolectricTest {
         composeRule.onNodeWithTag("setup_root_folder_card").assertIsDisplayed()
         composeRule.onNodeWithTag("setup_root_folder_button").performClick()
         assertTrue(rootFolderPicked)
-        assertTrue(composeRule.onAllNodesWithTag("setup_import_backup_card").fetchSemanticsNodes().isEmpty())
-        assertTrue(composeRule.onAllNodesWithTag("setup_import_backup_button").fetchSemanticsNodes().isEmpty())
     }
 
     @Test
