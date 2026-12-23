@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
+import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -75,8 +76,7 @@ class MangaEnhancerAndSetupRobolectricTest {
     )
 
     @Test
-    fun initialSetupScreen_displaysImportBackupCardAndInvokesCallback() {
-        var importClicked = false
+    fun initialSetupScreen_showsWorkspaceRootFolderAndOmitsLegacyBackupImportUi() {
         var rootFolderPicked = false
         val emptyRole = com.example.manga.SystemDirectoryRoleStatus(
             kind = com.example.manga.DefaultDirectoryKind.MANGA_LIBRARY,
@@ -110,16 +110,14 @@ class MangaEnhancerAndSetupRobolectricTest {
                     onNotificationPermissionResult = {},
                     onContinueAllReady = {},
                     onContinueLimited = {},
-                    onImportBackup = { importClicked = true },
                 )
             }
         }
         composeRule.onNodeWithTag("setup_root_folder_card").assertIsDisplayed()
         composeRule.onNodeWithTag("setup_root_folder_button").performClick()
         assertTrue(rootFolderPicked)
-        composeRule.onNodeWithTag("setup_import_backup_card").assertIsDisplayed()
-        composeRule.onNodeWithTag("setup_import_backup_button").performClick()
-        assertTrue(importClicked)
+        composeRule.onNodeWithTag("setup_import_backup_card").assertDoesNotExist()
+        composeRule.onNodeWithTag("setup_import_backup_button").assertDoesNotExist()
     }
 
     @Test
