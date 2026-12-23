@@ -4,7 +4,6 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
-import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -116,8 +115,8 @@ class MangaEnhancerAndSetupRobolectricTest {
         composeRule.onNodeWithTag("setup_root_folder_card").assertIsDisplayed()
         composeRule.onNodeWithTag("setup_root_folder_button").performClick()
         assertTrue(rootFolderPicked)
-        composeRule.onNodeWithTag("setup_import_backup_card").assertDoesNotExist()
-        composeRule.onNodeWithTag("setup_import_backup_button").assertDoesNotExist()
+        assertTrue(composeRule.onAllNodesWithTag("setup_import_backup_card").fetchSemanticsNodes().isEmpty())
+        assertTrue(composeRule.onAllNodesWithTag("setup_import_backup_button").fetchSemanticsNodes().isEmpty())
     }
 
     @Test
