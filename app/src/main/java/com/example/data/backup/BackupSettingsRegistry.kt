@@ -77,7 +77,13 @@ data class BackupSettingDescriptor(
  */
 object BackupSettingsRegistry {
 
-    val APP_DATA_COVERED_PREF_KEYS: Set<String> = setOf("active_tab_id")
+    // These keys are intentionally device-local and are not serialized into workspace.json.
+    // active_tab_id points to a runtime entity stored in app-data.json; workspace_folder_uri
+    // is the SAF locator of the Workspace itself and must not recursively back itself up.
+    val APP_DATA_COVERED_PREF_KEYS: Set<String> = setOf(
+        "active_tab_id",
+        "workspace_folder_uri",
+    )
 
     private val STATIC_RECORD_BACKUP_KEYS: Set<String> = setOf(
         "homepageUrl",
