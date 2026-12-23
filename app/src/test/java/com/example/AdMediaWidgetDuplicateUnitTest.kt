@@ -11,7 +11,9 @@ import com.example.browser.PopupRedirectGuard
 import com.example.manga.CbzDuplicateEngine
 import com.example.manga.DuplicateMatchMethod
 import com.example.manga.ScannedCbzEntry
+import android.media.session.PlaybackState
 import com.example.media.BrowserMediaController
+import com.example.media.BrowserMediaSessionActionPolicy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -99,6 +101,42 @@ class AdMediaWidgetDuplicateUnitTest {
         assertEquals(2.0f, ctrl.state.value.playbackSpeed, 0.001f)
         ctrl.setSpeed(0.1f)
         assertEquals(0.5f, ctrl.state.value.playbackSpeed, 0.001f)
+    }
+
+    @Test
+    fun mediaSessionAlwaysAdvertisesPreviousPlayPauseAndNextControls() {
+        val actions = BrowserMediaSessionActionPolicy.actionsFor(
+            com.example.media.BrowserMediaUiState(
+                status = com.example.media.MediaPlaybackStatus.PLAYING,
+                queue = listOf(
+                    com.example.media.MediaQueueItem(
+                        id = "current",
+                        title = "Current track",
+                        sourceHost = "youtube.com",
+                        sourceUrl = "https://www.youtube.com/watch?v=current",
+                        sourceTabId = 1L,
+                    ),
+                ),
+                currentQueueIndex = 0,
+                supportsSeek = true,
+            ),
+        )
+
+        assertTrue(actions and PlaybackState.ACTION_SKIP_TO_PREVIOUS != 0L)
+        assertTrue(actions and PlaybackState.ACTION_PLAY_PAUSE != 0L)
+        assertTrue(actions and PlaybackState.ACTION_SKIP_TO_NEXT != 0L)
+    }
+
+    @Test
+    fun pageTrackNavigationFallbackTargetsYouTubePlaylistControls() {
+        val nextScript = BrowserMediaController.buildPageTrackNavigationScript(next = true)
+        val previousScript = BrowserMediaController.buildPageTrackNavigationScript(next = false)
+
+        assertTrue(nextScript.contains(".ytp-next-button"))
+        assertTrue(nextScript.contains("ytmusic-player-bar #next-button"))
+        assertTrue(previousScript.contains(".ytp-prev-button"))
+        assertTrue(previousScript.contains("ytmusic-player-bar #previous-button"))
+        assertTrue(nextScript.contains("endsWith('.youtube.com')"))
     }
 
     @Test

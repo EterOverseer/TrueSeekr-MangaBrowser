@@ -464,16 +464,28 @@ class BrowserMediaController(
 
     fun skipNext() {
         val cur = _state.value
-        if (!cur.canSkipNext) return
-        val nextIdx = cur.currentQueueIndex + 1
-        playQueueItemAt(nextIdx)
+        if (cur.canSkipNext) {
+            playQueueItemAt(cur.currentQueueIndex + 1)
+            return
+        }
+
+        // The current WebView may be playing a site-managed playlist (for example, YouTube)
+        // even when the browser's detected-media queue has no next item.
+        cur.sourceTabId?.let { tabId ->
+            evalOnTab(tabId, buildPageTrackNavigationScript(next = true))
+        }
     }
 
     fun skipPrevious() {
         val cur = _state.value
-        if (!cur.canSkipPrevious) return
-        val prevIdx = cur.currentQueueIndex - 1
-        playQueueItemAt(prevIdx)
+        if (cur.canSkipPrevious) {
+            playQueueItemAt(cur.currentQueueIndex - 1)
+            return
+        }
+
+        cur.sourceTabId?.let { tabId ->
+            evalOnTab(tabId, buildPageTrackNavigationScript(next = false))
+        }
     }
 
     fun playQueueItemAt(index: Int) {
@@ -666,6 +678,35 @@ class BrowserMediaController(
             } else {
                 String.format(Locale.US, "%d:%02d", m, s)
             }
+        }
+
+        /**
+         * Fallback for site-managed playlists when the browser queue has no adjacent media item.
+         * This is deliberately scoped to YouTube controls; it does not guess controls on arbitrary
+         * websites or bypass cross-origin iframe restrictions.
+         */
+        fun buildPageTrackNavigationScript(next: Boolean): String {
+            val selectors = if (next) {
+                """[".ytp-next-button", "ytmusic-player-bar #next-button"]"""
+            } else {
+                """[".ytp-prev-button", "ytmusic-player-bar #previous-button"]"""
+            }
+            return """
+                (function(){
+                    var host=(location.hostname||'').toLowerCase();
+                    var isYouTube=host==='youtube.com'||host.endsWith('.youtube.com');
+                    if(!isYouTube) return false;
+                    var candidates=$selectors;
+                    for(var i=0;i<candidates.length;i++){
+                        var control=document.querySelector(candidates[i]);
+                        if(!control) continue;
+                        if(control.disabled||control.getAttribute('aria-disabled')==='true') continue;
+                        control.click();
+                        return true;
+                    }
+                    return false;
+                })();
+            """.trimIndent()
         }
 
         /**
