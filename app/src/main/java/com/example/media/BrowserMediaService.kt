@@ -21,6 +21,21 @@ import com.example.MainActivity
 import com.example.R
 
 /**
+ * Android 13+ builds system media controls from MediaSession playback actions rather than
+ * the custom Notification.Action list. Keep the three transport controls available; the
+ * controller uses its in-app queue first and page-native YouTube controls as a fallback.
+ */
+internal object BrowserMediaSessionActionPolicy {
+    fun actionsFor(state: BrowserMediaUiState): Long =
+        PlaybackState.ACTION_PLAY or
+            PlaybackState.ACTION_PAUSE or
+            PlaybackState.ACTION_PLAY_PAUSE or
+            PlaybackState.ACTION_SKIP_TO_PREVIOUS or
+            PlaybackState.ACTION_SKIP_TO_NEXT or
+            (if (state.supportsSeek) PlaybackState.ACTION_SEEK_TO else 0L)
+}
+
+/**
  * Foreground MediaPlayback service publishing platform MediaSession & lock-screen controls
  * synced with BrowserMediaController (no extra dependencies required).
  */
@@ -189,13 +204,7 @@ class BrowserMediaService : Service() {
             .build()
         session.setMetadata(metadata)
 
-        val actions = PlaybackState.ACTION_PLAY or
-            PlaybackState.ACTION_PAUSE or
-            PlaybackState.ACTION_PLAY_PAUSE or
-            PlaybackState.ACTION_STOP or
-            (if (state.canSkipPrevious) PlaybackState.ACTION_SKIP_TO_PREVIOUS else 0L) or
-            (if (state.canSkipNext) PlaybackState.ACTION_SKIP_TO_NEXT else 0L) or
-            (if (state.supportsSeek) PlaybackState.ACTION_SEEK_TO else 0L)
+        val actions = BrowserMediaSessionActionPolicy.actionsFor(state)
 
         val pbState = when (state.status) {
             MediaPlaybackStatus.PLAYING -> PlaybackState.STATE_PLAYING
