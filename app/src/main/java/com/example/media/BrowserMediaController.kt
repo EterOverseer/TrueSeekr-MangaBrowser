@@ -94,10 +94,19 @@ class BrowserMediaController(
 
     private val focusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
         when (focusChange) {
-            AudioManager.AUDIOFOCUS_LOSS,
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
-            -> if (_state.value.isPlaying) {
+            AudioManager.AUDIOFOCUS_LOSS -> if (_state.value.isPlaying) {
                 pause()
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                val current = _state.value
+                // Some Android builds deliver a transient focus change while the launcher is
+                // taking over. Do not translate that lifecycle transition into a WebView pause
+                // when the user explicitly enabled background playback.
+                if (current.isPlaying &&
+                    !(backgroundPlaybackRequested && current.backgroundPlaybackEnabled)
+                ) {
+                    pause()
+                }
             }
             AudioManager.AUDIOFOCUS_GAIN -> {
                 // Intentionally do not auto-resume without user action unless needed
@@ -166,7 +175,17 @@ class BrowserMediaController(
             evalOnTab(previous.sourceTabId, mediaElementCommand("m.pause();"))
         }
         val cleanTitle = title.trim().ifBlank { sourceHost.ifBlank { "Media" } }
-        val newStatus = if (isPlaying) MediaPlaybackStatus.PLAYING else MediaPlaybackStatus.PAUSED
+        val preserveBackgroundPlayback = backgroundPlaybackRequested &&
+            previous.backgroundPlaybackEnabled &&
+            previous.isPlaying &&
+            previous.sourceTabId == tabId &&
+            previous.sourceUrl == sourceUrl &&
+            !isPlaying
+        val newStatus = if (isPlaying || preserveBackgroundPlayback) {
+            MediaPlaybackStatus.PLAYING
+        } else {
+            MediaPlaybackStatus.PAUSED
+        }
         if (isPlaying && (!previous.isPlaying || previous.sourceTabId != tabId)) requestAudioFocus()
 
         _state.update { cur ->
@@ -195,13 +214,22 @@ class BrowserMediaController(
             }
             val queueIdx = updatedQueue.indexOfFirst { it.id == itemId }
             cur.copy(
-                status = newStatus,
+                status = if (
+                    preserveBackgroundPlayback &&
+                    cur.sourceTabId == tabId &&
+                    cur.sourceUrl == sourceUrl
+                ) MediaPlaybackStatus.PLAYING else newStatus,
                 title = cleanTitle,
                 sourceHost = sourceHost,
                 sourceUrl = sourceUrl,
                 sourceTabId = tabId,
                 isVideo = isVideo,
-                positionMs = positionMs.coerceAtLeast(0L),
+                // Hidden-page probes can briefly report an old/zero position as well as paused.
+                positionMs = if (preserveBackgroundPlayback) {
+                    maxOf(cur.positionMs, positionMs.coerceAtLeast(0L))
+                } else {
+                    positionMs.coerceAtLeast(0L)
+                },
                 durationMs = durationMs.coerceAtLeast(0L),
                 supportsSeek = durationMs > 0L && !isDrmOrLimited,
                 isDrmOrLimited = isDrmOrLimited,

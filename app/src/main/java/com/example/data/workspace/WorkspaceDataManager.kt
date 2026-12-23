@@ -56,7 +56,46 @@ object WorkspaceDataManager {
         }.getOrNull()
     }
 
-    fun ensureWorkspaceTreeUri(context: Context, parentTreeUri: Uri): Uri? = runCatching {
+    data class EnsureWorkspaceResult(
+        val treeUri: Uri,
+        val created: Boolean,
+    )
+
+    fun workspaceFolderExists(context: Context, parentTreeUri: Uri): Boolean = runCatching {
+        val parentDocId = SafLibrarySaver.directoryDocumentId(parentTreeUri)
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(parentTreeUri, parentDocId)
+        val projection = arrayOf(
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE,
+        )
+        var found = false
+        context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+            val nameIndex = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+            val mimeIndex = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+            if (nameIndex >= 0 && mimeIndex >= 0) {
+                while (cursor.moveToNext()) {
+                    val name = cursor.getString(nameIndex)?.trim().orEmpty()
+                    val mime = cursor.getString(mimeIndex)
+                    if (mime == DocumentsContract.Document.MIME_TYPE_DIR &&
+                        name.equals(WORKSPACE_FOLDER_NAME, ignoreCase = true)
+                    ) {
+                        found = true
+                        break
+                    }
+                }
+            }
+        }
+        found
+    }.getOrDefault(false)
+
+    fun ensureWorkspaceTreeUri(context: Context, parentTreeUri: Uri): Uri? =
+        ensureWorkspaceTreeUriWithStatus(context, parentTreeUri)?.treeUri
+
+    fun ensureWorkspaceTreeUriWithStatus(
+        context: Context,
+        parentTreeUri: Uri,
+    ): EnsureWorkspaceResult? = runCatching {
+        val existedBefore = workspaceFolderExists(context, parentTreeUri)
         val workspace = SafLibrarySaver.ensureSubdirectoryTreeUri(
             context = context,
             parentTreeUri = parentTreeUri,
@@ -79,7 +118,7 @@ object WorkspaceDataManager {
                 )
             }
         }
-        workspace
+        EnsureWorkspaceResult(treeUri = workspace, created = !existedBefore)
     }.getOrNull()
 
     suspend fun writeSnapshot(

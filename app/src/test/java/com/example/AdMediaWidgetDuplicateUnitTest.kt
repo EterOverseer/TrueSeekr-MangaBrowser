@@ -132,6 +132,50 @@ class AdMediaWidgetDuplicateUnitTest {
     }
 
     @Test
+    fun backgroundPlaybackIgnoresTemporaryPausedProbeUntilHostReturns() {
+        val ctrl = BrowserMediaController(context = null)
+        ctrl.onMediaDetected(
+            tabId = 77L,
+            title = "Background music",
+            sourceUrl = "https://music.example/player",
+            sourceHost = "music.example",
+            isVideo = false,
+            isPlaying = true,
+            positionMs = 8_000L,
+            durationMs = 120_000L,
+        )
+
+        ctrl.onHostActivityLeaving()
+        ctrl.onMediaDetected(
+            tabId = 77L,
+            title = "Background music",
+            sourceUrl = "https://music.example/player",
+            sourceHost = "music.example",
+            isVideo = false,
+            isPlaying = false,
+            positionMs = 8_000L,
+            durationMs = 120_000L,
+        )
+
+        assertEquals(com.example.media.MediaPlaybackStatus.PLAYING, ctrl.state.value.status)
+        assertTrue(ctrl.state.value.isPlaying)
+        assertEquals(77L, ctrl.state.value.sourceTabId)
+
+        ctrl.onHostActivityReturned()
+        ctrl.onMediaDetected(
+            tabId = 77L,
+            title = "Background music",
+            sourceUrl = "https://music.example/player",
+            sourceHost = "music.example",
+            isVideo = false,
+            isPlaying = false,
+            positionMs = 8_000L,
+            durationMs = 120_000L,
+        )
+        assertEquals(com.example.media.MediaPlaybackStatus.PAUSED, ctrl.state.value.status)
+    }
+
+    @Test
     fun customLayoutKeepsMediaPlayerDisabledByDefaultAndDecouplesDisplayMode() {
         val defaultConfig = BrowserCustomLayoutConfig.decode(null)
         assertFalse(defaultConfig.bottomBarIds.contains(BrowserActionId.MEDIA_PLAYER.id))

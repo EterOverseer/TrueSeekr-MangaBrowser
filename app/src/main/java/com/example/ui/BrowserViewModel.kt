@@ -640,12 +640,18 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     settings.mangaLibraryUri,
                 )
                 if (legacyParent != null) {
-                    val migratedWorkspace = withContext(Dispatchers.IO) {
-                        WorkspaceDataManager.ensureWorkspaceTreeUri(appContext, legacyParent)
-                    }?.toString().orEmpty()
+                    val migrationResult = withContext(Dispatchers.IO) {
+                        WorkspaceDataManager.ensureWorkspaceTreeUriWithStatus(appContext, legacyParent)
+                    }
+                    val migratedWorkspace = migrationResult?.treeUri?.toString().orEmpty()
                     if (migratedWorkspace.isNotBlank()) {
                         repository.setWorkspaceFolderUri(migratedWorkspace)
                         settings = repository.settings.first()
+                        if (migrationResult?.created == true) {
+                            _events.tryEmit(
+                                BrowserUiEvent.ShowMessage(appContext.getString(R.string.workspace_created_notice)),
+                            )
+                        }
                     }
                 }
             }
@@ -2216,8 +2222,15 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     fun persistAllWebViewStates() {
         val tabs = uiState.value.tabs
+        val media = mediaController.state.value
+        val keepPlayingMediaTabId = media.sourceTabId.takeIf {
+            media.isPlaying && media.backgroundPlaybackEnabled
+        }
         viewModelScope.launch {
             tabs.forEach { tab ->
+                // Saving the active WebView's navigation bundle while it is playing can disturb
+                // Chromium's background media pipeline. Leave this source live while audio is active.
+                if (tab.id == keepPlayingMediaTabId) return@forEach
                 val webView = webViews[tab.id] ?: return@forEach
                 if (!UrlUtils.isHomeUrl(tab.url)) {
                     val blob = WebViewStateCodec.saveToBytes(webView)
@@ -3497,9 +3510,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 }
                 viewModelScope.launch {
                     workspaceSyncReady = false
-                    val workspaceUri = withContext(Dispatchers.IO) {
-                        WorkspaceDataManager.ensureWorkspaceTreeUri(appContext, treeUri)
-                    }?.toString().orEmpty()
+                    val workspaceResult = withContext(Dispatchers.IO) {
+                        WorkspaceDataManager.ensureWorkspaceTreeUriWithStatus(appContext, treeUri)
+                    }
+                    val workspaceUri = workspaceResult?.treeUri?.toString().orEmpty()
                     if (workspaceUri.isBlank()) {
                         workspaceSyncReady = true
                         _events.tryEmit(
@@ -3520,9 +3534,12 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                         workspaceSyncReady = true
                     }
                     persistWorkspaceSnapshot()
-                    _events.tryEmit(
-                        BrowserUiEvent.ShowMessage("เชื่อมต่อ Workspace 2seekr แล้ว — บันทึกข้อมูลอัตโนมัติ"),
-                    )
+                    val messageRes = if (workspaceResult?.created == true) {
+                        R.string.workspace_created_notice
+                    } else {
+                        R.string.workspace_connected_notice
+                    }
+                    _events.tryEmit(BrowserUiEvent.ShowMessage(appContext.getString(messageRes)))
                 }
             }
 
@@ -3674,9 +3691,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     val mangaFolderUri = created.first?.toString().orEmpty()
                     val converterFolderUri = created.second?.toString().orEmpty()
                     val excluderFolderUri = created.third?.toString().orEmpty()
-                    val workspaceFolderUri = withContext(Dispatchers.IO) {
-                        WorkspaceDataManager.ensureWorkspaceTreeUri(appContext, treeUri)
-                    }?.toString().orEmpty()
+                    val workspaceResult = withContext(Dispatchers.IO) {
+                        WorkspaceDataManager.ensureWorkspaceTreeUriWithStatus(appContext, treeUri)
+                    }
+                    val workspaceFolderUri = workspaceResult?.treeUri?.toString().orEmpty()
                     if (mangaFolderUri.isBlank() || converterFolderUri.isBlank() ||
                         excluderFolderUri.isBlank() || workspaceFolderUri.isBlank()
                     ) {
@@ -3738,10 +3756,13 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                             preferredSelectionId = LibraryDirectoryConfig.DEFAULT_MANGA_LIBRARY_ID,
                         )
                     }
+                    val readyMessageRes = if (workspaceResult?.created == true) {
+                        R.string.setup_root_folder_ready_workspace_created
+                    } else {
+                        R.string.setup_root_folder_ready
+                    }
                     _events.tryEmit(
-                        BrowserUiEvent.ShowMessage(
-                            appContext.getString(R.string.setup_root_folder_ready),
-                        ),
+                        BrowserUiEvent.ShowMessage(appContext.getString(readyMessageRes)),
                     )
                 }
             }

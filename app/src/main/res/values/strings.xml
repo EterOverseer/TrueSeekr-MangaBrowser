@@ -595,6 +595,9 @@
     <string name="workspace_location">Workspace: %1$s</string>
     <string name="workspace_choose">เลือกโฟลเดอร์หลักของ Workspace</string>
     <string name="workspace_change">เปลี่ยนโฟลเดอร์หลักของ Workspace</string>
+    <string name="workspace_created_notice">ไม่พบโฟลเดอร์ 2seekr ในโฟลเดอร์ที่เลือก ระบบสร้างโฟลเดอร์ 2seekr ให้แล้วเพื่อใช้เป็น Workspace สำหรับเก็บการตั้งค่าและข้อมูลแอป</string>
+    <string name="workspace_connected_notice">เชื่อมต่อ Workspace 2seekr แล้ว — บันทึกข้อมูลอัตโนมัติ</string>
+    <string name="setup_root_folder_ready_workspace_created">ตั้งค่าโฟลเดอร์หลักเรียบร้อยแล้ว — ไม่พบ 2seekr เดิม จึงสร้างโฟลเดอร์ 2seekr สำหรับเก็บ Workspace และข้อมูลแอปให้แล้ว</string>
     <string name="setup_title">ตั้งค่าโฟลเดอร์และสิทธิ์เริ่มต้น</string>
     <string name="setup_subtitle">กรุณาเลือกโฟลเดอร์หลักทั้ง 3 ตำแหน่งด้วย Storage Access Framework เพื่อใช้งานคลังมังงะ การแปลงไฟล์ และระบบกู้คืนอย่างปลอดภัย</string>
     <string name="setup_reconnect_subtitle">ตรวจพบว่าสิทธิ์เข้าถึงโฟลเดอร์บางส่วนขาดหายหรือถูกเพิกถอน กรุณาเชื่อมต่อโฟลเดอร์ที่จำเป็นใหม่ก่อนทำงานต่อ</string>
